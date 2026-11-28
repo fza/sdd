@@ -201,7 +201,9 @@ type Serve struct {
 	Cancellation *CancellationServe
 	// Waiting marks a dispatching move held only by its delegate's delivery:
 	// Instructions is the one line naming what it waits for and when to check
-	// again, and a host serves nothing beside it.
+	// again, and a host serves nothing beside it. It carries no report
+	// schema: the line names the one field the gate takes, and the report is
+	// checked on arrival all the same.
 	Waiting bool
 	// Dispatches names the procedure the chooser answer this serve follows
 	// dispatches, so the shell forks a delegating task in the answering call
@@ -894,6 +896,7 @@ func (s *Session) serveWith(inst *Instance, fullDraft bool) (*Serve, error) {
 	sv.Instructions = ComposeInstructions(instructions, diagnostics)
 	if sv.Waiting {
 		sv.Instructions = strings.Join(diagnostics, " ")
+		sv.ReportSchema = nil
 	}
 	if n := partBytes(sv.ReportSchema); n > 0 {
 		sizes = append(sizes, PartSize{Part: "schema", Bytes: n})

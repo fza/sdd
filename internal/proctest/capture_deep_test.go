@@ -1107,6 +1107,9 @@ func TestCaptureDeep_TheWaitServesOneLine(t *testing.T) {
 	if !serve.Waiting || strings.Contains(serve.Instructions, "\n") || !strings.Contains(serve.Instructions, "deliver deepFindings") || !strings.Contains(serve.Instructions, "every 20 seconds") || !strings.Contains(serve.Instructions, "do not run sleep or a timer") {
 		t.Fatalf("the wait should serve one line naming the findings and the interval, got %q", serve.Instructions)
 	}
+	if serve.ReportSchema != nil {
+		t.Errorf("the wait's line names the one field it takes, so it should serve no report schema, got %v", serve.ReportSchema)
+	}
 }
 
 // A verifier that stops while the capture waits for its findings leaves the

@@ -692,8 +692,8 @@ func TestAwaitGateTakesTheReportThatItsDelegateEnded(t *testing.T) {
 	if err != nil || !strings.Contains(sv.Instructions, "Delegate ended without delivering? Report gone") {
 		t.Fatalf("the wait should name the report for a delegate that ended, got %v %q", err, sv.Instructions)
 	}
-	if properties, _ := sv.ReportSchema["properties"].(map[string]any); len(properties) != 1 || properties["gone"] == nil {
-		t.Fatalf("the waiting gate should take only the report that its delegate ended, got %v", sv.ReportSchema)
+	if sv.ReportSchema != nil {
+		t.Fatalf("the waiting line names the report it takes, so the gate should serve no schema, got %v", sv.ReportSchema)
 	}
 
 	sv, err = f.parent.Report(f.parentInst, map[string]any{"gone": "it stopped"})
