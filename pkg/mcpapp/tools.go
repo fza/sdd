@@ -1557,7 +1557,7 @@ func (s *toolSet) info(ctx context.Context, req *mcp.CallToolRequest, args InfoA
 	}
 	return nil, InfoResult{
 		Project: string(info.Project.ID), Participant: info.Participant, Language: info.Language, Search: info.Search,
-		Version: s.version, Update: s.updateNotice(), GraphSchema: info.GraphSchema, BinarySchema: info.BinarySchema,
+		Version: s.version, Update: s.updates.notice(), GraphSchema: info.GraphSchema, BinarySchema: info.BinarySchema,
 		SyncBlocked: syncBlockedResult(info.SyncBlocked), SecretRules: secretRulesResult(info.SecretRules),
 	}, nil
 
@@ -1626,6 +1626,8 @@ func addTool[In, Out any](srv *mcp.Server, s *toolSet, tool *mcp.Tool, handler f
 // toolBoundary is where an error meets the agent: a coded application error
 // is rendered with its code leading the text, so a refusal is identified by
 // its code rather than its prose (d-cpt-s2i). Uncoded errors pass unchanged.
+// It is also where the result is delivered, so it settles the update notice
+// the call held (updateGate).
 func toolBoundary[In, Out any](s *toolSet, handler func(context.Context, *mcp.CallToolRequest, In) (*mcp.CallToolResult, Out, error)) func(context.Context, *mcp.CallToolRequest, In) (*mcp.CallToolResult, Out, error) {
 	return func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 		call, hostNotice, err := s.beforeCall(ctx)
@@ -1635,8 +1637,10 @@ func toolBoundary[In, Out any](s *toolSet, handler func(context.Context, *mcp.Ca
 		}
 		bound := model.ResultBoundFor(mcpClientName(req.Session), s.mcpOutputTokens)
 		call = sdd.WithResultBound(call, int(bound))
+		call, offer := withUpdateOffer(call)
 		slot := &syncNoticeSlot{}
 		res, out, err := handler(context.WithValue(call, syncNoticeKey{}, slot), req, in)
+		defer func() { offer.settle(out, err != nil) }()
 		if asked, ok := inputRequired(err); ok {
 			var none Out
 			return asked, none, nil
@@ -1750,16 +1754,9 @@ func syncBlockedResult(block *sdd.SyncBlocked) *SyncBlockedResult {
 // --- serve conversion --------------------------------------------------------
 
 // withUpdateNotice adds the update notice to the framing blocks, whatever the
-// step declares; it serves once per change, as every block does.
-func (s *toolSet) withUpdateNotice(blocks []types.ServeLane) []types.ServeLane {
-	return append(blocks, types.ServeLane{Name: "update", Text: s.updateNotice()})
-}
-
-func (s *toolSet) updateNotice() string {
-	if s.updates == nil {
-		return ""
-	}
-	return s.updates.Notice()
+// step declares; the server sends it once (updateGate).
+func (s *toolSet) withUpdateNotice(ctx context.Context, blocks []types.ServeLane) []types.ServeLane {
+	return append(blocks, types.ServeLane{Name: "update", Text: s.updates.offer(ctx)})
 }
 
 // serveResultBody converts the serve fields every landing shares —
@@ -1804,7 +1801,7 @@ func (s *toolSet) serveResultBody(ctx context.Context, req *mcp.CallToolRequest,
 		if err != nil {
 			return ServeResult{}, servedCount{}, err
 		}
-		composed := composeFraming(ss, s.withUpdateNotice(blocks), framing)
+		composed := composeFraming(ss, s.withUpdateNotice(ctx, blocks), framing)
 		res.Framing, count.framing, count.blocks = composed.text, composed.fresh, composed.blocks
 		if len(composed.waiting) > 0 {
 			res.Instructions = strings.TrimPrefix(res.Instructions+"\n\n"+framingWaitLine(composed.waiting, keep < len(serve.InstructionLanes)), "\n\n")
@@ -2198,7 +2195,7 @@ func (s *toolSet) mapRootResume(ctx context.Context, req *mcp.CallToolRequest, s
 	if len(omitted) > 0 {
 		result.Instructions += fmt.Sprintf("\n\n%d open moves omitted here for size — each resumes at its current step through next: %s", len(omitted), strings.Join(omitted, "; "))
 	}
-	shell, err := resumeFraming(ctx, ss, moves.shell, s.withUpdateNotice(framing), &result)
+	shell, err := resumeFraming(ctx, ss, moves.shell, s.withUpdateNotice(ctx, framing), &result)
 	if err != nil {
 		return ResumeSessionResult{}, err
 	}

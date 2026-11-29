@@ -54,8 +54,9 @@ type Options struct {
 	// answered from a client that reported its name, with that name; an
 	// error fails the request with it.
 	OnClient func(ctx context.Context, clientName string) error
-	// Updates, when set, supplies the notice of a newer SDD release that the
-	// framing and the info tool carry.
+	// Updates, when set, supplies the notice of a newer SDD release: the
+	// framing carries each notice once per server, the info tool on every
+	// call.
 	Updates UpdateNotifier
 }
 
@@ -78,7 +79,7 @@ type toolSet struct {
 	outputSchema   bool
 	// mcpOutputTokens is Options.MCPOutputTokens.
 	mcpOutputTokens int
-	updates         UpdateNotifier
+	updates         *updateGate
 	// sessions caches loaded sessions by ID. The transport holds no state
 	// about a dialogue: nothing is keyed to a connection, and no connection
 	// event acts on a session (d-cpt-aen).
@@ -102,7 +103,7 @@ func newToolSet(opts Options) (*toolSet, error) {
 		before:          opts.BeforeCall,
 		outputSchema:    opts.OutputSchema,
 		mcpOutputTokens: opts.MCPOutputTokens,
-		updates:         opts.Updates,
+		updates:         &updateGate{notifier: opts.Updates},
 		sessions:        newSessionCache(),
 	}, nil
 }
