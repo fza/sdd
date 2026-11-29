@@ -156,16 +156,9 @@ func (a *Application) infoFromRuntime(ctx context.Context, principal Principal, 
 	if err != nil {
 		return InfoResult{}, err
 	}
-	var notices []string
-	if runtime.options.Notices != nil {
-		notices, err = runtime.options.Notices(ctx)
-		if err != nil {
-			return InfoResult{}, fmt.Errorf("reading the project's notices: %w", err)
-		}
-	}
 	return InfoResult{
 		Project: runtime.options.Project, Participant: participant, Language: runtime.options.Language,
-		Search: search, Contribution: source.Contribution(), Notices: notices,
+		Search: search, Contribution: source.Contribution(),
 	}, nil
 }
 

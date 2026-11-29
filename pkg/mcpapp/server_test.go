@@ -330,8 +330,6 @@ func (t *testBranchTargets) setError(branch string, err error) {
 type testServerOptions struct {
 	Application sdd.ApplicationOptions
 	MCP         mcpserver.Options
-	// Notices is the runtime's notice source; nil serves none.
-	Notices func(context.Context) ([]string, error)
 }
 
 var testRuntimeGeneration atomic.Int64
@@ -378,15 +376,8 @@ func newTestServerRuntime(t *testing.T, findings []query.Finding, graphDir, sess
 	// stamp — the real world's invariant — so recency-sorted lanes rank
 	// test-written entries above the merged base facts.
 	now := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(testRuntimeGeneration.Add(1)) * time.Hour)
-	var opts testServerOptions
 	runtimeOptions := sdd.ProjectRuntimeOptions{
 		Project: sdd.ProjectRef{ID: "test", DisplayName: "Test"}, DefaultBranch: "main", Language: language,
-		Notices: func(ctx context.Context) ([]string, error) {
-			if opts.Notices == nil {
-				return nil, nil
-			}
-			return opts.Notices(ctx)
-		},
 		Graph: testBranchReadStore{GraphStore: graph, targets: targets}, Targets: targets, Sync: graphSync, Connected: connected,
 		Branches: sdd.BranchValidatorFunc(func(_ context.Context, target sdd.MutationTarget) error {
 			if target.Project != "test" {
@@ -418,7 +409,7 @@ func newTestServerRuntime(t *testing.T, findings []query.Finding, graphDir, sess
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts = testServerOptions{
+	opts := testServerOptions{
 		Application: sdd.ApplicationOptions{Access: rootAccess{runtime: runtime}, Sessions: sessions, StagedBlobs: blobs, Clock: sdd.ClockFunc(func() time.Time { return now }), ReadLocalFile: os.ReadFile},
 		MCP:         mcpserver.Options{SearchSyncMode: sdd.SearchSyncAll, LocalIdentity: sdd.RequestIdentity{Subject: "tester"}, Version: "test"},
 	}

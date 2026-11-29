@@ -1503,7 +1503,6 @@ func (s *toolSet) info(ctx context.Context, req *mcp.CallToolRequest, args InfoA
 		SyncBlocked: syncBlockedResult(info.SyncBlocked),
 		Project:     string(info.Project.ID), Participant: info.Participant, Language: info.Language, Search: info.Search,
 		Version: s.version, Contribution: info.Contribution, SecretRules: secretRulesResult(info.SecretRules),
-		NoticesField: NoticesField{Notices: Notices{Titles: strings.Join(info.Notices, " ")}},
 	}, nil
 
 }

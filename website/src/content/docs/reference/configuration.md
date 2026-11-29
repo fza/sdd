@@ -29,7 +29,6 @@ A later row overrides an earlier one: local wins over project, project wins over
 | `verify.*` | Project or user-global | Each key names its files under [verify](#verify). The local file may only tighten `verify.mode`, `verify.kinds` and `verify.skip`, and wins for the keys that describe the machine. |
 | `cache.retention`, `index.replaced_retention` | User-global | The cache is shared by every project on the machine. sdd ignores them in the project files, and `sdd config set --local` refuses them. |
 | `secrets.rules_update` | User-global | Every scan on the machine shares one rule file. sdd ignores it in the project files with a warning, and `sdd config set --local` refuses it. |
-| `titles.backfill` | Any file | The project file switches it on for everyone on the project. The local file overrides that for one checkout. |
 | `graph_dir`, `default_branch`, `repo_id`, `language`, `skill_scope`, `supported_agents`, `dependencies` | Project | These describe the repository. sdd ignores them in the user-global file. |
 | `events`, `recheck` | Project | The team's choice. sdd ignores them in the local file and in the user-global file. |
 | `repos` | User-global | sdd ignores it in the project files. |
@@ -519,12 +518,6 @@ Both keys accept days, such as `90d`, or a duration, such as `2160h`. `sdd confi
 | `secrets.rules_update` | `daily` | `daily`: the [daily cleanup](#cleanup) fetches the rule file of gitleaks' latest release when it is newer than the one in use. `off`: sdd asks GitHub nothing and [scans for credentials](/sdd/working-modes/#capture) with the rule file built into sdd only, also when it fetched a newer one before. Read from the user-global file only. |
 
 `sdd config set` refuses any other value. In the user-global file, another value fails every command but `sdd config set` and `unset` with an error naming the file, the key, the value and the valid values. In a project or local file the key is ignored with a warning, whatever its value.
-
-### Titles
-
-| Key | Default | Meaning |
-| --- | --- | --- |
-| `titles.backfill` | `false` | `true` lets each start of `sdd serve` fill the [missing titles](/sdd/guides/browsing-the-graph/) of the 10 newest untitled entries in the background, at most once every 15 minutes per checkout, with one model call per entry, and commit them as `sdd: summarize N entries`. A failed run is logged by `sdd serve` and served to every session as a notice in its opening, in the `info` tool and in `sdd info`, until a later run succeeds. `false` makes `sdd serve` call no model and commit nothing for titles. `sdd summarize` still fills titles on request. |
 
 ### Connected repositories
 
