@@ -51,7 +51,7 @@ SDD lets each party do what they're good at. Agents work with information and ru
 With Homebrew:
 
 ```bash
-brew install networkteam/tap/sdd
+brew install fza/tap/sdd
 ```
 
 Or with the install script, which installs to `~/.local/bin/sdd` without `sudo`. Re-run it to upgrade; `-b <dir>` changes the location.
