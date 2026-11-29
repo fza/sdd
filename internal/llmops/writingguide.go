@@ -77,22 +77,20 @@ type ReferenceFacts struct {
 // WritingGuide runs the writing guide against a draft entry in isolation:
 // the prompt carries the draft, the entry-craft instructions, and the
 // framework's own kind knowledge rendered from the graph — no dialogue and no
-// neighborhood context beyond the titles of the entries nearest the draft,
-// nearestTitles, which its title must be told apart from. That absence is the
-// instrument (d-cpt-20r): only a reader outside the dialogue can run the
-// stands-alone test, and the reference facts tell that reader what the
-// draft's kind means (s-tac-fu8). Returns an error only for infrastructure
-// failures.
-func WritingGuide(ctx context.Context, runner llm.Runner, entry *model.Entry, closureTargets []model.ClosureTarget, nearestTitles []string, refFacts ReferenceFacts) (*WritingGuideResult, error) {
-	return WritingGuideDelta(ctx, runner, entry, closureTargets, nearestTitles, refFacts, nil)
+// neighborhood context. That absence is the instrument (d-cpt-20r): only a
+// reader outside the dialogue can run the stands-alone test, and the
+// reference facts tell that reader what the draft's kind means (s-tac-fu8).
+// Returns an error only for infrastructure failures.
+func WritingGuide(ctx context.Context, runner llm.Runner, entry *model.Entry, closureTargets []model.ClosureTarget, refFacts ReferenceFacts) (*WritingGuideResult, error) {
+	return WritingGuideDelta(ctx, runner, entry, closureTargets, refFacts, nil)
 }
 
 // WritingGuideDelta is WritingGuide confined to the passages changed since
 // the guide last judged the draft: the whole draft is context, only the
 // changed passages are judged. Without changed passages it judges the whole
 // draft.
-func WritingGuideDelta(ctx context.Context, runner llm.Runner, entry *model.Entry, closureTargets []model.ClosureTarget, nearestTitles []string, refFacts ReferenceFacts, changed []string) (*WritingGuideResult, error) {
-	req, err := renderWritingGuideRequest(entry, closureTargets, nearestTitles, refFacts, changed)
+func WritingGuideDelta(ctx context.Context, runner llm.Runner, entry *model.Entry, closureTargets []model.ClosureTarget, refFacts ReferenceFacts, changed []string) (*WritingGuideResult, error) {
+	req, err := renderWritingGuideRequest(entry, closureTargets, refFacts, changed)
 	if err != nil {
 		return nil, fmt.Errorf("rendering writing-guide prompt: %w", err)
 	}
@@ -112,7 +110,7 @@ func WritingGuideDelta(ctx context.Context, runner llm.Runner, entry *model.Entr
 // formatted draft last. Templates parse per render because factBody closes
 // over the per-call fact source. Changed passages confine the judgment to
 // them.
-func renderWritingGuideRequest(entry *model.Entry, closureTargets []model.ClosureTarget, nearestTitles []string, refFacts ReferenceFacts, changed []string) (llm.Request, error) {
+func renderWritingGuideRequest(entry *model.Entry, closureTargets []model.ClosureTarget, refFacts ReferenceFacts, changed []string) (llm.Request, error) {
 	if refFacts.Source == nil || refFacts.TypeSystemFactID == "" {
 		return llm.Request{}, fmt.Errorf("no type-system reference fact configured")
 	}
@@ -134,13 +132,11 @@ func renderWritingGuideRequest(entry *model.Entry, closureTargets []model.Closur
 	userData := struct {
 		Draft, Kind, KindFactID string
 		Changed                 []string
-		NearestTitles           []string
 	}{
-		Changed:       changed,
-		Draft:         formatDraftForWritingGuide(entry, closureTargets),
-		Kind:          string(entry.Kind),
-		KindFactID:    refFacts.KindFactID,
-		NearestTitles: nearestTitles,
+		Changed:    changed,
+		Draft:      formatDraftForWritingGuide(entry, closureTargets),
+		Kind:       string(entry.Kind),
+		KindFactID: refFacts.KindFactID,
 	}
 
 	var sysB, userB strings.Builder

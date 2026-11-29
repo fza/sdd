@@ -30,8 +30,8 @@ func TestServeFollowsAnLLMChange(t *testing.T) {
 		}
 		return calls
 	}
-	firstBody := "# Release checklist lacks step n0dbc\n\nThe release checklist lacks a step that verifies the changelog names every breaking change."
-	secondBody := "# Onboarding guide lacks section n7b87\n\nThe onboarding guide lacks a section on how a newcomer runs the integration tests locally."
+	firstBody := "The release checklist lacks a step that verifies the changelog names every breaking change."
+	secondBody := "The onboarding guide lacks a section on how a newcomer runs the integration tests locally."
 	f.write(t, ".sdd/config.local.yaml", llmLayer(first, "first-model"))
 
 	f.serve(t, func(client *mcp.ClientSession) {

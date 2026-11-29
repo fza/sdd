@@ -147,15 +147,11 @@ func TestSummarize_ExplicitTitle(t *testing.T) {
 	text := "  Hand-written summary.  "
 	cases := []struct {
 		name        string
-		title       string
 		text        *string
-		wantTitle   string
 		wantSummary string
 	}{
-		{name: "title alone keeps the stored summary", title: "  hand-written daemon title.  ", wantTitle: "Hand-written daemon title", wantSummary: "summary: Stored summary."},
-		{name: "title beside text writes both", title: "  hand-written daemon title.  ", text: &text, wantTitle: "Hand-written daemon title", wantSummary: "summary: Hand-written summary."},
-		{name: "a leading code span keeps its casing", title: "`sdd` info JSON output", wantTitle: "`sdd` info JSON output", wantSummary: "summary: Stored summary."},
-		{name: "a question mark is kept", title: "Should the daemon go?", wantTitle: "Should the daemon go?", wantSummary: "summary: Stored summary."},
+		{name: "title alone keeps the stored summary", wantSummary: "summary: Stored summary."},
+		{name: "title beside text writes both", text: &text, wantSummary: "summary: Hand-written summary."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -163,7 +159,7 @@ func TestSummarize_ExplicitTitle(t *testing.T) {
 			writeEntryFile(t, graphDir, id, "---\ntype: signal\nlayer: process\nkind: gap\nsummary: Stored summary.\n---\n\nBody.\n")
 			h := handlers.New(handlers.Options{GraphDir: graphDir, Reader: &graphReader{}, Committer: &messageRecordingCommitter{}})
 
-			title := tc.title
+			title := "  hand-written title.  "
 			var titled string
 			err := h.Summarize(context.Background(), &command.SummarizeCmd{
 				EntryIDs: []string{id}, ExplicitText: tc.text, ExplicitTitle: &title,
@@ -172,27 +168,40 @@ func TestSummarize_ExplicitTitle(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Summarize: %v", err)
 			}
-			if titled != tc.wantTitle {
-				t.Errorf("the title should be reported normalized, got %q", titled)
+			if titled != "Hand-written title" {
+				t.Errorf("the title should be reported trimmed of its trailing punctuation and capitalized, got %q", titled)
 			}
 			written := readEntryFile(t, graphDir, id)
-			entry, err := model.ParseEntry(id+".md", written)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if entry.Title != tc.wantTitle || !strings.Contains(written, tc.wantSummary) {
+			if !strings.Contains(written, "title: Hand-written title") || !strings.Contains(written, tc.wantSummary) {
 				t.Errorf("the written entry should carry the supplied title and the expected summary:\n%s", written)
 			}
 		})
 	}
 }
 
+func TestSummarize_ExplicitTitleKeepsALeadingCodeSpan(t *testing.T) {
+	const id = "20260427-120302-s-prc-tt3"
+	graphDir := t.TempDir()
+	writeEntryFile(t, graphDir, id, "---\ntype: signal\nlayer: process\nkind: gap\nsummary: Stored summary.\n---\n\nBody.\n")
+	h := handlers.New(handlers.Options{GraphDir: graphDir, Reader: &graphReader{}, Committer: &messageRecordingCommitter{}})
+
+	title := "`sdd` info JSON output"
+	err := h.Summarize(context.Background(), &command.SummarizeCmd{EntryIDs: []string{id}, ExplicitTitle: &title})
+	if err != nil {
+		t.Fatalf("Summarize: %v", err)
+	}
+	entry, err := model.ParseEntry(id+".md", readEntryFile(t, graphDir, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry.Title != title {
+		t.Errorf("a title opening with a code span should be stored as written, got %q", entry.Title)
+	}
+}
+
 func TestSummarize_ExplicitTitleRefusesAnUnusableTitle(t *testing.T) {
 	const id = "20260427-120301-s-prc-tt2"
-	for name, title := range map[string]string{
-		"multi-line": "first line\nsecond line", "blank": "   ", "punctuation only": " … ",
-		"two words": "Daemon removal", "too long": "Title " + strings.Repeat("words ", 6) + "beyond the length guidance",
-	} {
+	for name, title := range map[string]string{"multi-line": "first line\nsecond line", "blank": "   ", "punctuation only": " … "} {
 		t.Run(name, func(t *testing.T) {
 			graphDir := t.TempDir()
 			writeEntryFile(t, graphDir, id, "---\ntype: signal\nlayer: process\nkind: gap\n---\n\nBody.\n")
@@ -209,37 +218,22 @@ func TestSummarize_ExplicitTitleRefusesAnUnusableTitle(t *testing.T) {
 	}
 }
 
-func TestSummarize_ExplicitTitleNeedsOneEntry(t *testing.T) {
+func TestSummarize_ExplicitTitleKeepsAQuestionMark(t *testing.T) {
+	const id = "20260427-120304-s-prc-tt5"
 	graphDir := t.TempDir()
-	writeSummarizePair(t, graphDir)
-	h := handlers.New(handlers.Options{GraphDir: graphDir, Reader: &graphReader{}})
-	title := "A title"
-	for name, ids := range map[string][]string{"--all": nil, "two entries": {summarizedEntry, emptyEntry}} {
-		t.Run(name, func(t *testing.T) {
-			err := h.Summarize(context.Background(), &command.SummarizeCmd{EntryIDs: ids, ExplicitTitle: &title})
-			if err == nil || !strings.Contains(err.Error(), "exactly one entry ID") {
-				t.Errorf("--title should need exactly one entry, got %v", err)
-			}
-		})
-	}
-}
+	writeEntryFile(t, graphDir, id, "---\ntype: signal\nlayer: process\nkind: question\nsummary: Stored summary.\n---\n\nBody.\n")
+	h := handlers.New(handlers.Options{GraphDir: graphDir, Reader: &graphReader{}, Committer: &messageRecordingCommitter{}})
 
-// An entry whose body opens with a title heading is titled by it: --title
-// fills only the frontmatter title of an entry without one.
-func TestSummarize_ExplicitTitleRefusesAnEntryWithATitleHeading(t *testing.T) {
-	const id = "20260427-120302-s-prc-tt3"
-	const document = "---\ntype: signal\nlayer: process\nkind: gap\nsummary: Stored summary.\n---\n\n# Approved heading title\n\nBody.\n"
-	graphDir := t.TempDir()
-	writeEntryFile(t, graphDir, id, document)
-	committer := &messageRecordingCommitter{}
-	h := handlers.New(handlers.Options{GraphDir: graphDir, Reader: &graphReader{}, Committer: committer})
-
-	title := "Hand-written daemon title"
+	title := "Should the daemon go?"
 	err := h.Summarize(context.Background(), &command.SummarizeCmd{EntryIDs: []string{id}, ExplicitTitle: &title})
-	if err == nil || !strings.Contains(err.Error(), "--title") || !strings.Contains(err.Error(), "title heading") {
-		t.Fatalf("--title should be refused on an entry with a title heading, got %v", err)
+	if err != nil {
+		t.Fatalf("Summarize: %v", err)
 	}
-	if written := readEntryFile(t, graphDir, id); written != document || len(committer.messages) != 0 {
-		t.Errorf("a refused --title should leave the entry as it is:\n%s", written)
+	entry, err := model.ParseEntry(id+".md", readEntryFile(t, graphDir, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry.Title != title {
+		t.Errorf("a closing question mark should be kept, got %q", entry.Title)
 	}
 }

@@ -31,11 +31,11 @@ A catch-up only reads. It leaves nothing in the graph.
 
 Use it when you notice something or settle something: "The export drops rows without a date" or "Let's release every two weeks." A [plan](/sdd/reference/entry-kinds/#plan) is captured the same way, with acceptance criteria: the outcomes that must be true when the work is done.
 
-- The agent searches the graph and drafts one entry: its [kind](/sdd/reference/entry-kinds/), its text opening with a title as a `# ` heading, and links to the entries it builds on.
+- The agent searches the graph and drafts one entry: its [kind](/sdd/reference/entry-kinds/), its text, and links to the entries it builds on.
 - A separate model reads the draft as a stranger would and points out what is unclear. The agent revises.
 - The agent plays back the exact entry. You confirm it, ask for changes, or drop it.
 - A pre-flight check compares the entry with the graph. A serious finding stops the write until the agent revises the entry or you override the check: one the agent judges wrong comes back to you at the playback under "Open for you". Only you can override. A model answer cut at its output cap judges nothing: the agent names the cut, and you raise `llm.max_tokens` or lower the reasoning in `llm.preflight.params` before the check runs again, or skip the check where `verify.skip` allows it, which writes the entry at low confidence. A call past `llm.timeout` judges nothing either: you send it again, revise, or skip it the same way.
-- sdd writes the entry with its title heading as its title and a generated one-line summary, and commits it. The agent checks the summary against the entry.
+- sdd writes the entry with a generated one-line summary and commits it. The agent checks the summary against the entry.
 
 It leaves one new entry. The entry can also close or replace an earlier one, and then says why. [Getting started](/sdd/getting-started/#6-record-your-first-observation) walks through a first capture.
 

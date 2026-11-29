@@ -276,12 +276,12 @@ func TestClientParticipant(t *testing.T) {
 func TestAuthorshipMarkConstruction(t *testing.T) {
 	g := model.NewGraph(nil)
 	base := func(typ model.EntryType, kind model.Kind) *model.Entry {
-		e := &model.Entry{ID: "20260101-100000-d-tac-new", Type: typ, Layer: model.LayerTactical, Kind: kind, Confidence: "high", Content: "# Authorship fixture entry\n\nBody."}
+		e := &model.Entry{ID: "20260101-100000-d-tac-new", Type: typ, Layer: model.LayerTactical, Kind: kind, Confidence: "high", Content: "Body."}
 		if kind == model.KindDirective {
 			e.Intent = model.IntentPending
 		}
 		if kind == model.KindPlan {
-			e.Content = "# Authorship fixture entry\n\nBody.\n\n## Acceptance criteria\n\n- [ ] It holds."
+			e.Content = "Body.\n\n## Acceptance criteria\n\n- [ ] It holds."
 		}
 		return e
 	}
@@ -378,7 +378,7 @@ func TestAuthorshipMarkConstruction(t *testing.T) {
 func TestAuthorshipMarkRoundTrip(t *testing.T) {
 	e := &model.Entry{
 		ID: "20260101-100000-d-tac-new", Type: model.TypeDecision, Layer: model.LayerTactical, Kind: model.KindPlan,
-		Participants: []string{"Claude"}, DecidedBy: model.DecidedByAgent, RunBy: "Ada", Reason: "The build needs it.", Content: "# Authorship fixture entry\n\nBody.",
+		Participants: []string{"Claude"}, DecidedBy: model.DecidedByAgent, RunBy: "Ada", Reason: "The build needs it.", Content: "Body.",
 	}
 	text := model.FormatFrontmatter(e) + "\n" + e.Content + "\n"
 	for _, line := range []string{"decided-by: agent", "run-by: Ada", "reason: The build needs it."} {

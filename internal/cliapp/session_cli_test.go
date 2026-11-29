@@ -15,7 +15,7 @@ import (
 
 const (
 	sessionOtherID   = "20260914-030000-s-tac-two"
-	sessionOtherBody = "# Release notes leave out n2d1d\n\nRelease notes leave out the migration steps of a breaking change."
+	sessionOtherBody = "Release notes leave out the migration steps of a breaking change."
 	sessionThirdID   = "20260914-040000-s-tac-thr"
 )
 
@@ -109,7 +109,7 @@ func sessionNewArgs(session string) []string {
 	return []string{"new", "--session", session, "--confidence", "high",
 		"--refs", `{"id":"` + appEntryID + `","kind":"related"}`, "--topics", "testing/cli",
 		"--widen-report", "searched the graph for configured reads",
-		"s", "tac", "# Session reads without a graph record\n\nThe CLI reads of a session lack a record of the graph directory they used."}
+		"s", "tac", "The CLI reads of a session lack a record of the graph directory they used."}
 }
 
 // CLI reads with --session log into the session, as the MCP reads do.
@@ -211,7 +211,7 @@ func TestCLISessionRefusals(t *testing.T) {
 	withCapture := openCapture(t, f)
 	withoutCapture := openFixtureSession(t, f)
 	newArgs := func(session string, extra ...string) []string {
-		return append([]string{"new", "--session", session, "--confidence", "high"}, append(extra, "s", "tac", "# Session refusal fixture gap\n\nA gap.")...)
+		return append([]string{"new", "--session", session, "--confidence", "high"}, append(extra, "s", "tac", "A gap.")...)
 	}
 	cases := []struct {
 		name string

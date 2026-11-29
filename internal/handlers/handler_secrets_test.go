@@ -54,10 +54,9 @@ func TestNewEntryRefusesACredentialBeforeAnyModelCall(t *testing.T) {
 		edit  func(cmd *command.NewEntryCmd, dir string)
 		where string
 	}{
-		{name: "body", edit: func(cmd *command.NewEntryCmd, _ string) {
-			cmd.Description = "# Credential fixture entry\n\nSetup notes:\n" + credential
-		}, where: "the body"},
+		{name: "body", edit: func(cmd *command.NewEntryCmd, _ string) { cmd.Description = "Setup notes:\n" + credential }, where: "the body"},
 		{name: "summary", edit: func(cmd *command.NewEntryCmd, _ string) { cmd.Summary = credential }, where: "the summary"},
+		{name: "title", edit: func(cmd *command.NewEntryCmd, _ string) { cmd.Title = credential }, where: "the title"},
 		{name: "attachment file", edit: func(cmd *command.NewEntryCmd, dir string) {
 			source := filepath.Join(dir, "notes.txt")
 			err := os.WriteFile(source, []byte(credential+"\n"), 0o644)
@@ -84,7 +83,7 @@ func TestNewEntryRefusesACredentialBeforeAnyModelCall(t *testing.T) {
 			})
 			cmd := &command.NewEntryCmd{
 				Type: model.TypeSignal, Layer: model.LayerTactical,
-				Description: "# Credential fixture entry\n\nA gap worth recording.", Summary: "A gap.",
+				Description: "A gap worth recording.", Summary: "A gap.", Title: "Gap",
 			}
 			tc.edit(cmd, sources)
 
@@ -125,7 +124,7 @@ func TestNewEntryKeepsNoStdinCopyHoldingACredential(t *testing.T) {
 	})
 
 	err := h.NewEntry(context.Background(), &command.NewEntryCmd{
-		Type: model.TypeSignal, Layer: model.LayerTactical, Description: "# Credential fixture entry\n\nA gap worth recording.", Summary: "A gap.",
+		Type: model.TypeSignal, Layer: model.LayerTactical, Description: "A gap worth recording.", Summary: "A gap.", Title: "Gap",
 		DryRun: true, Supersedes: []string{"20260101-120000-s-tac-gon"},
 		Attachments: []command.Attachment{{Source: "-", Target: "log.txt", Data: []byte(fixtureCredential(t, "github-pat") + "\n")}},
 	})
@@ -148,7 +147,7 @@ func TestNewEntryKeepsACleanStdinCopyOnARefusal(t *testing.T) {
 	})
 
 	err := h.NewEntry(context.Background(), &command.NewEntryCmd{
-		Type: model.TypeSignal, Layer: model.LayerTactical, Description: "# Credential fixture entry\n\nSetup notes:\n" + fixtureCredential(t, "github-pat"), Summary: "A gap.",
+		Type: model.TypeSignal, Layer: model.LayerTactical, Description: "Setup notes:\n" + fixtureCredential(t, "github-pat"), Summary: "A gap.", Title: "Gap",
 		DryRun:      true,
 		Attachments: []command.Attachment{{Source: "-", Target: "log.txt", Data: []byte("A clean log line.\n")}},
 	})
@@ -174,7 +173,7 @@ func TestNewEntryRefusesAGeneratedSummaryHoldingACredential(t *testing.T) {
 	})
 
 	err := h.NewEntry(context.Background(), &command.NewEntryCmd{
-		Type: model.TypeSignal, Layer: model.LayerTactical, Description: "# Credential fixture entry\n\nA gap worth recording.", SkipPreflight: true,
+		Type: model.TypeSignal, Layer: model.LayerTactical, Description: "A gap worth recording.", SkipPreflight: true,
 	})
 
 	if !errors.Is(err, secrets.ErrCredential) || !strings.Contains(err.Error(), "the summary") {

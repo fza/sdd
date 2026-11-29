@@ -166,7 +166,7 @@ func summarizeDescribed(t *testing.T, runner llm.Runner, embedder embed.Embedder
 }
 
 func TestSummarize_ShowsTheTitlesOfTheFiveNearestTitledEntries(t *testing.T) {
-	runner := &promptRunner{titles: []string{"Fresh fixture title"}}
+	runner := &promptRunner{titles: []string{"Fresh title"}}
 	embedder := &queryEmbedder{}
 	opener := &indexOpener{index: rankedIndex{}}
 	err := summarizeDescribed(t, runner, embedder.embedder(), opener)
@@ -188,7 +188,7 @@ func TestSummarize_ShowsTheTitlesOfTheFiveNearestTitledEntries(t *testing.T) {
 }
 
 func TestSummarize_RerunsARepeatedTitleOnce(t *testing.T) {
-	runner := &promptRunner{titles: []string{"neighbour title 3", "Distinct fixture title"}}
+	runner := &promptRunner{titles: []string{"neighbour title 3", "Distinct title"}}
 	embedder := &queryEmbedder{}
 	graphDir := t.TempDir()
 	writeTitleGraph(t, graphDir)
@@ -208,7 +208,7 @@ func TestSummarize_RerunsARepeatedTitleOnce(t *testing.T) {
 		t.Errorf("the re-run should list the repeated title first, got %q", got)
 	}
 	text := readEntryFile(t, graphDir, describedEntry)
-	if !strings.Contains(text, "title: Distinct fixture title") || !strings.Contains(text, "summary: A fresh summary.") {
+	if !strings.Contains(text, "title: Distinct title") || !strings.Contains(text, "summary: A fresh summary.") {
 		t.Errorf("the re-run's title should be stored beside the paired call's summary:\n%s", text)
 	}
 }
@@ -229,7 +229,7 @@ func TestTitleCalls_WithoutEmbedderOrIndex_ShowNoSimilarTitles(t *testing.T) {
 			if tc.embedder != nil {
 				embedder = tc.embedder.embedder()
 			}
-			runner := &promptRunner{titles: []string{"Fresh fixture title"}}
+			runner := &promptRunner{titles: []string{"Fresh title"}}
 			err := summarizeDescribed(t, runner, embedder, tc.opener)
 			if err != nil {
 				t.Fatalf("Summarize: %v", err)
@@ -248,7 +248,7 @@ func TestTitleCalls_WithoutEmbedderOrIndex_ShowNoSimilarTitles(t *testing.T) {
 }
 
 func TestSummarize_FailsWhenTheSimilarSearchFails(t *testing.T) {
-	runner := &promptRunner{titles: []string{"Fresh fixture title"}}
+	runner := &promptRunner{titles: []string{"Fresh title"}}
 	embedder := &queryEmbedder{err: errors.New("embedding provider down")}
 	err := summarizeDescribed(t, runner, embedder.embedder(), &indexOpener{index: rankedIndex{}})
 	if err == nil || !strings.Contains(err.Error(), "embedding provider down") {
@@ -256,6 +256,78 @@ func TestSummarize_FailsWhenTheSimilarSearchFails(t *testing.T) {
 	}
 	if len(runner.requests) != 0 {
 		t.Errorf("no title call should run without its similar titles, got %d", len(runner.requests))
+	}
+}
+
+// newDescribedEntry writes one entry and reads it back; the error is
+// NewEntry's, returned beside an entry it wrote.
+func newDescribedEntry(t *testing.T, embedder *queryEmbedder, runner llm.Runner) (*model.Entry, error) {
+	t.Helper()
+	tmp := t.TempDir()
+	sddDir := filepath.Join(tmp, ".sdd")
+	if err := os.MkdirAll(sddDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	h := handlers.New(handlers.Options{
+		GraphDir: tmp, SDDDir: sddDir, Reader: &fakeReader{graph: model.NewGraph(neighbourEntries())},
+		Committer: &recordingCommitter{}, LLMRunner: runner, Stderr: &bytes.Buffer{},
+		Embedder: embedder.embedder(), SearchIndex: &indexOpener{index: rankedIndex{}},
+	})
+	var id string
+	newErr := h.NewEntry(context.Background(), &command.NewEntryCmd{
+		Type: model.TypeSignal, Layer: model.LayerTactical, Kind: model.KindGap, Description: describedBody,
+		SkipPreflight: true, OnNewEntry: func(newID, _ string) { id = newID },
+	})
+	if id == "" {
+		t.Fatalf("NewEntry wrote no entry: %v", newErr)
+	}
+	relPath, err := model.IDToRelPath(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(tmp, relPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, err := model.ParseEntry(id+".md", string(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entry, newErr
+}
+
+func TestNewEntry_ShowsTheTitlesOfTheFiveNearestTitledEntries(t *testing.T) {
+	runner := &promptRunner{titles: []string{"Fresh title"}}
+	embedder := &queryEmbedder{}
+	entry, err := newDescribedEntry(t, embedder, runner)
+	if err != nil {
+		t.Fatalf("NewEntry: %v", err)
+	}
+	if !slices.Equal(embedder.texts, []string{describedBody}) {
+		t.Errorf("the search should embed the entry's body, got %q", embedder.texts)
+	}
+	if len(runner.requests) != 1 {
+		t.Fatalf("one paired call expected, got %d", len(runner.requests))
+	}
+	if got := listedTitles(runner.requests[0].UserPrompt); !slices.Equal(got, nearestTitles) {
+		t.Errorf("the prompt should list the five nearest titled entries, got %q", got)
+	}
+	if entry.Title != "Fresh title" {
+		t.Errorf("the generated title should be stored, got %q", entry.Title)
+	}
+}
+
+func TestNewEntry_SimilarSearchFailureWritesTheEntryAndSurfaces(t *testing.T) {
+	runner := &promptRunner{titles: []string{"Fresh title"}}
+	entry, err := newDescribedEntry(t, &queryEmbedder{err: errors.New("embedding provider down")}, runner)
+	if err == nil || !strings.Contains(err.Error(), "embedding provider down") {
+		t.Errorf("the failed search should surface as a failed summary does, got %v", err)
+	}
+	if len(runner.requests) != 0 {
+		t.Errorf("no description call should run without its similar titles, got %d", len(runner.requests))
+	}
+	if entry.Title != "" || entry.Summary != "" {
+		t.Errorf("the entry should be written undescribed, as after a failed summary call, got title %q summary %q", entry.Title, entry.Summary)
 	}
 }
 
@@ -277,7 +349,7 @@ func TestSummarize_OpensNoIndexWithNothingToDescribe(t *testing.T) {
 	embedder := &queryEmbedder{}
 	h := handlers.New(handlers.Options{
 		GraphDir: graphDir, Reader: &graphReader{}, Committer: &recordingCommitter{},
-		LLMRunner: &promptRunner{titles: []string{"Fresh fixture title"}}, Embedder: embedder.embedder(), SearchIndex: opener,
+		LLMRunner: &promptRunner{titles: []string{"Fresh title"}}, Embedder: embedder.embedder(), SearchIndex: opener,
 	})
 	err := h.Summarize(context.Background(), &command.SummarizeCmd{})
 	if err != nil {
@@ -297,7 +369,7 @@ func TestSummarize_LeavesTheLinkedEntriesOutOfTheSimilarTitles(t *testing.T) {
 		Refs: []model.Ref{{ID: nearestIDs[2], Kind: model.RefKindRelated, Desc: "the first neighbour"}},
 	}
 	writeEntryFile(t, graphDir, describedEntry, model.FormatFrontmatter(linked)+"\n"+linked.Content+"\n")
-	runner := &promptRunner{titles: []string{"Fresh fixture title"}}
+	runner := &promptRunner{titles: []string{"Fresh title"}}
 	embedder := &queryEmbedder{}
 	h := handlers.New(handlers.Options{
 		GraphDir: graphDir, Reader: &graphReader{}, Committer: &recordingCommitter{},
@@ -402,122 +474,4 @@ func TestSummarize_ParallelFillsShareASavedIndex(t *testing.T) {
 			t.Errorf("each fill should list the saved index's five nearest titles, got %q", got)
 		}
 	}
-}
-
-type capturedBeside struct {
-	graphDir, id, stderr string
-}
-
-// newEntryBesideNeighbours captures an entry titled heading against the ranked
-// index.
-func newEntryBesideNeighbours(t *testing.T, embedder embed.Embedder, opener handlers.SearchIndexOpener, runner llm.Runner, heading string) (capturedBeside, error) {
-	t.Helper()
-	tmp := t.TempDir()
-	sddDir := filepath.Join(tmp, ".sdd")
-	if err := os.MkdirAll(sddDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	stderr := &bytes.Buffer{}
-	h := handlers.New(handlers.Options{
-		GraphDir: tmp, SDDDir: sddDir, Reader: &fakeReader{graph: model.NewGraph(neighbourEntries())},
-		Committer: &recordingCommitter{}, LLMRunner: runner, Stderr: stderr,
-		Embedder: embedder, SearchIndex: opener,
-	})
-	var id string
-	err := h.NewEntry(context.Background(), &command.NewEntryCmd{
-		Type: model.TypeSignal, Layer: model.LayerTactical, Kind: model.KindGap, Description: "# " + heading + "\n\n" + describedBody,
-		SkipPreflight: true, OnNewEntry: func(newID, _ string) { id = newID },
-	})
-	return capturedBeside{graphDir: tmp, id: id, stderr: stderr.String()}, err
-}
-
-// A title heading repeating another entry's title is refused beside the
-// titles of the five entries nearest the body, or the search's error when it
-// fails; without an embedder the refusal names the clash alone.
-func TestNewEntry_RefusesARepeatedTitleBesideTheNearestTitles(t *testing.T) {
-	clash := fmt.Sprintf("error: %s: %s is titled %q\n", model.ErrRepeatedTitle, nearestIDs[4], "Neighbour title 3")
-	cases := []struct {
-		name           string
-		embedder       *queryEmbedder
-		want, unwanted []string
-	}{
-		{
-			name:     "search",
-			embedder: &queryEmbedder{},
-			want:     []string{clash + "titles of the entries nearest the draft:\n- Neighbour title 1\n- Neighbour title 2\n- Neighbour title 3\n- Neighbour title 4\n- Neighbour title 5\n"},
-			unwanted: []string{"nearest titles unavailable"},
-		},
-		{
-			name:     "failed search",
-			embedder: &queryEmbedder{err: errors.New("embedding provider down")},
-			want:     []string{clash + "nearest titles unavailable: ", "embedding provider down\n"},
-			unwanted: []string{"- Neighbour title"},
-		},
-		{
-			name:     "no embedder",
-			want:     []string{clash},
-			unwanted: []string{"- Neighbour title", "nearest titles unavailable"},
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			var embedder embed.Embedder
-			if tc.embedder != nil {
-				embedder = tc.embedder.embedder()
-			}
-			runner := &promptRunner{titles: []string{"Fresh fixture title"}}
-			captured, err := newEntryBesideNeighbours(t, embedder, &indexOpener{index: rankedIndex{}}, runner, "neighbour title 3")
-			if err == nil || captured.id != "" {
-				t.Fatalf("the repeated title should be refused without a write, got %v, %q", err, captured.id)
-			}
-			for _, want := range tc.want {
-				if !strings.Contains(captured.stderr, want) {
-					t.Errorf("the refusal should name the clash with the nearest titles or the search's error, missing %q:\n%s", want, captured.stderr)
-				}
-			}
-			for _, unwanted := range tc.unwanted {
-				if strings.Contains(captured.stderr, unwanted) {
-					t.Errorf("the refusal should not show %q:\n%s", unwanted, captured.stderr)
-				}
-			}
-			if len(runner.requests) != 0 {
-				t.Errorf("a refused entry should cost no model call, got %d", len(runner.requests))
-			}
-		})
-	}
-}
-
-// A new entry is titled by its heading, so it writes no title to keep apart
-// from its neighbours': nothing is searched, and a broken embedder costs
-// nothing.
-func TestNewEntry_SearchesNoSimilarTitles(t *testing.T) {
-	runner := &promptRunner{titles: []string{"Fresh fixture title"}}
-	embedder := &queryEmbedder{err: errors.New("embedding provider down")}
-	opener := &indexOpener{index: rankedIndex{}}
-	captured, err := newEntryBesideNeighbours(t, embedder.embedder(), opener, runner, "Segment mapping per process")
-	if err != nil {
-		t.Fatalf("NewEntry: %v", err)
-	}
-	if opener.opened != 0 || len(embedder.texts) != 0 {
-		t.Errorf("no similar-title search should run, opened %d, embedded %q", opener.opened, embedder.texts)
-	}
-	if len(runner.requests) != 1 || strings.Contains(runner.requests[0].Combined(), "most similar entries") {
-		t.Fatalf("one summary call without similar titles should run, got %d", len(runner.requests))
-	}
-	entry, err := model.ParseEntry(captured.id+".md", readEntryFile(t, captured.graphDir, captured.id))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if entry.Title != "Segment mapping per process" || entry.Summary != "A fresh summary." {
-		t.Errorf("the entry should carry its heading's title and the generated summary, got title %q summary %q", entry.Title, entry.Summary)
-	}
-}
-
-func readWrittenEntry(t *testing.T, graphDir, id string) *model.Entry {
-	t.Helper()
-	entry, err := model.ParseEntry(id+".md", readEntryFile(t, graphDir, id))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return entry
 }

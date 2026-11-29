@@ -189,7 +189,7 @@ func TestTextQuestionAsksNothingTheAgentWrote(t *testing.T) {
 		entries = append(entries, e)
 		refs = append(refs, map[string]any{"id": e.ID, "kind": "related", "desc": fmt.Sprintf("entry %d keeps the harbour lights burning past midnight", n)})
 	}
-	body := "# Lanterns along quay flicker nfe91\n\nLanterns along the quay flicker whenever the northern ferry docks late.\n\nEvery harbour pilot logs the tide twice before the morning crossing begins."
+	body := "Lanterns along the quay flicker whenever the northern ferry docks late.\n\nEvery harbour pilot logs the tide twice before the morning crossing begins."
 	world := proctest.NewWorld(t, proctest.WithEntries(entries...))
 	srv, err := mcpserver.New(mcpserver.Options{Application: world.App, SearchSyncMode: sdd.SearchSyncAll, LocalIdentity: world.Identity, Version: "test"})
 	if err != nil {

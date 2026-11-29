@@ -104,7 +104,7 @@ func TestAutonomousDialogue_GuideRevisionPlaybackAddressesTheAgent(t *testing.T)
 	instance := serve.Instance
 	serve = session.Report(t, instance, captureDraft())
 	proctest.RequireStep(t, serve, "guideReview")
-	serve = session.Answer(t, instance, "guideReview", "revise", map[string]any{"body": "# " + captureTitle + "\n\nA tactical gap: the fixture observes something.\n\nThe earlier approach failed under load."}, "")
+	serve = session.Answer(t, instance, "guideReview", "revise", map[string]any{"body": "A tactical gap: the fixture observes something.\n\nThe earlier approach failed under load."}, "")
 	proctest.RequireStep(t, serve, "playback")
 	if strings.Contains(serve.Instructions, "not your words") {
 		t.Errorf("an autonomous playback should not address a user about the revision, got:\n%s", serve.Instructions)
@@ -125,12 +125,12 @@ func TestAutonomousDialogue_GuideRevisionRemovalsAddressTheAgent(t *testing.T) {
 		Quote: "It blocks the release.", Repair: "cut", Severity: "substantive",
 	}}
 	draft := captureDraft()
-	draft["body"] = "# Tactical gap fixture observes nec57\n\nA tactical gap: the fixture observes something. It blocks the release."
+	draft["body"] = "A tactical gap: the fixture observes something. It blocks the release."
 	serve := session.Start(t, "capture", nil)
 	instance := serve.Instance
 	serve = session.Report(t, instance, draft)
 	proctest.RequireStep(t, serve, "guideReview")
-	serve = session.Answer(t, instance, "guideReview", "revise", map[string]any{"body": "# " + captureTitle + "\n\nA tactical gap: the fixture observes something."}, "")
+	serve = session.Answer(t, instance, "guideReview", "revise", map[string]any{"body": "A tactical gap: the fixture observes something."}, "")
 	proctest.RequireStep(t, serve, "playback")
 	if strings.Contains(serve.Instructions, "Changed by the checks") {
 		t.Errorf("an autonomous playback should not address a user about the removal, got:\n%s", serve.Instructions)

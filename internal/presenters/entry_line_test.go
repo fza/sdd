@@ -237,23 +237,13 @@ func TestEntryLineBrief_LeavesAShortTitleWhole(t *testing.T) {
 }
 
 func TestEntryLineBrief_NamesATitledEntryByItsTitle(t *testing.T) {
-	cases := []struct {
-		name  string
-		title string
-		want  string
-	}{
-		{name: "titled", title: "Graph commit placement", want: "  20260410-100000-s-tac-aaa tactical gap signal Graph commit placement\n"},
-		{name: "untitled", want: "  20260410-100000-s-tac-aaa tactical gap signal This gap observes that graph commits follow the graph's repository.\n"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			e := entry("20260410-100000-s-tac-aaa", withSummary("This gap observes that graph commits follow the graph's repository. It names the cause."))
-			e.Title = tc.title
-			g := model.NewGraph([]*model.Entry{e})
+	e := entry("20260410-100000-s-tac-aaa", withSummary("This gap observes that graph commits follow the graph's repository."))
+	e.Title = "graph commit placement"
+	g := model.NewGraph([]*model.Entry{e})
 
-			if got := renderBriefEntryLine(e, g); got != tc.want {
-				t.Errorf("a brief line should name the entry by its title, an untitled one by its first summary sentence, got %q", got)
-			}
-		})
+	line := renderBriefEntryLine(e, g)
+
+	if !strings.HasSuffix(line, " graph commit placement\n") || strings.Contains(line, "This gap observes") {
+		t.Errorf("a titled entry should be named by its title alone: %q", line)
 	}
 }

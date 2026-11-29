@@ -26,8 +26,8 @@ func TestNewRefusesACredential(t *testing.T) {
 	}
 
 	output, err := runAppErr(t, project,
-		"new", "signal", "tactical", "# Deployment notes with a key\n\nDeployment notes:\n"+strings.TrimSpace(string(content)),
-		"--confidence", "high", "--summary", "Deployment notes.",
+		"new", "signal", "tactical", "Deployment notes:\n"+strings.TrimSpace(string(content)),
+		"--confidence", "high", "--summary", "Deployment notes.", "--title", "Deployment notes",
 	)
 
 	if err == nil || !strings.Contains(err.Error(), "the body looks like a credential (aws-access-token") {

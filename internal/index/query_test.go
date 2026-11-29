@@ -26,7 +26,7 @@ func TestQuery_ConcurrentQueriesShareASavedIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	saved, err := index.OpenBuilt(dir)
+	saved, err := index.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

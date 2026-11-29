@@ -15,7 +15,7 @@ import (
 	"github.com/networkteam/sdd/test"
 )
 
-const relaunchBodyFile = "---\nentryKind: gap\nlayer: tac\n---\n# Fixture observation gap\n\nA tactical gap: the fixture observes something.\n"
+const relaunchBodyFile = "---\nentryKind: gap\nlayer: tac\n---\nA tactical gap: the fixture observes something.\n"
 
 // sentBackToAssemble drives an assisted capture whose body comes from a
 // staged file through a headless verifier's clean first round to the

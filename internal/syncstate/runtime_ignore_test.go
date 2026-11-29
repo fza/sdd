@@ -18,6 +18,9 @@ func TestTheGraphLocksIgnoreTheirRuntimeFolder(t *testing.T) {
 			lock, err := syncstate.LockGraph(graphDir)
 			return func() { syncstate.Unlock(lock) }, err
 		}},
+		{name: "titles lock", take: func(graphDir string) (func(), error) {
+			return syncstate.CheckoutLocks{GraphDir: graphDir}.TryLockTitles(t.Context())
+		}},
 	}
 	for _, lock := range locks {
 		t.Run(lock.name, func(t *testing.T) {

@@ -232,26 +232,20 @@ func newEmbedderIn(cfg model.EmbeddingConfig, sddDir func() (string, error)) (ha
 	}, nil
 }
 
-// withTitleSearch gives the handler's title searches the configured embedder
-// over the repo's search index, built on the first search; without an
-// embedding provider they search nothing.
-func withTitleSearch(cmd *cli.Command, opts handlers.Options) handlers.Options {
-	opts.TitleSearch = handlers.TitleSearchFunc(func(ctx context.Context) (embed.Embedder, finders.VectorIndex, func() error, error) {
-		emb, err := buildEmbedder(cmd)
-		if err != nil || emb.Embedder == nil {
-			return nil, nil, nil, err
-		}
-		dir, err := resolveIndexStore(emb)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		store, closeStore, err := handlers.SearchIndexDir{Dir: dir, Bound: searchLockBound}.OpenSearchIndex(ctx)
-		if err != nil || store == nil {
-			return nil, nil, nil, err
-		}
-		return emb.Embedder, store, closeStore, nil
-	})
-	return opts
+// withTitleSearch gives the handler's title calls the configured embedder over
+// the repo's search index; without an embedding provider opts stay as given.
+func withTitleSearch(cmd *cli.Command, opts handlers.Options) (handlers.Options, error) {
+	emb, err := buildEmbedder(cmd)
+	if err != nil || emb.Embedder == nil {
+		return opts, err
+	}
+	dir, err := resolveIndexStore(emb)
+	if err != nil {
+		return opts, err
+	}
+	opts.Embedder = emb.Embedder
+	opts.SearchIndex = handlers.SearchIndexDir{Dir: dir, Bound: searchLockBound}
+	return opts, nil
 }
 
 func indexCmd() *cli.Command {

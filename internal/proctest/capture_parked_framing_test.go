@@ -23,7 +23,7 @@ func TestUnattended_AGuidedOpeningNamesParkedCaptures(t *testing.T) {
 			text = block.Text
 		}
 	}
-	for _, want := range []string{`"# ` + captureTitle + `"`, "capture parked at reviseOrOverride since", "blocked again", "Resume: resume_session " + string(session.ID)} {
+	for _, want := range []string{`"A tactical gap: the fixture observes something."`, "capture parked at reviseOrOverride since", "blocked again", "Resume: resume_session " + string(session.ID)} {
 		if !strings.Contains(text, want) {
 			t.Errorf("a guided opening should name the parked capture, missing %q in %q", want, text)
 		}

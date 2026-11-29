@@ -334,7 +334,7 @@ func TestCLIExportDependencySelection(t *testing.T) {
 
 func TestCLIExportCarriesTheTitle(t *testing.T) {
 	f := newAppFixture(t)
-	f.write(t, "decisions/2026/09/14-020000-s-tac-cli.md", "---\ntype: signal\nkind: gap\nlayer: tactical\nconfidence: high\nparticipants: [Local Author]\ntitle: Configured graph reads\nsummary: "+appSummary+"\n---\n\n"+appBody+"\n")
+	f.write(t, "decisions/2026/09/14-020000-s-tac-cli.md", "---\ntype: signal\nkind: gap\nlayer: tactical\nconfidence: high\nparticipants: [Local Author]\ntitle: configured graph reads\nsummary: "+appSummary+"\n---\n\n"+appBody+"\n")
 	result := f.run(t, "export", "--format", "json")
 	if result.err != nil {
 		t.Fatalf("export: %v\n%s", result.err, result.stderr)
@@ -349,7 +349,7 @@ func TestCLIExportCarriesTheTitle(t *testing.T) {
 			title = e.Title
 		}
 	}
-	if title != "Configured graph reads" {
+	if title != "configured graph reads" {
 		t.Errorf("the export should carry the entry's title, got %q", title)
 	}
 }

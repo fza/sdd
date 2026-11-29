@@ -90,7 +90,7 @@ func TestCaptureGrounding_AMarkedLineHoldsTheReport(t *testing.T) {
 	serve := session.Start(t, "capture", nil)
 	instance := serve.Instance
 
-	session.Report(t, instance, map[string]any{"body": "# Tactical gap fixture observes n6867\n\nA tactical gap: the fixture observes something.", "entryKind": "gap", "topics": []any{"cli/ux"}})
+	session.Report(t, instance, map[string]any{"body": "A tactical gap: the fixture observes something.", "entryKind": "gap", "topics": []any{"cli/ux"}})
 	gathered := session.Gather(t, instance)
 	marked := markedLines(gathered.Text)
 	if len(marked) != model.FallbackMarks || len(gathered.FullIDs) != 0 {
@@ -348,7 +348,7 @@ func TestCaptureGrounding_OwnCapturesNeverCountAsLanded(t *testing.T) {
 	proctest.RequireStep(t, serve, "playback")
 	confirmCapture(t, world, session, second)
 
-	serve = session.Report(t, first, secondCaptureDraft())
+	serve = session.Report(t, first, captureDraft())
 	proctest.RequireStep(t, serve, "playback")
 }
 
@@ -436,7 +436,7 @@ func TestCaptureGrounding_PrefilterScoresRideTheReadingToTheLedger(t *testing.T)
 			world.GatherTopics = nil
 			serve := session.Start(t, "capture", nil)
 			instance := serve.Instance
-			session.Report(t, instance, map[string]any{"body": "# Tactical gap fixture observes n639a\n\nA tactical gap: the fixture observes something first.", "entryKind": "gap", "topics": []any{"cli/ux"}})
+			session.Report(t, instance, map[string]any{"body": "A tactical gap: the fixture observes something first.", "entryKind": "gap", "topics": []any{"cli/ux"}})
 			session.Gather(t, instance)
 			first := scorer.scored
 			if first == 0 {
@@ -498,7 +498,7 @@ func TestCaptureGrounding_PublishTalliesTheCheckAndStepsNoThreshold(t *testing.T
 		proctest.WithRelevance(store), proctest.WithProofs(proofs), proctest.WithPrefilter(sdd.Prefilter{Scorer: &countingScorer{score: 0}, Judge: judge}))
 	serve := session.Start(t, "capture", nil)
 	instance := serve.Instance
-	session.Report(t, instance, map[string]any{"body": "# Tactical gap fixture observes n6867\n\nA tactical gap: the fixture observes something.", "entryKind": "gap"})
+	session.Report(t, instance, map[string]any{"body": "A tactical gap: the fixture observes something.", "entryKind": "gap"})
 	session.Gather(t, instance)
 	serve = session.Report(t, instance, captureDraft())
 	proctest.RequireStep(t, serve, "playback")
@@ -535,7 +535,7 @@ func TestCaptureGrounding_OneDirectionScoresAnswerOnlyFromTheDraft(t *testing.T)
 		proctest.WithRelevance(store), proctest.WithPrefilter(sdd.Prefilter{Scorer: scorer, Judge: "test:forward"}))
 	serve := session.Start(t, "capture", nil)
 	instance := serve.Instance
-	session.Report(t, instance, map[string]any{"body": "# Tactical gap fixture observes n6867\n\nA tactical gap: the fixture observes something.", "entryKind": "gap"})
+	session.Report(t, instance, map[string]any{"body": "A tactical gap: the fixture observes something.", "entryKind": "gap"})
 	session.Gather(t, instance)
 	serve = session.Report(t, instance, captureDraft())
 	proctest.RequireStep(t, serve, "playback")
@@ -628,7 +628,7 @@ func TestCaptureGrounding_OpeningByIDRunsNothingElse(t *testing.T) {
 		proctest.WithGrounding(sdd.GroundingPolicy{Enforce: true, Prefilter: true, PrefilterFrom: 1}),
 		proctest.WithPrefilter(sdd.Prefilter{Scorer: scorer, Judge: "test:counting"}))
 	instance := session.Start(t, "capture", nil).Instance
-	session.Report(t, instance, map[string]any{"body": "# Tactical gap fixture observes n6867\n\nA tactical gap: the fixture observes something.", "entryKind": "gap", "topics": []any{"cli/ux"}})
+	session.Report(t, instance, map[string]any{"body": "A tactical gap: the fixture observes something.", "entryKind": "gap", "topics": []any{"cli/ux"}})
 	session.Gather(t, instance)
 	paid := scorer.scored
 	opened := session.Open(t, instance, captureRef2ID, captureRefID)

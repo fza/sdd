@@ -339,7 +339,7 @@ func TestALostAgentReachesEveryWaitingLane(t *testing.T) {
 					t.Fatalf("a call after the deferral ended should serve the lanes in full again, got %.300q", again.Instructions)
 				}
 				var done mcpserver.ServeResult
-				call(t, cs, "next", map[string]any{"session": session, "instance": serve.Instance, "report": map[string]any{"body": "# What step yields n56e6\n\nwhat the step yields"}}, &done)
+				call(t, cs, "next", map[string]any{"session": session, "instance": serve.Instance, "report": map[string]any{"body": "what the step yields"}}, &done)
 				if done.Status != "completed" {
 					t.Fatalf("the step should advance on its report, got %s at %q", done.Status, done.Step)
 				}
@@ -505,8 +505,7 @@ func TestResumeOmitsMovesPastTheResultBound(t *testing.T) {
 	big := strings.Repeat("z", int(model.DefaultResultBound)*2/5)
 	for i := range 6 {
 		report := assembleReport()
-		// Prose truncates at a line break, so the body carries its bulk in lines.
-		report["body"] = fmt.Sprintf("# Bound fixture draft number %d\n\n", i) + strings.Repeat("body zzzz\n", len(big)/10)
+		report["body"] = fmt.Sprintf("body %d: %s", i, big)
 		report["widenReport"] = fmt.Sprintf("widen %d: %s", i, big)
 		var serve mcpserver.ServeResult
 		call(t, cs, "start_procedure", map[string]any{"session": session, "canonical": "capture", "params": map[string]any{"anchor": fixtureGapID}}, &serve)
@@ -530,8 +529,8 @@ func TestResumeOmitsMovesPastTheResultBound(t *testing.T) {
 // larger than a page included.
 func TestEveryDeepReadingPageServesWithinTheResultBound(t *testing.T) {
 	for name, body := range map[string]string{
-		"short draft": "# Short deep reading fixture draft\n\nA tactical gap: the deep fixture observes the reading under load.",
-		"large draft": "# Large deep reading fixture draft\n\n" + strings.Repeat("The deep fixture observes one more thing about the reading under load.\n\n", 200),
+		"short draft": "A tactical gap: the deep fixture observes the reading under load.",
+		"large draft": strings.Repeat("The deep fixture observes one more thing about the reading under load.\n\n", 200),
 	} {
 		t.Run(name, func(t *testing.T) { deepReadingServesWithinTheResultBound(t, body) })
 	}

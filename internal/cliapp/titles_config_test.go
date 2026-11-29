@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-const titlesBackfillOn = "titles:\n  backfill: true\n"
-
 func TestConfigKnowsTitlesBackfill(t *testing.T) {
 	f := newAppFixture(t)
 	shown := func() string {

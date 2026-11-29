@@ -16,7 +16,7 @@ const (
 	heldObservation = "blocked until the person settles it"
 	heldLine        = "- pre-flight [high] test-block: " + heldObservation
 	ownerLine       = "- f1 [medium, aspiration]: only the user can settle it"
-	heldBody        = "# Tactical gap fixture observes nc492\n\nA tactical gap: the fixture observes something in scope."
+	heldBody        = "A tactical gap: the fixture observes something in scope."
 )
 
 // ownerPoint is a deep finding only the user can settle.
@@ -172,7 +172,7 @@ func TestSinglePlayback_AnAdjustRunsTheChecksAgain(t *testing.T) {
 			instance, serve := mode.heldPreflight(t, session)
 			requireOpenPoint(t, serve, heldLine)
 			world.LLM.PreflightFindings = nil
-			serve = session.Answer(t, instance, "playback", "adjust", map[string]any{"body": "# " + captureTitle + "\n\nA tactical gap: the fixture observes something else."}, "say something else")
+			serve = session.Answer(t, instance, "playback", "adjust", map[string]any{"body": "A tactical gap: the fixture observes something else."}, "say something else")
 			proctest.RequireStep(t, serve, "playback")
 			if strings.Contains(serve.Instructions, "Open for you") {
 				t.Errorf("a point the adjust answered should not stay open:\n%s", serve.Instructions)
@@ -271,7 +271,7 @@ func TestSinglePlayback_AConfirmEndsTheChangedList(t *testing.T) {
 	world.LLM.PreflightFindings = []proctest.PreflightFinding{{Severity: "high", Category: "test-block", Observation: heldObservation}}
 	instance, serve := personModes[0].checkedDraft(t, session, captureDraft())
 	proctest.RequireStep(t, serve, "guideReview")
-	serve = session.Answer(t, instance, "guideReview", "revise", map[string]any{"body": "# " + captureTitle + "\n\nA tactical gap: the fixture observes something.\n\nIt blocks the release."}, "")
+	serve = session.Answer(t, instance, "guideReview", "revise", map[string]any{"body": "A tactical gap: the fixture observes something.\n\nIt blocks the release."}, "")
 	proctest.RequireStep(t, serve, "playback")
 	if !strings.Contains(serve.Instructions, `- "It blocks the release."`) {
 		t.Fatalf("the playback after the guide's revision should list its sentence:\n%s", serve.Instructions)

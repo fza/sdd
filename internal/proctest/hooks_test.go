@@ -79,7 +79,7 @@ func TestHooks_AssembleHighFindingHoldsTheDraft(t *testing.T) {
 	}
 
 	scripted.Scripts["lint"] = proctest.HookScript{}
-	serve = session.Report(t, instance, map[string]any{"body": "# Tactical gap fixture observes n3f48\n\nA tactical gap: the fixture observes something, revised."})
+	serve = session.Report(t, instance, map[string]any{"body": "A tactical gap: the fixture observes something, revised."})
 	proctest.RequireStep(t, serve, "playback")
 }
 

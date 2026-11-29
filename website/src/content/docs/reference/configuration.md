@@ -96,6 +96,12 @@ Durations use the units `s`, `m` and `h`, such as `90s`, `5m` or `1h30m`.
 | --- | --- | --- |
 | `dialogue.mode` | `guided` | Who takes the choices an engine session would put to you. `guided`: you confirm each step. No entry asks you for a reason. A reason you give, or one the agent proposed in the draft you confirm, is written on the entry with `reason-by` naming you, and a directive's intent with `intent-by` naming you. `auto`: your agent takes them, for a headless job too. Where a check blocks a capture, the agent revises the draft or retries the check once, and never skips, settles or overrides it; sdd refuses those answers, and words relayed as yours, at that step. A second block at the same step [parks the capture](/sdd/guides/working-with-coding-agents/#parked-captures). Every entry the agent writes in `auto` is marked `decided-by: agent`, with you as `run-by`, the actor of the MCP client that started the capture as participant, and the agent's own `reason` on a decision where it inferred one from the dialogue. A client that sends no name cannot capture in `auto`, and a capture from a client no actor names is held until the agent captures that actor ([decisions an agent takes alone](/sdd/guides/working-with-coding-agents/#decisions-an-agent-takes-alone)). A draft made in `auto` and then confirmed or written in `guided` is written as yours, its reason and intent with it. An agent alone writes signals, and plans, activities and pending directives on the tactical and operational layers; [any other draft parks for you](/sdd/guides/working-with-coding-agents/#decisions-an-agent-takes-alone). `assisted`: your agent takes them as in `auto`, and each entry's checked draft is played back to you once; your approval writes it as yours, marked `approved-by` you, with `reason-by` and `intent-by` naming you: the agent infers a directive's intent, and may infer a reason, as in `auto`, the playback shows them, and your approval adopts them as yours, with no separate question; to change them, you adjust the draft. Several sealed drafts can be approved in one answer, a draft you never answer stays parked at playback, and every `assisted` session opens by naming the drafts other sessions left waiting for you ([entries you approve](/sdd/guides/working-with-coding-agents/#entries-you-approve)). sdd reads it from the user-global file and the machine-local file, `.sdd/config.local.yaml` or the `--local-config` file, only; in `.sdd/config.yaml` it is ignored with a warning. `sdd init` asks for it, or takes `--dialogue-mode`, and writes it to the local file. Any other value in a file sdd reads it from fails every command but `sdd config set` and `unset` with an error naming the file, the value and the valid values. |
 
+### Titles
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `titles.backfill` | `false` | `true` lets sdd fill the [missing titles](/sdd/reference/graph-schema/) of entries on its own: when a session starts, on a session's calls at most every 15 minutes, with each sync round of `sdd serve`, and after `sdd sync` and `sdd sync --pull`. Each run titles the 10 newest untitled entries with one model call per entry and commits them as `sdd: summarize N entries`. When `sdd serve` stops, a run ends at once and commits the titles it wrote; the next run titles the rest. `false` makes none of these call a model or commit for titles. A capture still titles its entry, and `sdd summarize` still fills titles on request. |
+
 ### Language model
 
 | Key | Default | Meaning |
@@ -348,12 +354,6 @@ Other reads and the rounds `sdd serve` runs on its own never spend a credit. Eve
 
 `sdd config set` refuses any other value. In the user-global file, another value fails every command but `sdd config set` and `unset`, and every call to a running `sdd serve`, with an error naming the file, the key, the value and the valid values. In a project or local file the key is ignored with a warning, whatever its value.
 
-### Titles
-
-| Key | Default | Meaning |
-| --- | --- | --- |
-| `titles.backfill` | `false` | `true` lets each start of `sdd serve` fill the [missing titles](/sdd/guides/browsing-the-graph/) of the 10 newest untitled entries in the background, at most once every 15 minutes per checkout, with one model call per entry, and commit them as `sdd: summarize N entries`. A failed run is logged by `sdd serve` and served to every session as a notice in its opening, in the `info` tool and in `sdd info`, until a later run succeeds. `false` makes `sdd serve` call no model and commit nothing for titles. `sdd summarize` still fills titles on request. |
-
 ### Connected repositories
 
 | Key | File | Default | Meaning |
@@ -394,10 +394,10 @@ sdd calls the language model three times when it records an entry:
 
 - The writing check reads the draft and points out unclear text.
 - The pre-flight check compares the entry with the graph.
-- The summary step writes the entry's one-line summary. The title comes from the entry's `# ` heading; the summary step writes a title only when `sdd summarize` fills an older entry without one.
+- The summary step writes the entry's one-line summary.
 
 :::caution[The model must support structured output]
-The writing check, the pre-flight check and the summary step ask the model for a fixed response format, a JSON schema. By default sdd sends the schema through each provider's structured output feature; for a model that cannot take it, the [`json_object` mode](#structured-output-modes) asks for any JSON object and checks the answer against the schema itself. sdd never passes on an answer that does not match the schema, so a model that answers in neither form fails them. Ollama Cloud ignores the schema and does not work.
+The writing check and the pre-flight check ask the model for a fixed response format, a JSON schema. By default sdd sends the schema through each provider's structured output feature; for a model that cannot take it, the [`json_object` mode](#structured-output-modes) asks for any JSON object and checks the answer against the schema itself. sdd never passes on an answer that does not match the schema, so a model that answers in neither form fails the checks. Ollama Cloud ignores the schema and does not work. The summary is plain text and works with any model.
 :::
 
 | Provider | Sends requests to | Schema sent as | API key |

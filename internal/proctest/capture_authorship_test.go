@@ -18,7 +18,7 @@ const (
 	claudeActorID   = "20260101-090000-s-prc-cla"
 	personEntryID   = "20260101-090100-d-tac-per"
 	agentEntryID    = "20260101-090200-d-tac-agt"
-	authorshipBody  = "# Pending directive fixture retries ne1c7\n\nPending directive: the fixture retries the flaky step once."
+	authorshipBody  = "Pending directive: the fixture retries the flaky step once."
 	authorshipLimit = "agent limit: a conceptual decision takes a person"
 )
 
@@ -304,7 +304,7 @@ func TestAuthorship_APersonApprovesAnAgentsEntry(t *testing.T) {
 	instance := serve.Instance
 	draft := directiveDraft("tactical")
 	draft["intent"] = "settled"
-	draft["body"] = "# Approval agent s retry nff12\n\nApproval: the agent's retry directive holds."
+	draft["body"] = "Approval: the agent's retry directive holds."
 	draft["approves"] = []any{agentEntryID}
 	draft["reasonWords"] = "I read the retry logs"
 	draft["intentWords"] = "settled now"
@@ -359,7 +359,7 @@ func TestAuthorship_TheCatchUpListsUnreviewedAgentDecisions(t *testing.T) {
 	capture := session.Start(t, "capture", nil)
 	draft := directiveDraft("tactical")
 	draft["intent"] = "settled"
-	draft["body"] = "# Approval agent s retry nff12\n\nApproval: the agent's retry directive holds."
+	draft["body"] = "Approval: the agent's retry directive holds."
 	draft["approves"] = []any{agentEntryID}
 	draft["reasonWords"] = "I read the retry logs"
 	draft["intentWords"] = "settled now"

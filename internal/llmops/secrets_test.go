@@ -49,7 +49,7 @@ func TestOperationsMarkTheDraftAsNew(t *testing.T) {
 			return err
 		}},
 		{name: "writing guide", where: "the body", run: func(r llm.Runner) error {
-			_, err := llmops.WritingGuide(t.Context(), r, entry, nil, nil, llmops.ReferenceFacts{
+			_, err := llmops.WritingGuide(t.Context(), r, entry, nil, llmops.ReferenceFacts{
 				Source: responseFactSource{graph}, TypeSystemFactID: basefacts.OverviewFactID,
 			})
 			return err

@@ -26,7 +26,7 @@ func (x *deepExchange) settleWithAChange(t *testing.T, body string) *sdd.Workflo
 	t.Helper()
 	proctest.RequireStep(t, x.session.Answer(t, x.instance, "deepAnswer", "accept", nil, ""), "deepProposal")
 	proctest.RequireStep(t, x.session.Answer(t, x.instance, "deepProposal", "accept", nil, ""), "playback")
-	proctest.RequireStep(t, x.session.Answer(t, x.instance, "playback", "adjust", map[string]any{"body": deepHeading + body}, "one more change"), "playback")
+	proctest.RequireStep(t, x.session.Answer(t, x.instance, "playback", "adjust", map[string]any{"body": body}, "one more change"), "playback")
 	return x.session.Answer(t, x.instance, "playback", "confirm", nil, "now write it")
 }
 
@@ -160,7 +160,7 @@ func TestCaptureDeep_ARevisionIsJudgedOnlyOnceServed(t *testing.T) {
 	session.Answer(t, x.instance, "deepAnswer", "accept", nil, "")
 	proctest.RequireStep(t, session.Answer(t, x.instance, "deepProposal", "accept", nil, ""), "playback")
 	session.Open(t, x.instance, read.ID)
-	serve := session.Answer(t, x.instance, "playback", "adjust", map[string]any{"body": deepHeading + "A tactical gap: the fixture observes a subject twice."}, "one more change")
+	serve := session.Answer(t, x.instance, "playback", "adjust", map[string]any{"body": "A tactical gap: the fixture observes a subject twice."}, "one more change")
 	proctest.RequireStep(t, serve, "playback")
 	proctest.RequireStep(t, session.Answer(t, x.instance, "playback", "confirm", nil, "now write it"), "deepWait")
 	if _, err := x.delegate.AnswerErr(t, x.child, "read", "judge", map[string]any{"findings": []any{}}, ""); err == nil {

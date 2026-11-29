@@ -28,10 +28,6 @@ type ShowOptions struct {
 	// (terminal columns). Zero falls back to a sensible default. Ignored by
 	// the plain renderer, which never reflows the body.
 	Width int
-	// OmitHeadedTitle leaves the envelope's title out when the body opens
-	// with a title heading, which names the entry there; agent-facing show
-	// sets it so the title is not read twice.
-	OmitHeadedTitle bool
 }
 
 // RenderShow writes the plain-markdown show output for the shown entries
@@ -60,7 +56,7 @@ func RenderShow(w io.Writer, entries []types.ShownEntry, opts ShowOptions) error
 // with default options under r's no-repeat rule, without the trailing newline.
 func ShowText(entries []types.ShownEntry, r *Repeats) (string, error) {
 	var rendered strings.Builder
-	err := RenderShow(&rendered, entries, ShowOptions{Repeats: r, OmitHeadedTitle: true})
+	err := RenderShow(&rendered, entries, ShowOptions{Repeats: r})
 	if err != nil {
 		return "", err
 	}
@@ -77,18 +73,12 @@ func renderShowEntry(w io.Writer, entry types.ShownEntry, opts ShowOptions) erro
 		return err
 	}
 	fmt.Fprintln(w)
-	// The body sits under one top-level heading with its own headings demoted
-	// beneath it, so none sits level with the section containing it
-	// (d-cpt-5wv): its title heading where it opens with one, else `# body`.
-	content := entry.Body
-	if title, rest, headed := model.BodyTitle(content); headed {
-		fmt.Fprintln(w, "# "+title)
-		content = rest
-	} else {
-		fmt.Fprintln(w, "# body")
-	}
+	// Top-level `# body` heading with the body demoted beneath it, so an
+	// embedded heading never sits level with the section containing it
+	// (d-cpt-5wv).
+	fmt.Fprintln(w, "# body")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, opts.Repeats.serve(entry.ID, mdcompose.DemoteTo(content, bodyHeadingLevel)))
+	fmt.Fprintln(w, opts.Repeats.serve(entry.ID, mdcompose.DemoteTo(entry.Body, bodyHeadingLevel)))
 	renderShowChains(w, entry, opts)
 	return nil
 }
@@ -234,9 +224,6 @@ func writeEnvelope(w io.Writer, entry types.ShownEntry, opts ShowOptions) error 
 	}
 	if opts.WithSummary {
 		env.Summary = entry.Summary
-	}
-	if _, _, headed := model.BodyTitle(entry.Body); headed && opts.OmitHeadedTitle {
-		env.Title = ""
 	}
 
 	data, err := yaml.Marshal(&env)

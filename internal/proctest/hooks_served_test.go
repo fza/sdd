@@ -40,7 +40,7 @@ func TestHooks_AssembleMediumFindingIsServed(t *testing.T) {
 	}
 
 	scripted.Scripts["lint"] = proctest.HookScript{Output: `{"findings": [{"severity": "low", "category": "prose-lint", "observation": "another finding"}]}`}
-	serve = session.Answer(t, instance, "playback", "adjust", map[string]any{"body": "# " + captureTitle + "\n\nA tactical gap: the fixture observes something, adjusted."}, "adjust it")
+	serve = session.Answer(t, instance, "playback", "adjust", map[string]any{"body": "A tactical gap: the fixture observes something, adjusted."}, "adjust it")
 	proctest.RequireStep(t, serve, "assembleHookReview")
 	if !strings.Contains(serve.Instructions, "another finding") {
 		t.Errorf("findings the agent has not weighed yet should be served again, served %q", serve.Instructions)

@@ -131,7 +131,6 @@ type Handler struct {
 	llmRunner       llm.Runner
 	embedder        embed.Embedder
 	searchIndex     SearchIndexOpener
-	titleSearch     TitleSearchOpener
 	committer       Committer
 	tracker         Tracker
 	brancher        Brancher
@@ -144,6 +143,8 @@ type Handler struct {
 	syncLock        SyncLock
 	syncRecord      SyncRecord
 	syncMode        model.SyncMode
+	graphLock       GraphLock
+	titlesLock      TitlesLock
 	graphClone      GraphCloneKeeper
 	setAsideJudge   SetAsideJudge
 	changes         ChangeReader
@@ -163,9 +164,6 @@ type Handler struct {
 	language        string
 	// background tracks rounds a read stopped waiting for (waitFor).
 	background *sync.WaitGroup
-
-	titleBackfillLock TitleBackfillLock
-	graphLock         GraphLock
 }
 
 // Options configures a new Handler. Zero-valued fields get sensible defaults.
@@ -192,6 +190,11 @@ type Options struct {
 	Gate       *gitgate.Gate
 	SyncLock   SyncLock
 	SyncRecord SyncRecord
+	// GraphLock serializes the title backfill's writes and commit with every
+	// other writer of the graph; nil writes without it.
+	GraphLock GraphLock
+	// TitlesLock keeps one title backfill per checkout; nil runs every one.
+	TitlesLock TitlesLock
 	// SyncMode decides whether a graph commit is pushed before the command
 	// returns; empty means manual. Only an sdd-owned graph clone syncs
 	// automatically (syncstate.Mode).
@@ -238,32 +241,10 @@ type Options struct {
 	// (config `language`, empty = English default). Summaries are written
 	// in it regardless of the source material's language.
 	Language string
-	// Embedder and SearchIndex, both set, show a title call, and a
-	// repeated-title refusal, the titles of the entries nearest the entry's
-	// body; either nil leaves them out.
+	// Embedder and SearchIndex, both set, show a title call the titles of
+	// the entries nearest the entry's body; either nil leaves them out.
 	Embedder    embed.Embedder
 	SearchIndex SearchIndexOpener
-	// TitleSearch, when set, opens the embedder and index title searches use
-	// in place of Embedder and SearchIndex, on the first search only.
-	TitleSearch TitleSearchOpener
-	// TitleBackfillLock keeps one background title backfill per checkout;
-	// GraphLock serializes its writes and commit with every other writer of
-	// the graph directory. BackfillTitles needs both.
-	TitleBackfillLock TitleBackfillLock
-	GraphLock         GraphLock
-}
-
-// TitleBackfillLock keeps one background title backfill running per checkout.
-type TitleBackfillLock interface {
-	// TryLockTitleBackfill takes the lock when it is free; release is nil
-	// while another backfill holds it.
-	TryLockTitleBackfill(ctx context.Context) (release func() error, err error)
-}
-
-// GraphLock serializes every writer of one graph directory across processes.
-type GraphLock interface {
-	// LockGraph waits for the graph lock until ctx ends.
-	LockGraph(ctx context.Context) (release func() error, err error)
 }
 
 // New constructs a Handler with the given options.
@@ -276,7 +257,6 @@ func New(opts Options) *Handler {
 		llmRunner:       opts.LLMRunner,
 		embedder:        opts.Embedder,
 		searchIndex:     opts.SearchIndex,
-		titleSearch:     opts.TitleSearch,
 		committer:       opts.Committer,
 		tracker:         opts.Tracker,
 		brancher:        opts.Brancher,
@@ -289,6 +269,8 @@ func New(opts Options) *Handler {
 		syncLock:        opts.SyncLock,
 		syncRecord:      opts.SyncRecord,
 		syncMode:        opts.SyncMode,
+		graphLock:       opts.GraphLock,
+		titlesLock:      opts.TitlesLock,
 		graphClone:      opts.GraphClone,
 		setAsideJudge:   opts.SetAsideJudge,
 		changes:         opts.Changes,
@@ -307,9 +289,6 @@ func New(opts Options) *Handler {
 		now:             opts.Now,
 		language:        opts.Language,
 		background:      &sync.WaitGroup{},
-
-		titleBackfillLock: opts.TitleBackfillLock,
-		graphLock:         opts.GraphLock,
 	}
 	if h.stderr == nil {
 		h.stderr = os.Stderr

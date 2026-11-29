@@ -45,7 +45,7 @@ func TestApprovedAuthorshipConstruction(t *testing.T) {
 	directive := func(edit func(*model.Entry)) func() *model.Entry {
 		return func() *model.Entry {
 			e := &model.Entry{ID: "20260101-100000-d-cpt-new", Type: model.TypeDecision, Layer: model.LayerConceptual, Kind: model.KindDirective,
-				Intent: model.IntentGuiding, Confidence: "high", Content: "# Authorship fixture entry\n\nBody.", ApprovedBy: "Ada", Reason: "It keeps the build green.", ReasonBy: "agent", IntentBy: "Ada"}
+				Intent: model.IntentGuiding, Confidence: "high", Content: "Body.", ApprovedBy: "Ada", Reason: "It keeps the build green.", ReasonBy: "agent", IntentBy: "Ada"}
 			edit(e)
 			return e
 		}
@@ -59,7 +59,7 @@ func TestApprovedAuthorshipConstruction(t *testing.T) {
 		{"an approved directive the agent also decided", directive(func(e *model.Entry) { e.DecidedBy = model.DecidedByAgent }), "approved-by"},
 		{"an approved plan without a reason", directive(func(e *model.Entry) {
 			e.Kind, e.Intent, e.IntentBy, e.Reason, e.ReasonBy = model.KindPlan, "", "", "", ""
-			e.Content = "# Authorship fixture entry\n\nBody.\n\n## Acceptance criteria\n\n- [ ] It holds."
+			e.Content = "Body.\n\n## Acceptance criteria\n\n- [ ] It holds."
 		}), ""},
 		{"an approved activity without a reason", directive(func(e *model.Entry) {
 			e.Kind, e.Intent, e.IntentBy, e.Reason, e.ReasonBy = model.KindActivity, "", "", "", ""
@@ -70,10 +70,10 @@ func TestApprovedAuthorshipConstruction(t *testing.T) {
 		{"reason-by on an entry no one approved", directive(func(e *model.Entry) { e.ApprovedBy, e.IntentBy = "", "" }), "reason-by"},
 		{"intent-by on an approved plan", directive(func(e *model.Entry) { e.Kind, e.Intent = model.KindPlan, "" }), "intent-by"},
 		{"an approved signal", func() *model.Entry {
-			return &model.Entry{ID: "20260101-100000-s-tac-new", Type: model.TypeSignal, Layer: model.LayerTactical, Kind: model.KindGap, Confidence: "high", Content: "# Authorship fixture entry\n\nBody.", ApprovedBy: "Ada"}
+			return &model.Entry{ID: "20260101-100000-s-tac-new", Type: model.TypeSignal, Layer: model.LayerTactical, Kind: model.KindGap, Confidence: "high", Content: "Body.", ApprovedBy: "Ada"}
 		}, ""},
 		{"an approved signal with a reason", func() *model.Entry {
-			return &model.Entry{ID: "20260101-100000-s-tac-new", Type: model.TypeSignal, Layer: model.LayerTactical, Kind: model.KindGap, Confidence: "high", Content: "# Authorship fixture entry\n\nBody.", ApprovedBy: "Ada", Reason: "Why.", ReasonBy: "Ada"}
+			return &model.Entry{ID: "20260101-100000-s-tac-new", Type: model.TypeSignal, Layer: model.LayerTactical, Kind: model.KindGap, Confidence: "high", Content: "Body.", ApprovedBy: "Ada", Reason: "Why.", ReasonBy: "Ada"}
 		}, "reason"},
 	}
 	for _, tc := range cases {
@@ -97,7 +97,7 @@ func TestApprovedAuthorshipConstruction(t *testing.T) {
 func TestApprovedAuthorshipRoundTrip(t *testing.T) {
 	e := &model.Entry{
 		ID: "20260101-100000-d-cpt-new", Type: model.TypeDecision, Layer: model.LayerConceptual, Kind: model.KindDirective, Intent: model.IntentGuiding,
-		Participants: []string{"Ada"}, ApprovedBy: "Ada", Reason: "It keeps the build green.", ReasonBy: "Ada", IntentBy: "agent", Content: "# Authorship fixture entry\n\nBody.",
+		Participants: []string{"Ada"}, ApprovedBy: "Ada", Reason: "It keeps the build green.", ReasonBy: "Ada", IntentBy: "agent", Content: "Body.",
 	}
 	text := model.FormatFrontmatter(e) + "\n" + e.Content + "\n"
 	for _, line := range []string{"approved-by: Ada", "reason-by: Ada", "intent-by: agent", "reason: It keeps the build green."} {

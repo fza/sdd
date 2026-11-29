@@ -98,9 +98,3 @@ func TestSimilarTitles_CutsTheBodyToAnIndexedChunk(t *testing.T) {
 		t.Errorf("a body within the cap should be searched whole, got %q", short.Phrase)
 	}
 }
-
-func TestSearchQueryAdmitsEveryEntryWithoutGates(t *testing.T) {
-	if !(query.SearchQuery{}).Admits(&model.Entry{ID: "20260101-100000-s-tac-aaa"}) {
-		t.Error("a query without the Titled and Exclude gates should admit an untitled entry")
-	}
-}

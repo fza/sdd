@@ -101,7 +101,7 @@ func TestTerminalWorkflowActionsSurfaceShellServeFailure(t *testing.T) {
 				// report+transition+completed (three resolves), then the shell
 				// re-serve resolves; fail that re-serve.
 				resolver.failResolutionAfter(6)
-				result, actionErr := workflow.Advance(t.Context(), identity, sdd.WorkflowAdvanceRequest{Instance: serve.Instance, Report: map[string]any{"body": "# Draft fixture entry\n\ndone"}})
+				result, actionErr := workflow.Advance(t.Context(), identity, sdd.WorkflowAdvanceRequest{Instance: serve.Instance, Report: map[string]any{"body": "done"}})
 				if actionErr == nil || result == nil || result.Status != "completed" || !strings.Contains(actionErr.Error(), "serving session shell after advancing") {
 					t.Fatalf("Advance = %+v, %v", result, actionErr)
 				}

@@ -48,7 +48,7 @@ func TestAVerifierReadingIsPagedForTheCallingHost(t *testing.T) {
 	capture := serve.Instance
 	callRaw(t, drafter, "gather", map[string]any{"session": session, "instance": capture, "ids": ids})
 	call(t, drafter, "next", map[string]any{"session": session, "instance": capture, "report": map[string]any{
-		"body": "# Tactical gap paged fixture nd2e1\n\nA tactical gap: the paged fixture observes the reading under load.", "entryKind": "gap", "layer": "tactical",
+		"body": "A tactical gap: the paged fixture observes the reading under load.", "entryKind": "gap", "layer": "tactical",
 		"refs":   []map[string]any{{"id": ids[0], "kind": "related", "desc": "the entry this gap sits beside"}},
 		"topics": []string{"testing/fixture"}, "confidence": "medium", "widenReport": "opened every fixture entry",
 	}}, &serve)

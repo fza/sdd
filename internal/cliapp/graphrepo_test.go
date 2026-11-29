@@ -24,9 +24,10 @@ func TestGraphInsideTheProjectCommitsThere(t *testing.T) {
 
 	runApp(t, project,
 		"new", "signal", "tactical",
-		"# Graph inside the project repository\n\nThe graph living inside the project's repository keeps one history for work and captures alike.",
+		"The graph living inside the project's repository keeps one history for work and captures alike.",
 		"--confidence", "high", "--skip-preflight",
 		"--summary", "An in-repo graph keeps captures beside the work.",
+		"--title", "test title",
 	)
 
 	if entries := graphEntries(t, filepath.Join(project, ".sdd", "graph")); len(entries) != 1 {
@@ -97,9 +98,10 @@ func captureSignal(t *testing.T, dir string) {
 	t.Helper()
 	runApp(t, dir,
 		"new", "signal", "tactical",
-		"# Graph beside the code repository\n\nThe code repository carries only the code, while signals and decisions live in a graph repository.",
+		"The code repository carries only the code, while signals and decisions live in a graph repository.",
 		"--confidence", "high", "--skip-preflight",
 		"--summary", "A graph repository keeps the code history free of capture commits.",
+		"--title", "Graph beside the code",
 	)
 }
 

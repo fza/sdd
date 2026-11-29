@@ -132,7 +132,7 @@ func TestRenderView_AsBodies_WithheldBodiesAreNamed(t *testing.T) {
 		withSummary("The long posture this project works by."), withContent("# Withheld\n\nNever served in part.\n"))
 	const pull = `topic("principles/interactive"):as-bodies:name("Working principles")`
 	notice := "(withheld for size, 1 whole — pull: " + pull + ")\n" +
-		"- 20260101-110000-s-prc-bbb — Withheld\n"
+		"- 20260101-110000-s-prc-bbb — The long posture this project works by.\n"
 
 	cases := []struct {
 		name   string

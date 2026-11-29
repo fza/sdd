@@ -99,7 +99,7 @@ func TestCaptureDismissals_SetAsidesStayUnlabelledAndNoneReturnsBlind(t *testing
 		proctest.WithRelevance(store), proctest.WithProofs(provenThreshold(t, judge)), proctest.WithPrefilter(sdd.Prefilter{Scorer: &countingScorer{score: 0}, Judge: judge}))
 	serve := session.Start(t, "capture", nil)
 	instance := serve.Instance
-	session.Report(t, instance, map[string]any{"body": "# Tactical gap fixture observes n6867\n\nA tactical gap: the fixture observes something.", "entryKind": "gap"})
+	session.Report(t, instance, map[string]any{"body": "A tactical gap: the fixture observes something.", "entryKind": "gap"})
 	gathered := session.Gather(t, instance)
 	if shown := slices.DeleteFunc(slices.Clone(gathered.SummaryIDs), func(id string) bool { return id == captureRefID }); len(shown) > 0 {
 		t.Fatalf("every candidate scored low, so none should return among the lines to judge, got %v:\n%s", shown, gathered.Text)

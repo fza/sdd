@@ -181,15 +181,15 @@ func TestPlainFillProgress_PacesLines(t *testing.T) {
 	}
 }
 
-func TestFillProgressCountsFilledEntries(t *testing.T) {
-	fill := &command.SummarizeCmd{OnSkipped: func(string) {}}
-	reporter := newFillProgress(fill)
-	if fill.OnSkipped != nil {
+func TestBackfillProgressCountsFilledEntries(t *testing.T) {
+	backfill := &command.SummarizeCmd{OnSkipped: func(string) {}}
+	reporter := newBackfillProgress(backfill)
+	if backfill.OnSkipped != nil {
 		t.Error("a skipped entry should print no line under the bar")
 	}
-	fill.OnPlanned(3)
-	fill.OnTitled("20260101-120000-s-prc-aaa", "A title")
-	fill.OnSummarized("20260101-120001-s-prc-bbb", "A summary.")
+	backfill.OnPlanned(3)
+	backfill.OnTitled("20260101-120000-s-prc-aaa", "A title")
+	backfill.OnSummarized("20260101-120001-s-prc-bbb", "A summary.")
 
 	snap, ok := reporter.Recv()
 	if !ok {

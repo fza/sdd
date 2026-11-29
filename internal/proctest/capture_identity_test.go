@@ -35,7 +35,7 @@ func newIdentityWorld(t *testing.T, connID string) (*proctest.World, *proctest.S
 // fixture the drafted identity must be distinct from the fixture actor.
 func actorDraft() map[string]any {
 	return map[string]any{
-		"body":        "# Proctest fixture entry\n\nMaria is CEO of networkteam with a full-stack background — the identity she brings from outside this project.",
+		"body":        "Maria is CEO of networkteam with a full-stack background — the identity she brings from outside this project.",
 		"entryKind":   "actor",
 		"layer":       "process",
 		"canonical":   "Maria",
@@ -47,7 +47,7 @@ func actorDraft() map[string]any {
 
 func roleDraft() map[string]any {
 	return map[string]any{
-		"body":        "# Proctest fixture entry\n\nChristopher is the principal developer here and holds the strategic and conceptual calls.",
+		"body":        "Christopher is the principal developer here and holds the strategic and conceptual calls.",
 		"entryKind":   "role",
 		"layer":       "process",
 		"roleActor":   "Christopher",
@@ -154,7 +154,7 @@ func TestCapture_OrdinaryKindStrayCanonicalBlocks(t *testing.T) {
 	// A canonical on a gap is a stray per-kind field — the boundary's
 	// projection reports it instead of a kind branch silently ignoring it.
 	serve = session.Report(t, serve.Instance, map[string]any{
-		"body":        "# Proctest fixture entry\n\nA tactical gap carrying a stray canonical.",
+		"body":        "A tactical gap carrying a stray canonical.",
 		"entryKind":   "gap",
 		"layer":       "tactical",
 		"canonical":   "Christopher",
@@ -175,7 +175,7 @@ func TestCapture_RootEntryPassesWithoutRefsOrTopics(t *testing.T) {
 	_, session := newIdentityWorld(t, "identity-root")
 	serve := session.Start(t, "capture", nil)
 	serve = session.Report(t, serve.Instance, map[string]any{
-		"body":        "# Proctest fixture entry\n\nA genuinely root observation with nothing upstream to point at.",
+		"body":        "A genuinely root observation with nothing upstream to point at.",
 		"entryKind":   "gap",
 		"layer":       "tactical",
 		"confidence":  "medium",
@@ -225,7 +225,7 @@ func TestCapture_ActorKindOnANonActorStalls(t *testing.T) {
 	_, session := newIdentityWorld(t, "identity-actor-kind-stray")
 	serve := session.Start(t, "capture", nil)
 	serve = session.Report(t, serve.Instance, map[string]any{
-		"body":        "# Tactical gap carrying stray n4731\n\nA tactical gap carrying a stray actor kind.",
+		"body":        "A tactical gap carrying a stray actor kind.",
 		"entryKind":   "gap",
 		"layer":       "tactical",
 		"actorKind":   "human",
@@ -298,7 +298,7 @@ func draftReclassifyingCapture(t *testing.T, connID string) (*proctest.Session, 
 	instance := serve.Instance
 
 	serve = session.Report(t, instance, map[string]any{
-		"body":        "# Helper is coding assistant n8b4e\n\nHelper is the coding assistant that drafts changes for review.",
+		"body":        "Helper is the coding assistant that drafts changes for review.",
 		"entryKind":   "actor",
 		"layer":       "process",
 		"canonical":   "Helper",

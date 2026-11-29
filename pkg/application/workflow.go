@@ -389,6 +389,7 @@ func (a *Application) OpenWorkflow(ctx context.Context, identity RequestIdentity
 	if err != nil {
 		return nil, nil, err
 	}
+	a.startTitleBackfill(ctx, runtime, created.Metadata.Branch, SyncOnSessionStart)
 	return w, public, nil
 }
 
@@ -451,6 +452,7 @@ func (a *Application) refreshWorkflow(ctx context.Context, identity RequestIdent
 			return nil, err
 		}
 	}
+	a.startTitleBackfill(ctx, runtime, stored.Metadata.Branch, SyncOnCall)
 	return a.replayWorkflow(ctx, identity, runtime, stored)
 }
 
@@ -1367,9 +1369,6 @@ func (w *WorkflowSession) infoBlock() (string, error) {
 	infoBlock.WriteString(base)
 	if w.branch != "" {
 		fmt.Fprintf(&infoBlock, "\nBranch binding: %s", w.branch)
-	}
-	if len(info.Notices) > 0 {
-		infoBlock.WriteString("\nNotices:\n- " + strings.Join(info.Notices, "\n- "))
 	}
 	return infoBlock.String(), nil
 }

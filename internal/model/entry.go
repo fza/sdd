@@ -4,8 +4,10 @@ import (
 	"crypto/rand"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/networkteam/sdd/pkg/application/types"
@@ -323,7 +325,7 @@ type Entry struct {
 	Grounding    string    // GroundingSkipped when the capture bypassed the grounding gate; empty otherwise
 	Verification string    // VerificationSkipped when the user skipped a verifier; empty otherwise
 	Attachments  []string  // filenames: discovered from the co-located attachment directory on read, declared from staged handles at the write gate
-	Title        string    // short headline naming the entry's subject, mirrored from the body's title heading or generated; optional at graph schema 1
+	Title        string    // short headline naming the entry's subject, generated with the summary; optional at graph schema 1
 	Summary      string    // LLM-generated summary: this entry + direct relationships
 	Warnings     []Warning // issues found reading the entry; a graph's validation findings are Graph.WarningsFor's
 	// Embedded marks a base entry compiled into the sdd binary (base
@@ -442,16 +444,120 @@ func (e *Entry) IsTaskProcedure() bool {
 }
 
 // FirstSummarySentence returns the leading sentence of the entry's stored
-// summary, falling back to the body after its title heading when no summary
-// is stored — the one-line micro-summary shared by show trees, brief entry
-// lines, and serve-side enumerations. A sentence ends at the first ". " or
-// line break, whichever comes first.
+// summary, falling back to the body when no summary is stored — the
+// one-line micro-summary shared by show trees, brief entry lines, and
+// serve-side enumerations. A sentence ends at the first ". " or line
+// break, whichever comes first.
 func (e *Entry) FirstSummarySentence() string {
 	src := e.Summary
 	if src == "" {
-		src = e.Prose()
+		src = e.Content
 	}
 	return FirstSentence(src)
+}
+
+// ListingTitle names the entry on a one-line listing: its title, or the
+// first summary sentence for an entry that has none yet.
+func (e *Entry) ListingTitle() string {
+	if e.Title != "" {
+		return e.Title
+	}
+	return e.FirstSummarySentence()
+}
+
+// TitleRule is the guidance every title writer follows, the title model and
+// an agent writing a title alike, rendered from here into each surface that
+// states it.
+const TitleRule = "A title names the entry's subject for a reader scanning a list of entries: a noun phrase of 3 to 8 plain words, at most 50 characters, starting with a capital letter, like \"Daemon project removal\". Write code terms (a command, identifier, file or package name) and proper nouns (a product, tool, service or company name) as backtick code spans in their own casing wherever they appear; a title naming one first opens with the code span, like \"`sdd` info JSON output\", \"`macOS` signing failure\" or \"`GitHub` token rotation\". A title uses no quotation marks: a code term or proper noun is a code span instead."
+
+// CapitalizeTitle starts a title with a capital letter, whatever wrote it:
+// listings show titles in a column, and a mix of cases reads as noise there.
+// A title opening with a code span keeps its casing, a backtick having no
+// capital.
+func CapitalizeTitle(title string) string {
+	first, size := utf8.DecodeRuneInString(title)
+	if size == 0 {
+		return title
+	}
+	return string(unicode.ToTitle(first)) + title[size:]
+}
+
+// titleTrailers are trimmed from a title's end: a title names a subject and
+// closes on none of them. A question mark stays, as do a closing code span or
+// bracket.
+const titleTrailers = ".,;:!…-–—"
+
+// titleQuotes are removed wherever they stand (TitleRule). Single quotes stay:
+// they double as apostrophes.
+const titleQuotes = "\"“”„«»"
+
+// NormalizeTitle is the form every stored title takes, whatever wrote it:
+// double quotes removed, whitespace trimmed from both ends, trailing
+// punctuation but a question mark trimmed from the end, and capitalized.
+func NormalizeTitle(title string) string {
+	title = strings.Map(func(r rune) rune {
+		if strings.ContainsRune(titleQuotes, r) {
+			return -1
+		}
+		return r
+	}, title)
+	for strings.Contains(title, "  ") {
+		title = strings.ReplaceAll(title, "  ", " ")
+	}
+	title = strings.TrimRightFunc(strings.TrimSpace(title), func(r rune) bool {
+		return unicode.IsSpace(r) || strings.ContainsRune(titleTrailers, r)
+	})
+	return CapitalizeTitle(title)
+}
+
+// TitleBackfill counts what filling the missing titles of entries costs:
+// entries lacking a summary get summary and title from one call, whether or
+// not they hold a title; entries holding a summary but no title get a
+// title-only call. Embedded entries have no file to write and are not counted.
+func TitleBackfill(entries []*Entry) (withSummary, titleOnly int) {
+	for _, e := range entries {
+		switch {
+		case e.Embedded:
+		case e.Summary == "":
+			withSummary++
+		case e.Title == "":
+			titleOnly++
+		}
+	}
+	return withSummary, titleOnly
+}
+
+// TitleBackfillBatch is the most untitled entries one background backfill
+// titles; the rest wait for a later trigger.
+const TitleBackfillBatch = 10
+
+// UntitledNewestFirst returns up to limit entries without a title, newest
+// first. Embedded entries have no file to write and are left out.
+func UntitledNewestFirst(entries []*Entry, limit int) []*Entry {
+	var untitled []*Entry
+	for _, e := range entries {
+		if !e.Embedded && e.Title == "" {
+			untitled = append(untitled, e)
+		}
+	}
+	slices.SortFunc(untitled, func(a, b *Entry) int { return strings.Compare(b.ID, a.ID) })
+	return untitled[:min(len(untitled), limit)]
+}
+
+// SimilarTitleCount is how many titles of the entries nearest an entry's body
+// a title call is shown, so the title it writes stands apart from them.
+const SimilarTitleCount = 5
+
+// RepeatedTitle returns the title of an entry other than id that title
+// repeats, compared trimmed and case-insensitively.
+func RepeatedTitle(entries []*Entry, title, id string) (string, bool) {
+	title = strings.TrimSpace(title)
+	for _, e := range entries {
+		if e.ID != id && e.Title != "" && strings.EqualFold(strings.TrimSpace(e.Title), title) {
+			return e.Title, true
+		}
+	}
+	return "", false
 }
 
 // FirstSentence returns the leading sentence of text. A sentence ends at the
@@ -1000,26 +1106,21 @@ func (e *Entry) LayerLabel() string {
 }
 
 // CaptureCommitMessage is the message of the commit that captures e. The
-// subject carries its type, layer and title, its title heading, or its
-// opening content where it has neither, so the history names what was
-// captured; the Entry trailer carries its ID, so `git log --grep` finds the
-// commit by entry.
+// subject carries its type, layer and title, or its opening content where it
+// has no title, so the history names what was captured; the Entry trailer
+// carries its ID, so `git log --grep` finds the commit by entry.
 func (e *Entry) CaptureCommitMessage() string {
-	name := e.Title
-	if name == "" {
-		name = e.HeadingTitle()
+	subject := e.Title
+	if subject == "" {
+		subject = e.ShortContent(72)
 	}
-	if name == "" {
-		name = e.ShortContent(72)
-	}
-	return fmt.Sprintf("sdd: %s %s %s\n\nEntry: %s", e.TypeLabel(), e.LayerLabel(), name, e.ID)
+	return fmt.Sprintf("sdd: %s %s %s\n\nEntry: %s", e.TypeLabel(), e.LayerLabel(), subject, e.ID)
 }
 
-// ShortContent returns the body after its title heading truncated to maxLen,
-// preferring sentence boundaries. Accumulates complete sentences up to the
-// limit. If no sentence fits, accumulates words.
+// ShortContent returns content truncated to maxLen, preferring sentence boundaries.
+// Accumulates complete sentences up to the limit. If no sentence fits, accumulates words.
 func (e *Entry) ShortContent(maxLen int) string {
-	line := e.Prose()
+	line := e.Content
 	if idx := strings.Index(line, "\n"); idx >= 0 {
 		line = line[:idx]
 	}

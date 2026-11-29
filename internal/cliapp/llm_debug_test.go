@@ -27,7 +27,7 @@ func TestLLMDebugWritesATranscriptPerCall(t *testing.T) {
 				writeFile(t, filepath.Join(project, ".sdd", "config.yaml"), strings.Replace(committed, "llm:\n", tc.committed, 1))
 			}
 
-			output, err := runReleased(t, project, "new", "s", "tac", "--confidence", "high", "--skip-preflight", "# Gap with a debug transcript\n\nA new gap.")
+			output, err := runReleased(t, project, "new", "s", "tac", "--confidence", "high", "--skip-preflight", "--summary", "S.", "A new gap.")
 			if err != nil {
 				t.Fatalf("the write should go through: %v\n%s", err, output)
 			}

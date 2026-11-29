@@ -48,16 +48,25 @@ func TestServeAndInfoOnASchemaOneGraph(t *testing.T) {
 func TestWritesOnASchemaOneGraphCarryTitles(t *testing.T) {
 	project := newUntitledProject(t)
 
-	output, err := runReleased(t, project, "new", "s", "tac", "--confidence", "high", "--skip-preflight", "--summary", "S.", "# Gap on a schema one graph\n\nA new gap.")
+	output, err := runReleased(t, project, "new", "s", "tac", "--confidence", "high", "--skip-preflight", "--summary", "S.", "A new gap.")
 	if err != nil {
 		t.Fatalf("a write on a schema-1 graph should go through: %v\n%s", err, output)
 	}
 	written := gitIn(t, project, "show", "--name-only", "--format=", "HEAD")
 	entry := readFile(t, filepath.Join(project, strings.TrimSpace(written)))
-	if !strings.Contains(entry, "\ntitle: Gap on a schema one graph\n") {
-		t.Errorf("an entry on a schema-1 graph should carry its title heading as its title:\n%s", entry)
+	if !strings.Contains(entry, "\ntitle: ") {
+		t.Errorf("an entry on a schema-1 graph should carry a generated title:\n%s", entry)
 	}
 	if meta := readFile(t, filepath.Join(project, ".sdd", "meta.json")); !strings.Contains(meta, `"graph_schema_version": 1`) {
 		t.Errorf("a write should leave the graph's schema alone:\n%s", meta)
+	}
+
+	output, err = runReleased(t, project, "new", "s", "tac", "--confidence", "high", "--skip-preflight", "--summary", "S.", "--title", "Explicit title", "Another gap.")
+	if err != nil {
+		t.Fatalf("an explicit title on a schema-1 graph should be accepted: %v\n%s", err, output)
+	}
+	written = gitIn(t, project, "show", "--name-only", "--format=", "HEAD")
+	if entry := readFile(t, filepath.Join(project, strings.TrimSpace(written))); !strings.Contains(entry, "title: Explicit title") {
+		t.Errorf("the explicit title should be written as given:\n%s", entry)
 	}
 }

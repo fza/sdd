@@ -20,7 +20,7 @@ func TestDryRunPreflightAppendsToTheUsageLog(t *testing.T) {
 	usageLog := filepath.Join(t.TempDir(), "usage.jsonl")
 	t.Setenv("SDD_USAGE_LOG", usageLog)
 
-	result := f.run(t, "new", "--confidence", "high", "--dry-run", "s", "tac", "# Dry-run signal for the usage log\n\nA dry-run signal.")
+	result := f.run(t, "new", "--confidence", "high", "--dry-run", "s", "tac", "A dry-run signal.")
 	if result.err != nil {
 		t.Fatalf("new --dry-run: %v\n%s", result.err, result.stderr)
 	}

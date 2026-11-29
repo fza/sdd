@@ -44,7 +44,7 @@ func (l *landedLock) Lock(context.Context) (func(), error) {
 // A failure after the commit landed names the step that failed and how to
 // finish it; it never reads as a failed git commit.
 func TestCommitThatLandedIsNotReportedAsAFailedCommit(t *testing.T) {
-	text := "A summary set by hand."
+	text, title := "A summary set by hand.", "Hand-set title"
 	for _, tc := range []struct {
 		name string
 		run  func(t *testing.T, h *handlers.Handler) error
@@ -57,8 +57,8 @@ func TestCommitThatLandedIsNotReportedAsAFailedCommit(t *testing.T) {
 		}},
 		{name: "new", run: func(_ *testing.T, h *handlers.Handler) error {
 			return h.NewEntry(context.Background(), &command.NewEntryCmd{
-				Type: model.TypeSignal, Layer: model.LayerTactical, Description: "# Capture whose commit lands\n\nA capture whose commit lands.",
-				Summary: "The capture commit lands.", SkipPreflight: true,
+				Type: model.TypeSignal, Layer: model.LayerTactical, Description: "A capture whose commit lands.",
+				Summary: "The capture commit lands.", Title: title, SkipPreflight: true,
 			})
 		}},
 		{name: "wip start", run: func(_ *testing.T, h *handlers.Handler) error {
@@ -89,7 +89,7 @@ func TestCommitThatLandedIsNotReportedAsAFailedCommit(t *testing.T) {
 				committer := &landedCommitter{}
 				options := handlers.Options{
 					GraphDir: graphDir, SDDDir: sddDir, Reader: &graphReader{}, Committer: committer, Stderr: &bytes.Buffer{},
-					LLMRunner: &stubRunner{text: "Generated stub summary.", numbered: true},
+					LLMRunner: &stubRunner{text: "GENERATED", numbered: true},
 				}
 				if failure.publish {
 					repo := &synctest.Repo{Upstream: "origin/main", Ahead: 1, GraphAhead: 1}

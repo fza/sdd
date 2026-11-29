@@ -7,27 +7,20 @@ import (
 	"github.com/networkteam/sdd/internal/model"
 )
 
-func TestTitleHelpStatesTheTitleRule(t *testing.T) {
-	cases := []struct {
-		command string
-		want    []string
-	}{
-		{command: "new", want: []string{"# <title>", "repeats another entry's title", model.TitleRule}},
-		{command: "summarize", want: []string{"--title TITLE", "title heading", model.TitleRule}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.command, func(t *testing.T) {
+func TestTitleFlagHelpStatesTheTitleRule(t *testing.T) {
+	for _, command := range []string{"new", "summarize"} {
+		t.Run(command, func(t *testing.T) {
 			f := newAppFixture(t)
-			result := f.run(t, tc.command, "--help")
+			result := f.run(t, command, "--help")
 			if result.err != nil {
-				t.Fatalf("%s --help: %v\n%s", tc.command, result.err, result.stderr)
+				t.Fatalf("%s --help: %v\n%s", command, result.err, result.stderr)
 			}
-			// Descriptions wrap at the terminal width; the rule reads whole across lines.
-			help := strings.Join(strings.Fields(result.stdout+result.stderr), " ")
-			for _, want := range tc.want {
-				if !strings.Contains(help, want) {
-					t.Errorf("the help should say where the title comes from and state the title rule whole, missing %q:\n%s", want, help)
-				}
+			help := result.stdout + result.stderr
+			if !strings.Contains(help, model.TitleRule) {
+				t.Errorf("the --title help should state the title rule:\n%s", help)
+			}
+			if strings.Contains(help, "title verbatim") {
+				t.Errorf("the --title help should not claim the title is stored verbatim:\n%s", help)
 			}
 		})
 	}

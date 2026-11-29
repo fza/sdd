@@ -18,10 +18,10 @@ framing: |
   ## Recent graph movement, newest 5
 
     20261109-010000-d-prc-vfy process procedure decision Verify is the deep draft verifier, run as the delegate a capture dispatches once pre-flight leaves no high…
-    20260921-120000-s-tac-op1 tactical gap signal Draft fixture entry
-    20260828-160000-s-prc-rfk process fact signal Connecting entries: the reference kinds
-    20260818-120000-s-prc-dsc process fact signal Telling the kinds apart: choosing a kind
-    20260818-110500-s-prc-ann process fact signal Making a thread findable: the annotation kind
+    20260921-120000-s-tac-op1 tactical gap signal Test title
+    20260828-160000-s-prc-rfk process fact signal Reference kinds connect entries: a ref is a contextual pointer with no status effect, written on the source…
+    20260818-120000-s-prc-dsc process fact signal Tests that settle an entry's kind when two compete, sorted by the drafter's situation, not by pair.
+    20260818-110500-s-prc-ann process fact signal Annotation kind adds no proposition of its own: it lays topic labels over entries already written, so a…
   (+28 more: call view with layout `skip(5):n(28):rank(by(date)):brief:as-list`)
 
   Graph health: 3 warning(s), 0 unreadable entry/entries.
@@ -31,9 +31,7 @@ framing: |
 goal: put the choice to the user through your host's question tool where it has one, else one plain-text question; relay their answer verbatim
 instance: i_2
 instructions: |
-  Play back to the user: # Draft fixture entry
-
-  Test capture entry: the fixture oscillation gap also shows up in integration tests. This entry exists to verify the engine write path end to end.
+  Play back to the user: Test capture entry: the fixture oscillation gap also shows up in integration tests. This entry exists to verify the engine write path end to end.
 
   Cancelled operation "newEntry". Returned to interaction "playback" without advancing it. It left: entry 20260921-120000-s-tac-op1, published. Nothing cleaned up. Confirming again starts a new operation with new identifiers.
 pending_chooser:

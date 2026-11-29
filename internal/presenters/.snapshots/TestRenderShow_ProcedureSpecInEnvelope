@@ -20,11 +20,13 @@ steps:
           to: end(completed)
 ---
 
-# Example move
+# body
+
+## Example move
 
 Turns a pointer into an account.
 
-## unit: work
+### unit: work
 
 Do the work.
 

@@ -56,7 +56,7 @@ func TestCaptureGrounding_FarFloorSparesTheNeighbourhoodOfReferencesAlone(t *tes
 	instance := session.Start(t, "capture", nil).Instance
 	session.Gather(t, instance, dismissed)
 	draft := captureDraft()
-	draft["body"] = "# Tactical gap fixture observes n5d7b\n\nA tactical gap: the fixture observes something about omega."
+	draft["body"] = "A tactical gap: the fixture observes something about omega."
 	draft["verdicts"] = []any{map[string]any{"ids": []any{dismissed}, "code": model.VerdictCovered}}
 	session.Report(t, instance, draft)
 
@@ -97,7 +97,7 @@ func TestCaptureGrounding_FarFloorVerdictsRideTheReadingToTheLedger(t *testing.T
 	world.GatherQuery, world.GatherTerms = "omega gaps", []string{"omega"}
 	instance := session.Start(t, "capture", nil).Instance
 	draft := captureDraft()
-	draft["body"] = "# Tactical gap fixture observes n5d7b\n\nA tactical gap: the fixture observes something about omega."
+	draft["body"] = "A tactical gap: the fixture observes something about omega."
 	session.Report(t, instance, draft)
 
 	first := session.Gather(t, instance)
@@ -250,7 +250,7 @@ func TestCaptureGrounding_HeldFarFloorVerdictsYieldToALaterReferenceAndAStepDown
 			world.GatherQuery, world.GatherTerms = "omega gaps", []string{"omega"}
 			instance := session.Start(t, "capture", nil).Instance
 			draft := captureDraft()
-			draft["body"] = "# Tactical gap fixture observes n5d7b\n\nA tactical gap: the fixture observes something about omega."
+			draft["body"] = "A tactical gap: the fixture observes something about omega."
 			session.Report(t, instance, draft)
 
 			first := session.Gather(t, instance)
@@ -335,7 +335,7 @@ func TestCaptureGrounding_AHiddenEntryThePersonNamesIsAMiss(t *testing.T) {
 	world.GatherQuery, world.GatherTerms = "omega gaps", []string{"omega"}
 	instance := session.Start(t, "capture", nil).Instance
 	draft := captureDraft()
-	draft["body"] = "# Tactical gap fixture observes n5d7b\n\nA tactical gap: the fixture observes something about omega."
+	draft["body"] = "A tactical gap: the fixture observes something about omega."
 	session.Report(t, instance, draft)
 	gathered := session.Gather(t, instance)
 	if floorCount(gathered.Text) == 0 || len(fixtureShown(entries, gathered.SummaryIDs)) != 0 {

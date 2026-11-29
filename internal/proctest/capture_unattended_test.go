@@ -30,7 +30,7 @@ func blockedAutonomousCapture(t *testing.T, connID string) (*proctest.World, *pr
 // second block parks at.
 func parkAfterSecondBlock(t *testing.T, session *proctest.Session, instance string) *sdd.WorkflowServe {
 	t.Helper()
-	serve := session.Decide(t, instance, "reviseOrOverride", "revise", map[string]any{"body": "# " + captureTitle + "\n\nA tactical gap: the fixture observes something twice."}, "fold in the finding")
+	serve := session.Decide(t, instance, "reviseOrOverride", "revise", map[string]any{"body": "A tactical gap: the fixture observes something twice."}, "fold in the finding")
 	proctest.RequireStep(t, serve, "playback")
 	return session.Decide(t, instance, "playback", "confirm", nil, "the revision holds")
 }
@@ -92,7 +92,7 @@ func TestUnattended_ASecondBlockParksTheCapture(t *testing.T) {
 	if serve.PendingChooser != nil || serve.ReportSchema != nil {
 		t.Errorf("a parked serve should offer the agent no answer, got %+v and %v", serve.PendingChooser, serve.ReportSchema)
 	}
-	if _, err := session.DecideErr(t, instance, "reviseOrOverride", "revise", map[string]any{"body": "# " + captureTitle + "\n\nAnother try."}, "once more"); err == nil || !strings.Contains(err.Error(), "reviseOrOverride is parked") || !strings.Contains(err.Error(), "dialogue.mode guided") {
+	if _, err := session.DecideErr(t, instance, "reviseOrOverride", "revise", map[string]any{"body": "Another try."}, "once more"); err == nil || !strings.Contains(err.Error(), "reviseOrOverride is parked") || !strings.Contains(err.Error(), "dialogue.mode guided") {
 		t.Fatalf("a parked step should refuse the agent's further answers and name the guided mode a person answers in, got %v", err)
 	}
 }

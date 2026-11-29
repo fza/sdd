@@ -18,6 +18,15 @@ func TestWritesRefuseAGraphSchemaUnknownToTheBinary(t *testing.T) {
 			_, err := f.app.CreateEntry(t.Context(), f.identity, "example", f.binding, draft)
 			return err
 		}},
+		{name: "title correction", write: func(f *writeFixture) error {
+			_, err := f.app.ReplaceSummary(t.Context(), f.identity, "example", f.binding, sdd.SummaryReplacement{
+				Publication: sdd.PublicationKey{Session: f.binding.SessionID, Sequence: 1, Discriminator: "summary"},
+				EntryID:     "20260427-120000-s-prc-tx1",
+				Summary:     "A summary.",
+				Title:       "A title",
+			})
+			return err
+		}},
 	}
 
 	for _, tt := range tests {

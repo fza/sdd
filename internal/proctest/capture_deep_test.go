@@ -24,11 +24,7 @@ import (
 	"github.com/networkteam/sdd/test"
 )
 
-// deepHeading opens every body of the deep exchanges: captureDraft's title
-// heading, so a change to a draft started from either keeps its title.
-const deepHeading = "# " + captureTitle + "\n\n"
-
-const deepBody = deepHeading + "A tactical gap: the fixture observes something."
+const deepBody = "A tactical gap: the fixture observes something."
 
 func newDeepWorld(t *testing.T, connID string, policy sdd.VerifierPolicy, options ...proctest.Option) (*proctest.World, *proctest.Session) {
 	t.Helper()
@@ -172,7 +168,7 @@ func TestCaptureDeep_ADraftLargerThanAPageServesWhole(t *testing.T) {
 	world, session := newDeepWorld(t, "deep-large", sdd.VerifierPolicy{})
 	draft := captureDraft()
 	const end = "The draft's closing sentence names the last observation."
-	draft["body"] = deepHeading + strings.Repeat("The fixture observes one more thing about the capture writer and its pages.\n\n", 200) + end
+	draft["body"] = strings.Repeat("The fixture observes one more thing about the capture writer and its pages.\n\n", 200) + end
 	x := startDeep(t, world, session, draft)
 	_, resume := world.Resume(t, x.dispatch.Session, "verifier")
 	reading := resume.Open[0].Instructions
@@ -294,7 +290,7 @@ func TestCaptureDeep_ContestRoundBuildsTheProposal(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "accept reports body, which the proposal rewrites") {
 		t.Fatalf("a body other than the proposal's should be refused, got %v", err)
 	}
-	serve = session.Answer(t, x.instance, "deepProposal", "accept", map[string]any{"body": deepHeading + "A tactical gap: the fixture observes the attachment writer dropping a file."}, "")
+	serve = session.Answer(t, x.instance, "deepProposal", "accept", map[string]any{"body": "A tactical gap: the fixture observes the attachment writer dropping a file."}, "")
 	proctest.RequireStep(t, serve, "playback")
 	serve = session.Answer(t, x.instance, "playback", "confirm", nil, "yes, with the verifier's change")
 	proctest.RequireStep(t, serve, "verifySummary")
@@ -367,7 +363,7 @@ func TestCaptureDeep_AcceptMergesTheDraftersOwnFixes(t *testing.T) {
 		"bodyPatch":  []any{deepEdit("A tactical gap:", "A tactical gap in capture:")},
 	}, "")
 	entry := writeDeepEntry(t, x, serve)
-	if entry.Content != deepHeading+"A tactical gap in capture: the fixture observes the attachment writer dropping a file." || entry.Confidence != "low" {
+	if entry.Content != "A tactical gap in capture: the fixture observes the attachment writer dropping a file." || entry.Confidence != "low" {
 		t.Fatalf("the entry should carry the proposal and the drafter's own fixes, got %q at confidence %s", entry.Content, entry.Confidence)
 	}
 }
@@ -387,7 +383,7 @@ func TestCaptureDeep_AcceptWritesTheProposalOverAStagedBody(t *testing.T) {
 		"bodyPatch": []any{deepEdit("A tactical gap:", "A tactical gap in capture:")},
 	}, "")
 	entry := writeDeepEntry(t, x, serve)
-	if strings.TrimSpace(entry.Content) != deepHeading+"A tactical gap in capture: the fixture observes the attachment writer dropping a file." {
+	if strings.TrimSpace(entry.Content) != "A tactical gap in capture: the fixture observes the attachment writer dropping a file." {
 		t.Fatalf("the entry should carry the proposal and the drafter's body edit, not the staged file, got %q", entry.Content)
 	}
 }
@@ -685,7 +681,7 @@ func TestCaptureDeep_WeighingRecommendsRunForACheckablePath(t *testing.T) {
 	checkout := fstest.MapFS{"internal/engine/spec.go": {Data: []byte("package engine")}}
 	_, session := newDeepWorld(t, "deep-weigh-run", sdd.VerifierPolicy{Skip: "weighed"}, proctest.WithCheckout(checkout))
 	draft := captureDraft()
-	draft["body"] = "# Tactical gap internal engine n1b84\n\nA tactical gap: `internal/engine/spec.go` refuses the fixture."
+	draft["body"] = "A tactical gap: `internal/engine/spec.go` refuses the fixture."
 	_, serve := confirmedDeepCapture(t, session, draft)
 	proctest.RequireStep(t, serve, "deepWeigh")
 	if !strings.Contains(serve.Instructions, "Recommended: run, because it names internal/engine/spec.go, a path in the checkout") {
@@ -833,7 +829,7 @@ func TestCaptureDeep_ACutSkipEndsWithTheDraftItCovered(t *testing.T) {
 	serve = session.Answer(t, instance, "preflightUnjudged", "skip", nil, "skip it")
 	proctest.RequireStep(t, serve, "lateEntries")
 	world.LLM.DuringPreflight, world.LLM.PreflightErr = nil, nil
-	serve = session.Answer(t, instance, "lateEntries", "revise", map[string]any{"body": deepHeading + "A tactical gap: the fixture observes something new."}, "")
+	serve = session.Answer(t, instance, "lateEntries", "revise", map[string]any{"body": "A tactical gap: the fixture observes something new."}, "")
 	proctest.RequireStep(t, serve, "playback")
 	serve = session.Answer(t, instance, "playback", "confirm", nil, "write it")
 	proctest.RequireStep(t, serve, "deepWeigh")
@@ -961,9 +957,9 @@ func TestCaptureDeep_AFreshVerifierOnceTheChildEndedReadsADelta(t *testing.T) {
 	}
 	session.Refresh(t)
 	session.Answer(t, x.instance, "deepAnswer", "accept", nil, "")
-	serve := session.Answer(t, x.instance, "deepProposal", "accept", map[string]any{"body": deepHeading + "A tactical gap: the fixture observes a subject."}, "")
+	serve := session.Answer(t, x.instance, "deepProposal", "accept", map[string]any{"body": "A tactical gap: the fixture observes a subject."}, "")
 	proctest.RequireStep(t, serve, "playback")
-	serve = session.Answer(t, x.instance, "playback", "adjust", map[string]any{"body": deepHeading + "A tactical gap: the fixture observes a subject twice."}, "one more word")
+	serve = session.Answer(t, x.instance, "playback", "adjust", map[string]any{"body": "A tactical gap: the fixture observes a subject twice."}, "one more word")
 	proctest.RequireStep(t, serve, "playback")
 	serve = session.Answer(t, x.instance, "playback", "confirm", nil, "now write it")
 	proctest.RequireStep(t, serve, "deepDispatch")

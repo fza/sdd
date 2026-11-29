@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 
@@ -16,7 +15,6 @@ import (
 	"github.com/networkteam/sdd/internal/finders"
 	"github.com/networkteam/sdd/internal/llmops"
 	"github.com/networkteam/sdd/internal/model"
-	"github.com/networkteam/sdd/internal/query"
 	"github.com/networkteam/sdd/internal/secrets"
 )
 
@@ -29,11 +27,9 @@ import (
 // the factory applies a rate limiter on top. A short-lived mutex guards graph
 // reads and writes; the LLM call itself runs without the lock.
 //
-// A title is written where model.Entry.TitleWritable allows it: a fill writes
-// only a missing one, a regenerating run also replaces a stored title, except
-// one mirroring the entry's title heading. One call writes the summary and the
-// title; an entry keeping its title gets a summary-only call, and one keeping
-// its summary the title-only call, so what was set by hand survives the fill.
+// One call writes an entry's summary and title together. An --all run that
+// finds a summary without a title asks for the title alone, so a summary
+// corrected by hand survives the fill.
 //
 // When cmd.ExplicitText or cmd.ExplicitTitle is set, the LLM is bypassed
 // entirely: the supplied text is written on a single named entry.
@@ -54,9 +50,6 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) (err
 
 	// Explicit-text path: single entry, no LLM call.
 	if cmd.ExplicitText != nil || cmd.ExplicitTitle != nil {
-		if cmd.Only != (model.DescriptionFields{}) {
-			return fmt.Errorf("--only cannot be combined with --text or --title")
-		}
 		if len(cmd.EntryIDs) != 1 {
 			return fmt.Errorf("--text and --title require exactly one entry ID (no --all, no multi-entry batches)")
 		}
@@ -114,12 +107,9 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) (err
 	// --all fills only what is missing unless --force regenerates every
 	// entry; named entries always regenerate. Decided before any worker
 	// writes, so the planned count is known up front.
-	regenerate := !isAll || cmd.Force
-	fields := cmd.Only.OrAll()
-	writesTitle := func(e *model.Entry) bool { return fields.Title && e.TitleWritable(regenerate) }
 	var planned []*model.Entry
 	for _, entry := range entries {
-		if !fields.Summary && !writesTitle(entry) || !regenerate && !entry.Unfilled(fields) {
+		if isAll && !cmd.Force && entry.Summary != "" && entry.Title != "" {
 			if cmd.OnSkipped != nil {
 				cmd.OnSkipped(entry.ID)
 			}
@@ -131,9 +121,8 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) (err
 		cmd.OnPlanned(len(planned))
 	}
 
-	// Only a written title is kept apart from its neighbours' titles.
 	var finder *finders.SearchFinder
-	if slices.ContainsFunc(planned, writesTitle) {
+	if len(planned) > 0 {
 		var closeSearch func() error
 		finder, closeSearch, err = h.openTitleSearch(ctx, graph)
 		if err != nil {
@@ -143,41 +132,18 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) (err
 	}
 
 	for _, entry := range planned {
+		regenerate := !isAll || cmd.Force
 		g.Go(func() error {
-			var search *query.SearchQuery
-			if writesTitle(entry) {
-				var err error
-				if search, err = embedSimilarTitles(ctx, finder, entry); err != nil {
-					return err
-				}
-			}
+
 			// Search and render under read lock — other workers may be
 			// writing their own entries' summaries and titles concurrently,
 			// and those feed this prompt and the search's candidates.
 			graphMu.RLock()
-			writeTitle := writesTitle(entry)
-			writeSummary := fields.Summary && (regenerate || entry.Summary == "")
-			// A field outside fields is kept: the call is chosen as if only
-			// the written field were missing.
-			subject, subjectRegenerate := entry, regenerate
-			if fields != model.AllDescriptionFields {
-				missing := *entry
-				if fields.Title {
-					missing.Title = ""
-				} else {
-					missing.Summary = ""
-				}
-				subject, subjectRegenerate = &missing, false
-			} else if writeTitle && entry.Title != "" {
-				retitled := *entry
-				retitled.Title = ""
-				subject = &retitled
-			}
-			titles, searchErr := similarTitles(ctx, finder, entry.ID, search)
+			titles, searchErr := similarTitles(ctx, finder, entry)
 			var description *llmops.Description
 			var renderErr error
 			if searchErr == nil {
-				description, renderErr = llmops.NewDescription(subject, graph, h.language, subjectRegenerate, titles)
+				description, renderErr = llmops.NewDescription(entry, graph, h.language, regenerate, titles)
 			}
 			graphMu.RUnlock()
 			if searchErr != nil {
@@ -186,6 +152,7 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) (err
 			if renderErr != nil {
 				return fmt.Errorf("rendering summary for %s: %w", entry.ID, renderErr)
 			}
+			titleOnly := description.TitleOnly()
 
 			// LLM calls without the graph lock; the injected runner bounds them.
 			// The entry is stored, so the prompts carry no new parts; the
@@ -195,12 +162,9 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) (err
 			if err != nil {
 				return fmt.Errorf("summarizing %s: %w", entry.ID, err)
 			}
-			var retitle *llmops.Description
-			if writeTitle {
-				graphMu.RLock()
-				retitle, err = description.Retitle(result)
-				graphMu.RUnlock()
-			}
+			graphMu.RLock()
+			retitle, err := description.Retitle(result)
+			graphMu.RUnlock()
 			if err != nil {
 				return fmt.Errorf("rendering title for %s: %w", entry.ID, err)
 			}
@@ -211,10 +175,8 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) (err
 				}
 				result.Title = retitled.Title
 			}
-			if writeTitle {
-				err = secrets.CheckText("title", result.Title)
-			}
-			if err == nil && writeSummary {
+			err = secrets.CheckText("title", result.Title)
+			if err == nil && !titleOnly {
 				err = secrets.CheckText("summary", result.Summary)
 			}
 			if err != nil {
@@ -228,22 +190,16 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) (err
 			filePath := filepath.Join(h.graphDir, relPath)
 
 			if cmd.Backfill {
-				written, err := h.writeBackfilledTitle(ctx, entry.ID, filePath, result, !writeSummary)
+				written, err := h.writeBackfilledTitle(ctx, entry.ID, filePath, result, titleOnly)
 				if err != nil || !written {
 					return err
 				}
+			} else {
+				// Apply the answer under write lock, then format and write file
+				// under read lock so FormatFrontmatter sees a consistent entry.
 				graphMu.Lock()
 				entry.Title = result.Title
-				graphMu.Unlock()
-			} else {
-				// Apply the answer under write lock, then format and write
-				// file under read lock so FormatFrontmatter sees a consistent
-				// entry.
-				graphMu.Lock()
-				if writeTitle {
-					entry.Title = result.Title
-				}
-				if writeSummary {
+				if !titleOnly {
 					entry.Summary = result.Summary
 				}
 				graphMu.Unlock()
@@ -262,27 +218,26 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) (err
 			pathsMu.Unlock()
 
 			switch {
-			case !writeSummary && cmd.OnTitled != nil:
+			case titleOnly && cmd.OnTitled != nil:
 				cmd.OnTitled(entry.ID, result.Title)
-			case writeSummary && cmd.OnSummarized != nil:
+			case !titleOnly && cmd.OnSummarized != nil:
 				cmd.OnSummarized(entry.ID, result.Summary)
 			}
 			return nil
 		})
 	}
 
-	// A failed entry still commits what the others wrote in one batch: a
+	// A failed or cancelled entry still commits what the others wrote: a
 	// rerun skips entries already filled, so an uncommitted file would never
-	// be committed.
+	// be committed. Only the local commit outlives ctx, not the publish.
 	runErr := g.Wait()
 	if h.committer != nil && len(commitPaths) > 0 {
 		msg := fmt.Sprintf("sdd: summarize %d entries", len(commitPaths))
 		if len(cmd.EntryIDs) == 1 {
 			msg = fmt.Sprintf("sdd: summarize %s", cmd.EntryIDs[0])
 		}
-		slices.Sort(commitPaths)
-		if err := h.commitSummarized(ctx, cmd.Backfill, msg, commitPaths); err != nil {
-			return errors.Join(runErr, commitFailure(err, msg, commitPaths))
+		if err := h.commitUnderGraphLock(context.WithoutCancel(ctx), msg, commitPaths...); err != nil {
+			return errors.Join(runErr, fmt.Errorf("git commit: %w", err))
 		}
 		if err := h.afterGraphCommit(ctx, msg); err != nil {
 			return errors.Join(runErr, err)
@@ -291,23 +246,35 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) (err
 	return runErr
 }
 
-// commitSummarized commits the written entry files, a backfill's under the
-// graph lock beside the other writers of the graph. A stopped backfill still
-// commits what it wrote: its written files would otherwise stay uncommitted.
-func (h *Handler) commitSummarized(ctx context.Context, backfill bool, msg string, paths []string) (err error) {
-	if !backfill {
-		return h.committer.Commit(msg, paths...)
-	}
-	release, err := h.graphLock.LockGraph(context.WithoutCancel(ctx))
+// writeBackfilledTitle writes a backfilled title under the graph lock onto the
+// entry as it is on disk now, and reports false for an entry that gained a
+// title since the backfill read it, which keeps that title.
+func (h *Handler) writeBackfilledTitle(ctx context.Context, id, filePath string, result llmops.DescriptionResult, titleOnly bool) (bool, error) {
+	release, err := h.lockGraph(ctx)
 	if err != nil {
-		return fmt.Errorf("taking the graph lock: %w", err)
+		return false, err
 	}
-	defer func() {
-		if releaseErr := release(); releaseErr != nil {
-			err = errors.Join(err, fmt.Errorf("releasing the graph lock: %w", releaseErr))
-		}
-	}()
-	return h.committer.Commit(msg, paths...)
+	defer release()
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		return false, fmt.Errorf("re-reading %s: %w", filePath, err)
+	}
+	current, err := model.ParseEntry(id+".md", string(data))
+	if err != nil {
+		return false, fmt.Errorf("re-reading %s: %w", filePath, err)
+	}
+	if current.Title != "" {
+		return false, nil
+	}
+	current.Title = result.Title
+	if !titleOnly && current.Summary == "" {
+		current.Summary = result.Summary
+	}
+	err = os.WriteFile(filePath, []byte(model.FormatFrontmatter(current)+"\n"+current.Content+"\n"), 0o644)
+	if err != nil {
+		return false, fmt.Errorf("writing %s: %w", filePath, err)
+	}
+	return true, nil
 }
 
 // summarizeExplicit writes a user-supplied summary, title or both on a single
@@ -338,15 +305,16 @@ func (h *Handler) summarizeExplicit(ctx context.Context, graph *model.Graph, idA
 		entry.Summary = summary
 	}
 	if cmd.ExplicitTitle != nil {
-		if _, _, ok := model.BodyTitle(entry.Content); ok {
-			return fmt.Errorf("--title: %s opens with a title heading, which is its title; --title only titles an entry without one", entry.ID)
+		title := model.NormalizeTitle(*cmd.ExplicitTitle)
+		if title == "" {
+			return fmt.Errorf("--title value is empty after trimming whitespace and trailing punctuation")
 		}
-		if err := secrets.CheckText("title", *cmd.ExplicitTitle); err != nil {
-			return err
+		if strings.ContainsAny(title, "\r\n") {
+			return fmt.Errorf("--title value spans more than one line")
 		}
-		title, err := model.ParseTitle(*cmd.ExplicitTitle)
+		err := secrets.CheckText("title", title)
 		if err != nil {
-			return fmt.Errorf("--title: %w", err)
+			return err
 		}
 		entry.Title = title
 	}
@@ -364,10 +332,7 @@ func (h *Handler) summarizeExplicit(ctx context.Context, graph *model.Graph, idA
 
 	if h.committer != nil {
 		msg := fmt.Sprintf("sdd: summarize %s (manual)", entry.ID)
-		if err := h.committer.Commit(msg, filePath); err != nil {
-			return commitFailure(err, msg, []string{filePath})
-		}
-		if err := h.afterGraphCommit(ctx, msg); err != nil {
+		if err := h.commitGraphOrFail(ctx, msg, filePath); err != nil {
 			return err
 		}
 	}
@@ -379,19 +344,4 @@ func (h *Handler) summarizeExplicit(ctx context.Context, graph *model.Graph, idA
 		cmd.OnTitled(entry.ID, entry.Title)
 	}
 	return nil
-}
-
-// commitFailure names the entry files a failed commit left on disk and the
-// command that commits them: a rerun skips filled entries, so no later run
-// commits them.
-func commitFailure(err error, msg string, paths []string) error {
-	quoted := make([]string, len(paths))
-	for i, p := range paths {
-		quoted[i] = shellQuote(p)
-	}
-	return model.IncompleteWrite(fmt.Errorf("git commit: %w; the written entry files stay uncommitted, commit them with: git commit -m %s -- %s", err, shellQuote(msg), strings.Join(quoted, " ")))
-}
-
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

@@ -22,7 +22,7 @@ func reasonFreeDrafts() map[string]map[string]any {
 		"role":  role,
 		"focus": focus,
 		"procedure": {
-			"body":       "# Examine move looks at n5b1d\n\nThe examine move looks at one area and hands back its synthesis.\n\n## unit: examine\n\nExamine the area and report the synthesis.",
+			"body":       "The examine move looks at one area and hands back its synthesis.\n\n## unit: examine\n\nExamine the area and report the synthesis.",
 			"entryKind":  "procedure",
 			"layer":      "process",
 			"canonical":  "examine-area",
@@ -37,7 +37,7 @@ func reasonFreeDrafts() map[string]map[string]any {
 			"widenReport": "searched the graph for an existing examine move before drafting",
 		},
 		"aspiration": {
-			"body":        "# Fixture project aims to n6b92\n\nThe fixture project aims to stay small enough for one person to hold in their head.",
+			"body":        "The fixture project aims to stay small enough for one person to hold in their head.",
 			"entryKind":   "aspiration",
 			"layer":       "strategic",
 			"confidence":  "medium",
@@ -236,7 +236,7 @@ func TestReasonKinds_GuidedReasonWithoutAParticipantIsNamedUnstored(t *testing.T
 
 func planDraft() map[string]any {
 	draft := decisionDraft("plan")
-	draft["body"] = "# Plan parser rejects empty n2924\n\nPlan: the parser rejects empty input with an explicit error.\n\n## Acceptance criteria\n\n- [ ] Empty input returns an explicit error."
+	draft["body"] = "Plan: the parser rejects empty input with an explicit error.\n\n## Acceptance criteria\n\n- [ ] Empty input returns an explicit error."
 	return draft
 }
 
