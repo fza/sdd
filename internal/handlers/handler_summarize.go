@@ -127,6 +127,7 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) erro
 			// under read lock so FormatFrontmatter sees a consistent entry.
 			graphMu.Lock()
 			entry.Summary = summary
+			entry.MarkUpdated(h.now())
 			graphMu.Unlock()
 
 			relPath, err := model.IDToRelPath(entry.ID)
@@ -194,6 +195,7 @@ func (h *Handler) summarizeExplicit(ctx context.Context, graph *model.Graph, idA
 	}
 
 	entry.Summary = summary
+	entry.MarkUpdated(h.now())
 
 	relPath, err := model.IDToRelPath(entry.ID)
 	if err != nil {

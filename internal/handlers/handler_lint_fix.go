@@ -31,6 +31,7 @@ func (h *Handler) LintFix(ctx context.Context, cmd *command.LintFixCmd) error {
 		if len(fixes) == 0 {
 			continue
 		}
+		e.MarkUpdated(h.now())
 
 		relPath, err := model.IDToRelPath(e.ID)
 		if err != nil {

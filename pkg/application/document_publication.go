@@ -170,6 +170,9 @@ func (a *Application) ReplaceSummary(ctx context.Context, identity RequestIdenti
 	}
 	canonical := current.Content
 	if replacement.ExpectedBlob == "" || GitBlobID(current.Content) == replacement.ExpectedBlob {
+		if entry.Summary != replacement.Summary {
+			entry.MarkUpdated(a.now())
+		}
 		entry.Summary = replacement.Summary
 		canonical = []byte(model.FormatFrontmatter(entry) + "\n" + entry.Content + "\n")
 	} else if entry.Summary != replacement.Summary {

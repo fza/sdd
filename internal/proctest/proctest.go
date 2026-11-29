@@ -136,6 +136,7 @@ type config struct {
 	entries     []*model.Entry
 	branchDirs  map[string]string
 	finalizers  []sdd.MutationFinalizer
+	clock       sdd.Clock
 }
 
 // Option configures NewWorld.
@@ -157,6 +158,9 @@ func WithParticipant(name string) Option { return func(c *config) { c.participan
 func WithFinalizers(finalizers ...sdd.MutationFinalizer) Option {
 	return func(c *config) { c.finalizers = append(c.finalizers, finalizers...) }
 }
+
+// WithClock sets the application's time source (default the system clock).
+func WithClock(clock sdd.Clock) Option { return func(c *config) { c.clock = clock } }
 
 // WithBranchDir registers an additional branch backed by its own graph dir —
 // for procedures that route reads and writes by branch state (implementation's
@@ -327,6 +331,7 @@ func NewWorld(t *testing.T, opts ...Option) *World {
 	}
 	application, err := sdd.NewApplication(sdd.ApplicationOptions{
 		Access: &accessResolver{runtime: runtime, participant: cfg.participant}, Sessions: sessions, StagedBlobs: blobs,
+		Clock: cfg.clock,
 	})
 	if err != nil {
 		t.Fatal(err)
