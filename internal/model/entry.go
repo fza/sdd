@@ -296,6 +296,7 @@ type Entry struct {
 	Preflight   string    // "skipped" or "error" annotation from pre-flight validation
 	Attachments []string  // filenames: discovered from the co-located attachment directory on read, declared from staged handles at the write gate
 	Summary     string    // LLM-generated summary: this entry + direct relationships
+	Updated     time.Time // when sdd last rewrote the entry's file, to the second in UTC; zero when never, the ID holding the creation time
 	Warnings    []Warning // validation issues found during graph construction
 	// Embedded marks a base entry compiled into the sdd binary (base
 	// procedures) rather than loaded from the graph directory. Set by the
@@ -448,6 +449,28 @@ type frontmatter struct {
 	ServeBudget  int               `yaml:"serveBudget,omitempty"`
 	Preflight    string            `yaml:"preflight,omitempty"`
 	Summary      string            `yaml:"summary,omitempty"`
+	Updated      entryStamp        `yaml:"updated,omitempty"`
+}
+
+// entryStamp is a frontmatter timestamp kept as written, so a value that is
+// no RFC 3339 time reaches ParseEntry as a warning instead of failing the
+// parse.
+type entryStamp string
+
+// MarshalYAML writes the stamp plain, where a string resolving to a
+// timestamp would be quoted.
+func (s entryStamp) MarshalYAML() (any, error) {
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!timestamp", Value: string(s)}, nil
+}
+
+// ParseUpdated reads the value of an entry's updated frontmatter key.
+func ParseUpdated(value string) (time.Time, error) {
+	return time.Parse(time.RFC3339, value)
+}
+
+// MarkUpdated records at as the time sdd rewrote e's file.
+func (e *Entry) MarkUpdated(at time.Time) {
+	e.Updated = at.UTC().Truncate(time.Second)
 }
 
 // UnmarshalYAML distinguishes an absent index from an explicit null.
@@ -536,6 +559,15 @@ func ParseEntry(filename, content string) (*Entry, error) {
 		Summary:      fm.Summary,
 		Content:      strings.TrimSpace(body),
 		Time:         idParts.Time,
+	}
+
+	if fm.Updated != "" {
+		updated, err := ParseUpdated(string(fm.Updated))
+		if err != nil {
+			e.Warnings = append(e.Warnings, Warning{Field: "updated", Value: string(fm.Updated), Message: "updated must be an RFC 3339 time"})
+		} else {
+			e.Updated = updated
+		}
 	}
 
 	// Route topics:[] based on kind. Annotation entries keep the rich shape
@@ -769,6 +801,9 @@ func FormatFrontmatter(e *Entry) string {
 		FocusWhen:    e.FocusWhen,
 		Preflight:    e.Preflight,
 		Summary:      e.Summary,
+	}
+	if !e.Updated.IsZero() {
+		fm.Updated = entryStamp(e.Updated.UTC().Format(time.RFC3339))
 	}
 
 	// Topics: annotation entries emit AnnotationTopics verbatim (preserves
