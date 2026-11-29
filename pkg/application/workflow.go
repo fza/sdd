@@ -1368,9 +1368,6 @@ func (w *WorkflowSession) infoBlock() (string, error) {
 	if w.branch != "" {
 		fmt.Fprintf(&infoBlock, "\nBranch binding: %s", w.branch)
 	}
-	if len(info.Notices) > 0 {
-		infoBlock.WriteString("\nNotices:\n- " + strings.Join(info.Notices, "\n- "))
-	}
 	return infoBlock.String(), nil
 }
 

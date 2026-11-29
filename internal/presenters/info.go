@@ -20,9 +20,6 @@ func RenderInfo(w io.Writer, result *query.InfoResult) {
 	if line := SchemaLine(result.GraphSchema, result.BinarySchema); line != "" {
 		fmt.Fprintln(w, line)
 	}
-	for _, notice := range result.Notices {
-		fmt.Fprintf(w, "Notice: %s\n", notice)
-	}
 }
 
 type infoJSON struct {
@@ -35,7 +32,6 @@ type infoJSON struct {
 	SyncBlocked  *syncBlockedJSON          `json:"sync_blocked,omitempty"`
 	CachePrune   *cachePruneJSON           `json:"cache_prune,omitempty"`
 	SecretRules  secretRulesJSON           `json:"secret_rules"`
-	Notices      []string                  `json:"notices,omitempty"`
 }
 
 type syncBlockedJSON struct {
@@ -65,7 +61,6 @@ func RenderInfoJSON(w io.Writer, result *query.InfoResult, block *model.SyncBloc
 		Capabilities: result.Capabilities,
 		CachePrune:   cachePruneValue(prune),
 		SecretRules:  secretRulesValue(rules),
-		Notices:      result.Notices,
 	}
 	if block != nil {
 		info.SyncBlocked = &syncBlockedJSON{

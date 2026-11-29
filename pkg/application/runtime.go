@@ -100,9 +100,6 @@ type ProjectRuntimeOptions struct {
 	// Git reads the project checkout's git history for read_git and for the
 	// deep verifier's file sources at a revision; nil leaves both unavailable.
 	Git GitReader
-	// Notices reads what the host has to tell every session of the project
-	// now, such as a failed background title backfill; nil has none.
-	Notices func(ctx context.Context) ([]string, error)
 }
 
 // CommitLookup reports whether a commit exists in the project checkout's

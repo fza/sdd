@@ -99,7 +99,6 @@ type BaseConfig struct {
 	Sync      SyncConfig      `yaml:"sync,omitempty"`
 	Sessions  SessionsConfig  `yaml:"sessions,omitempty"`
 	Dialogue  DialogueConfig  `yaml:"dialogue,omitempty"`
-	Titles    TitlesConfig    `yaml:"titles,omitempty"`
 	Secrets   SecretsConfig   `yaml:"secrets,omitempty"`
 	// Verify makes captures read the graph before they are written and checks
 	// every draft against that reading; DefaultVerifyMode unless a layer sets
@@ -442,17 +441,6 @@ func ResolveSecretRulesUpdate(cfg SecretsConfig) SecretRulesUpdate {
 		return DefaultSecretRulesUpdate
 	}
 	return cfg.RulesUpdate
-}
-
-type TitlesConfig struct {
-	// Backfill lets each `sdd serve` start title a batch of untitled entries
-	// in the background, with model calls and a commit; off unless a layer
-	// switches it on.
-	Backfill *bool `yaml:"backfill,omitempty"`
-}
-
-func (c TitlesConfig) Backfills() bool {
-	return c.Backfill != nil && *c.Backfill
 }
 
 // EmbeddingConfig holds settings for the search index's embedding provider.
@@ -846,9 +834,6 @@ func MergeBaseConfig(base, overlay BaseConfig) BaseConfig {
 	out.Sync = mergeSyncConfig(base.Sync, overlay.Sync)
 	if overlay.Dialogue.Mode != "" {
 		out.Dialogue.Mode = overlay.Dialogue.Mode
-	}
-	if overlay.Titles.Backfill != nil {
-		out.Titles.Backfill = overlay.Titles.Backfill
 	}
 	out.Connected = mergeConnectedConfig(base.Connected, overlay.Connected)
 	out.Verify = mergeVerifyConfig(base.Verify, overlay.Verify)
