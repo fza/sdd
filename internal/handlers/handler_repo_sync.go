@@ -233,10 +233,8 @@ func (h *Handler) syncConnected(ctx context.Context, repo repos.ConnectedRepo, m
 	if err != nil {
 		return *h.failedOutcome(ctx, repo, err), true
 	}
-	for _, block := range blocks {
-		if !block.TitlesFailed() {
-			return *h.failed(ctx, repo, block.Reason()), true
-		}
+	if len(blocks) > 0 {
+		return *h.failed(ctx, repo, blocks[0].Reason()), true
 	}
 	switch {
 	case skipped:
