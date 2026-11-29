@@ -305,3 +305,36 @@ func TestDropRepeatedFrontmatterKeys(t *testing.T) {
 		})
 	}
 }
+
+func TestNewerMergeSide(t *testing.T) {
+	version := func(updated string) string {
+		return "---\ntype: signal\nsummary: S.\n" + updated + "---\n\n# body\n"
+	}
+	tests := []struct {
+		name         string
+		ours, theirs string
+		want         model.MergeSide
+	}{
+		{name: "ours later", ours: version("updated: 2026-11-30T12:00:00Z\n"), theirs: version("updated: 2026-11-30T10:00:00Z\n"), want: model.MergeSideOurs},
+		{name: "theirs later", ours: version("updated: 2026-11-30T10:00:00Z\n"), theirs: version("updated: 2026-11-30T10:00:01Z\n"), want: model.MergeSideTheirs},
+		{name: "later by the instant, not the text", ours: version("updated: 2026-11-30T11:00:00+02:00\n"), theirs: version("updated: 2026-11-30T10:00:00Z\n"), want: model.MergeSideTheirs},
+		{name: "quoted values compare too", ours: version("updated: \"2026-11-30T12:00:00Z\"\n"), theirs: version("updated: 2026-11-30T10:00:00Z\n"), want: model.MergeSideOurs},
+		{name: "missing on ours", ours: version(""), theirs: version("updated: 2026-11-30T10:00:00Z\n"), want: model.MergeSideNone},
+		{name: "missing on theirs", ours: version("updated: 2026-11-30T10:00:00Z\n"), theirs: version(""), want: model.MergeSideNone},
+		{name: "missing on both", ours: version(""), theirs: version(""), want: model.MergeSideNone},
+		{name: "unparseable on ours", ours: version("updated: yesterday\n"), theirs: version("updated: 2026-11-30T10:00:00Z\n"), want: model.MergeSideNone},
+		{name: "unparseable on theirs", ours: version("updated: 2026-11-30T10:00:00Z\n"), theirs: version("updated: 2026-11-30\n"), want: model.MergeSideNone},
+		{name: "no scalar value", ours: version("updated: [2026-11-30T10:00:00Z]\n"), theirs: version("updated: 2026-11-30T09:00:00Z\n"), want: model.MergeSideNone},
+		{name: "equal values", ours: version("updated: 2026-11-30T10:00:00Z\n"), theirs: version("updated: 2026-11-30T10:00:00Z\n"), want: model.MergeSideNone},
+		{name: "equal instants written differently", ours: version("updated: 2026-11-30T12:00:00+02:00\n"), theirs: version("updated: 2026-11-30T10:00:00Z\n"), want: model.MergeSideNone},
+		{name: "no frontmatter on one side", ours: "# body\n", theirs: version("updated: 2026-11-30T10:00:00Z\n"), want: model.MergeSideNone},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := model.NewerMergeSide(tt.ours, tt.theirs)
+			if got != tt.want {
+				t.Errorf("newer side %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
