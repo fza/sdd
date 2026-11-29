@@ -26,10 +26,6 @@ import (
 // Returns only errors. On dry-run success, returns nil without invoking
 // the callback (no entry was created).
 func (h *Handler) NewEntry(ctx context.Context, cmd *command.NewEntryCmd) (retErr error) {
-	if err := cmd.Validate(); err != nil {
-		return fmt.Errorf("invalid command: %w", err)
-	}
-
 	stdinAtt := cmd.StdinAttachment()
 	stdinSaved := false
 
@@ -62,6 +58,10 @@ func (h *Handler) NewEntry(ctx context.Context, cmd *command.NewEntryCmd) (retEr
 	// this safe to compose with explicit calls later in the flow.
 	if cmd.DryRun {
 		defer reportSavedStdin("dry-run")
+	}
+
+	if err := cmd.Validate(); err != nil {
+		return fmt.Errorf("invalid command: %w", err)
 	}
 
 	// Build the entry in-memory.
@@ -119,9 +119,13 @@ func (h *Handler) NewEntry(ctx context.Context, cmd *command.NewEntryCmd) (retEr
 		for _, f := range findings {
 			fmt.Fprintf(h.stderr, "error: %s\n", f.Message)
 		}
+		if len(construction.RepeatedTitleFindings(graph)) > 0 {
+			h.reportNearestTitles(ctx, graph, entry)
+		}
 		return fmt.Errorf("validation failed: %d issue(s)", len(findings))
 	}
 	entry = validated
+	entry.MirrorHeadingTitle()
 
 	// Pre-flight and summary send the entry to an LLM provider, so a
 	// credential is refused before either runs.
@@ -160,16 +164,12 @@ func (h *Handler) NewEntry(ctx context.Context, cmd *command.NewEntryCmd) (retEr
 
 	var described *llmops.DescriptionResult
 	var describeErr error
-	title := model.NormalizeTitle(cmd.Title)
 
-	// A caller-supplied summary is taken verbatim; only a missing title still
-	// costs a call.
-	if !cmd.DryRun && h.llmRunner != nil && (cmd.Summary == "" || title == "") {
-		supplied := *entry
-		supplied.Summary = cmd.Summary
-		supplied.Title = title
+	// A caller-supplied summary is taken verbatim and costs no call; the title
+	// is the body's heading, never generated.
+	if !cmd.DryRun && h.llmRunner != nil && cmd.Summary == "" {
 		g.Go(func() error {
-			result, err := h.describeNew(gctx, &supplied, graph)
+			result, err := llmops.Describe(gctx, h.llmRunner, entry, graph, h.language, false, nil)
 			if err != nil {
 				// Not a group error: the entry is still written, then the
 				// failure surfaces like a failed commit.
@@ -217,17 +217,11 @@ func (h *Handler) NewEntry(ctx context.Context, cmd *command.NewEntryCmd) (retEr
 	// Apply the caller-supplied summary, or the one from the concurrent
 	// generation goroutine.
 	entry.Summary = cmd.Summary
-	entry.Title = title
-	if described != nil {
-		if entry.Summary == "" {
-			entry.Summary = described.Summary
-		}
-		if entry.Title == "" {
-			entry.Title = described.Title
-		}
+	if described != nil && entry.Summary == "" {
+		entry.Summary = described.Summary
 	}
 
-	// The generated summary and title are new text too.
+	// The generated summary is new text too.
 	err = secrets.CheckEntry(entry)
 	if err != nil {
 		return err
@@ -280,28 +274,30 @@ func (h *Handler) NewEntry(ctx context.Context, cmd *command.NewEntryCmd) (retEr
 	// the error propagates (durable but loud). See d-tac-zhp.
 	if h.committer != nil {
 		msg := entry.CaptureCommitMessage()
-		if err := h.commitGraphOrFail(ctx, msg, commitPaths...); err != nil {
+		if err := h.committer.Commit(msg, commitPaths...); err != nil {
+			return errors.Join(model.IncompleteWrite(fmt.Errorf("git commit: %w", err)), summaryFailure(id, describeErr))
+		}
+		if err := h.afterGraphCommit(ctx, msg); err != nil {
 			return errors.Join(err, summaryFailure(id, describeErr))
 		}
 	}
 	return summaryFailure(id, describeErr)
 }
 
-// summaryFailure names the written entry whose summary or title generation
-// failed, so the caller can fill it in later; nil when generation succeeded.
+// summaryFailure names the written entry whose summary generation failed and
+// the command that fills it. Nil when generation succeeded.
 func summaryFailure(id string, err error) error {
 	if err == nil {
 		return nil
 	}
-	return fmt.Errorf("entry %s is written without a generated summary or title (run sdd summarize %s): summarizing: %w", id, id, err)
+	return model.IncompleteWrite(fmt.Errorf("entry %s is written without a generated summary (run sdd summarize %s to fill it): summarizing: %w", id, id, err))
 }
 
 // refuseCredentials scans what the write will hold: the entry with the
-// caller's summary and title, and every attachment.
+// caller's summary, and every attachment.
 func refuseCredentials(entry *model.Entry, cmd *command.NewEntryCmd) error {
 	probe := *entry
 	probe.Summary = cmd.Summary
-	probe.Title = cmd.Title
 	err := secrets.CheckEntry(&probe)
 	if err != nil {
 		return err
@@ -377,20 +373,4 @@ func writeNewFile(path string, data []byte) error {
 		return err
 	}
 	return closeErr
-}
-
-// describeNew writes the new entry's description, its title kept apart from
-// those of the entries nearest its body. A failed search fails the
-// description as a failed call does.
-func (h *Handler) describeNew(ctx context.Context, entry *model.Entry, graph *model.Graph) (_ llmops.DescriptionResult, err error) {
-	finder, closeSearch, err := h.openTitleSearch(ctx, graph)
-	if err != nil {
-		return llmops.DescriptionResult{}, err
-	}
-	defer func() { err = errors.Join(err, closeSearch()) }()
-	titles, err := similarTitles(ctx, finder, entry)
-	if err != nil {
-		return llmops.DescriptionResult{}, err
-	}
-	return llmops.Describe(ctx, h.llmRunner, entry, graph, h.language, false, titles)
 }

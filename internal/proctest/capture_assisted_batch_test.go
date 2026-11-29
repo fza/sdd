@@ -17,7 +17,7 @@ func sealedDrafts(t *testing.T, session *proctest.Session, n int) []string {
 	instances := make([]string, 0, n)
 	for i := range n {
 		draft := captureDraft()
-		draft["body"] = []string{"A tactical gap: the first fixture observes something.", "A tactical gap: the second fixture observes something.", "A tactical gap: the third fixture observes something."}[i]
+		draft["body"] = []string{"# First sealed fixture gap\n\nA tactical gap: the first fixture observes something.", "# Second sealed fixture gap\n\nA tactical gap: the second fixture observes something.", "# Third sealed fixture gap\n\nA tactical gap: the third fixture observes something."}[i]
 		instances = append(instances, sealedCapture(t, session, draft))
 	}
 	return instances
@@ -77,7 +77,7 @@ func TestAssistedBatch_OneAnswerApprovesAllButTheExcluded(t *testing.T) {
 	if !hasDiagnostic(serve, "sent this draft back") {
 		t.Errorf("the excluded draft should hold for its revision, got diagnostics %v", serve.Diagnostics)
 	}
-	serve = session.Report(t, instances[2], map[string]any{"body": "A tactical gap: the third fixture observes something twice."})
+	serve = session.Report(t, instances[2], map[string]any{"body": "# Tactical gap third fixture nda8e\n\nA tactical gap: the third fixture observes something twice."})
 	proctest.RequireStep(t, serve, "playback")
 }
 
@@ -131,7 +131,7 @@ func sealedDecisions(t *testing.T, session *proctest.Session, n int) []string {
 	instances := make([]string, 0, n)
 	for i := range n {
 		draft := assistedDirective()
-		draft["body"] = []string{"Guiding directive: the first fixture retries once.", "Guiding directive: the second fixture retries once.", "Guiding directive: the third fixture retries once."}[i]
+		draft["body"] = []string{"# First sealed fixture retry\n\nGuiding directive: the first fixture retries once.", "# Second sealed fixture retry\n\nGuiding directive: the second fixture retries once.", "# Third sealed fixture retry\n\nGuiding directive: the third fixture retries once."}[i]
 		instances = append(instances, sealedCapture(t, session, draft))
 	}
 	return instances

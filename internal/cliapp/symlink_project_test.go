@@ -40,7 +40,7 @@ func TestCLIProjectThroughSymlinkReadsLocalParticipant(t *testing.T) {
 			}
 			t.Chdir(link)
 
-			for _, args := range [][]string{{"info"}, {"new", "--confidence", "high", "--skip-preflight", "--dry-run", "s", "tac", "A dry-run signal."}} {
+			for _, args := range [][]string{{"info"}, {"new", "--confidence", "high", "--skip-preflight", "--dry-run", "s", "tac", "# Dry-run signal through a symlink\n\nA dry-run signal."}} {
 				result := f.run(t, args...)
 				if result.err != nil {
 					t.Fatalf("%s: %v\n%s", args[0], result.err, result.stderr)

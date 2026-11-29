@@ -12,8 +12,8 @@ const besideEntryID = "20260914-020000-s-tac-cli"
 func refusedCapture(t *testing.T, dir string) (string, error) {
 	t.Helper()
 	return runAppErr(t, dir,
-		"new", "signal", "tactical", "A capture whose commit runs in the working directory.",
-		"--confidence", "high", "--skip-preflight", "--summary", "A capture beside its repository.", "--title", "Capture beside",
+		"new", "signal", "tactical", "# Capture beside its repository\n\nA capture whose commit runs in the working directory.",
+		"--confidence", "high", "--skip-preflight", "--summary", "A capture beside its repository.",
 	)
 }
 

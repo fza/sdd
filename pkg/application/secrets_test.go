@@ -55,11 +55,11 @@ func TestEngineRefusesACredentialBeforeAnyModelCall(t *testing.T) {
 		where string
 	}{
 		{name: "pre-flight", call: func(f *writeFixture) error {
-			_, err := f.app.PreflightEntry(t.Context(), f.identity, "example", f.binding, sdd.EntryDraft{Kind: "gap", Layer: "tactical", Confidence: "high", Body: "Setup:\n" + credential})
+			_, err := f.app.PreflightEntry(t.Context(), f.identity, "example", f.binding, sdd.EntryDraft{Kind: "gap", Layer: "tactical", Confidence: "high", Body: "# Credential fixture entry\n\nSetup:\n" + credential})
 			return err
 		}, where: "the body"},
 		{name: "create", call: func(f *writeFixture) error {
-			draft := f.identifiedDraft(sdd.EntryDraft{Kind: "gap", Layer: "tactical", Confidence: "high", Body: "Setup:\n" + credential})
+			draft := f.identifiedDraft(sdd.EntryDraft{Kind: "gap", Layer: "tactical", Confidence: "high", Body: "# Credential fixture entry\n\nSetup:\n" + credential})
 			_, err := f.app.CreateEntry(t.Context(), f.identity, "example", f.binding, draft)
 			return err
 		}, where: "the body"},
@@ -75,10 +75,6 @@ func TestEngineRefusesACredentialBeforeAnyModelCall(t *testing.T) {
 			_, err := f.app.ReplaceSummary(t.Context(), f.identity, "example", f.binding, sdd.SummaryReplacement{Summary: credential})
 			return err
 		}, where: "the summary"},
-		{name: "title correction", call: func(f *writeFixture) error {
-			_, err := f.app.ReplaceSummary(t.Context(), f.identity, "example", f.binding, sdd.SummaryReplacement{Summary: "A clean summary.", Title: credential})
-			return err
-		}, where: "the title"},
 		{name: "WIP marker", call: func(f *writeFixture) error {
 			_, err := f.app.StartWIP(t.Context(), f.identity, "example", f.binding, sdd.WIPMarkerWrite{Description: credential})
 			return err
@@ -104,7 +100,7 @@ func TestEngineRefusesAGeneratedSummaryHoldingACredential(t *testing.T) {
 	f := newWriteFixture(t, writeFixtureOptions{Runner: llm.RunnerFunc(func(_ context.Context, request llm.Request) (llm.Result, error) {
 		return llm.Result{Text: `{"title": "test title", "summary": "The key is ` + credential + `"}`}, nil
 	})})
-	draft := f.identifiedDraft(sdd.EntryDraft{Kind: "gap", Layer: "tactical", Confidence: "high", Body: "A clean body."})
+	draft := f.identifiedDraft(sdd.EntryDraft{Kind: "gap", Layer: "tactical", Confidence: "high", Body: "# Clean body ndc53\n\nA clean body."})
 
 	_, err := f.app.CreateEntry(t.Context(), f.identity, "example", f.binding, draft)
 
@@ -139,7 +135,7 @@ func TestEngineSendsAStoredCredentialAsContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	draft := sdd.EntryDraft{Kind: "gap", Layer: "tactical", Confidence: "high", Body: "The deployment notes are replaced without the token.", Supersedes: []string{storedID}}
+	draft := sdd.EntryDraft{Kind: "gap", Layer: "tactical", Confidence: "high", Body: "# Deployment notes are replaced nb569\n\nThe deployment notes are replaced without the token.", Supersedes: []string{storedID}}
 
 	_, err = f.app.PreflightEntry(t.Context(), f.identity, "example", f.binding, draft)
 	if err != nil {

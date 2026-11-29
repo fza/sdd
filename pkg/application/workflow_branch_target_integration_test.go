@@ -103,8 +103,8 @@ Branch-targeted workflow reads need to follow the written artifact.
 			switch request.Purpose {
 			case pkgllm.PurposePreflight, pkgllm.PurposeWritingGuide:
 				return pkgllm.Result{Text: `{"findings":[]}`, Identity: identity}, nil
-			case pkgllm.PurposeSummarize:
-				return pkgllm.Result{Text: `{"title": "test title", "summary": "Work branch done summary."}`, Identity: identity}, nil
+			case pkgllm.PurposeSummarize, pkgllm.PurposeTitle:
+				return pkgllm.Result{Text: `{"title": "Test title", "summary": "Work branch done summary."}`, Identity: identity}, nil
 			default:
 				return pkgllm.Result{}, fmt.Errorf("unexpected LLM purpose %q", request.Purpose)
 			}
@@ -157,7 +157,7 @@ Branch-targeted workflow reads need to follow the written artifact.
 	}
 	capture := captureStart.Instance
 	captureServe := advanceWorkflow(t, workflow, identity, capture, map[string]any{
-		"body":        "The branch-target read regression is implemented and verified against the tracked flow.",
+		"body":        "# Draft fixture entry\n\nThe branch-target read regression is implemented and verified against the tracked flow.",
 		"entryKind":   "done",
 		"layer":       "tactical",
 		"refs":        []any{map[string]any{"id": anchorID, "kind": "addresses"}},
@@ -316,11 +316,8 @@ This reference exists only on the bound work branch.
 				return pkgllm.Result{Text: `{"findings":[]}`, Identity: identity}, nil
 			case pkgllm.PurposeWritingGuide:
 				return pkgllm.Result{Text: `{"findings":[]}`, Identity: identity}, nil
-			case pkgllm.PurposeSummarize:
-				return pkgllm.Result{Text: `{"title": "test title", "summary": "Generated routing summary."}`, Identity: identity}, nil
-			case pkgllm.PurposeTitle:
-				// A later capture repeats the first one's title, which is re-run once.
-				return pkgllm.Result{Text: `{"title": "test title"}`, Identity: identity}, nil
+			case pkgllm.PurposeSummarize, pkgllm.PurposeTitle:
+				return pkgllm.Result{Text: `{"title": "Test title", "summary": "Generated routing summary."}`, Identity: identity}, nil
 			default:
 				return pkgllm.Result{}, fmt.Errorf("unexpected LLM purpose %q", request.Purpose)
 			}
@@ -400,7 +397,7 @@ This reference exists only on the bound work branch.
 		t.Fatal(err)
 	}
 	serve = advanceWorkflow(t, retry, identity, serve.Instance, map[string]any{
-		"body": "The rejected unbound capture retries against the newly bound work branch.", "entryKind": "gap", "layer": "tactical",
+		"body": "# Draft fixture entry\n\nThe rejected unbound capture retries against the newly bound work branch.", "entryKind": "gap", "layer": "tactical",
 		"refs":   []any{map[string]any{"id": anchorID, "kind": "related", "desc": "shared routing anchor"}},
 		"topics": []any{"testing/routing"}, "confidence": "high",
 		"widenReport": "inspected " + anchorID + " before drafting",
@@ -461,7 +458,7 @@ func runRoutingCapture(t *testing.T, workflow *sdd.WorkflowSession, identity sdd
 		t.Fatal(err)
 	}
 	serve = advanceWorkflow(t, workflow, identity, serve.Instance, map[string]any{
-		"body": body, "entryKind": "gap", "layer": "tactical",
+		"body": "# Routing fixture capture\n\n" + body, "entryKind": "gap", "layer": "tactical",
 		"refs":   []any{map[string]any{"id": anchorID, "kind": "related", "desc": "shared routing anchor"}},
 		"topics": []any{"testing/routing"}, "confidence": "high",
 		"widenReport": "inspected " + anchorID + " before drafting",

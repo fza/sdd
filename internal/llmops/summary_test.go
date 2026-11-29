@@ -3,9 +3,12 @@ package llmops_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -20,11 +23,12 @@ import (
 func titledFixture() (*model.Entry, *model.Graph) {
 	related := &model.Entry{
 		ID: "20260101-100000-s-tac-rel", Type: model.TypeSignal, Kind: model.KindGap, Layer: model.LayerTactical,
-		Title: "daemon project removal", Summary: "The daemon project is slated for removal.", Content: "Remove it.",
+		Title: "Daemon project removal", Summary: "The daemon project is slated for removal.", Content: "Remove it.",
 	}
 	entry := &model.Entry{
 		ID: "20260102-100000-d-tac-ent", Type: model.TypeDecision, Kind: model.KindDirective, Layer: model.LayerTactical,
-		Refs: []model.Ref{{ID: related.ID, Kind: model.RefKindAddresses, Desc: "the ref description"}}, Summary: "A stored summary that may have been corrected.",
+		Refs:    []model.Ref{{ID: related.ID, Kind: model.RefKindAddresses, Desc: "the ref description"}},
+		Summary: "A stored summary that may have been corrected.",
 		Content: "The daemon project goes.",
 	}
 	return entry, model.NewGraph([]*model.Entry{related, entry})
@@ -34,6 +38,16 @@ func untitledCopy(entry *model.Entry) *model.Entry {
 	untitled := *entry
 	untitled.Title = ""
 	return &untitled
+}
+
+// titledUnsummarizedCopy is a new entry as capture writes it: titled by its
+// heading, its summary still to come.
+func titledUnsummarizedCopy(entry *model.Entry) *model.Entry {
+	titled := *entry
+	titled.Summary = ""
+	titled.Title = "Daemon shutdown plan"
+	titled.Content = "# Daemon shutdown plan\n\n" + entry.Content
+	return &titled
 }
 
 func unsummarizedCopy(entry *model.Entry) *model.Entry {
@@ -79,33 +93,29 @@ func TestNewDescriptionRefusesADescribedEntry(t *testing.T) {
 	}
 }
 
-func TestPairedDescriptionShowsRelatedTitles(t *testing.T) {
+func TestRenderSummaryPromptShowsRelatedTitles(t *testing.T) {
 	entry, graph := titledFixture()
 	description, err := llmops.NewDescription(unsummarizedCopy(entry), graph, "", false, nil)
 	if err != nil {
 		t.Fatalf("NewDescription: %v", err)
 	}
 	req := description.Request
-	if !strings.Contains(req.UserPrompt, "Title: daemon project removal") {
+	if !strings.Contains(req.UserPrompt, "Title: Daemon project removal") {
 		t.Errorf("related entries should carry their titles, so a differing subject can be named apart:\n%s", req.UserPrompt)
 	}
 	if !strings.Contains(req.UserPrompt, entry.Content) {
 		t.Errorf("the paired call should read the full entry:\n%s", req.UserPrompt)
 	}
-	if !strings.Contains(req.SystemPrompt, `{"title": "...", "summary": "..."}`) {
-		t.Errorf("the prompt should ask for the paired answer:\n%s", req.SystemPrompt)
-	}
 }
 
-func TestTitleDescriptionSendsOnlyWhatATitleNames(t *testing.T) {
+func TestRenderTitlePromptCarriesTheStoredSummary(t *testing.T) {
 	entry, graph := titledFixture()
 	related := graph.ByID["20260101-100000-s-tac-rel"]
 	description, err := llmops.NewDescription(untitledCopy(entry), graph, "de", false, nil)
 	if err != nil {
 		t.Fatalf("NewDescription: %v", err)
 	}
-	req := description.Request
-	combined := req.Combined()
+	combined := description.Request.Combined()
 	for _, want := range []string{entry.Summary, "Type: decision", "Layer: tactical", "Kind: directive", related.Title, "`de`"} {
 		if !strings.Contains(combined, want) {
 			t.Errorf("the title call should carry %q:\n%s", want, combined)
@@ -113,14 +123,13 @@ func TestTitleDescriptionSendsOnlyWhatATitleNames(t *testing.T) {
 	}
 	for _, unwanted := range []string{entry.Content, related.Summary, related.Content, "the ref description"} {
 		if strings.Contains(combined, unwanted) {
-			t.Errorf("the title call should not carry %q:\n%s", unwanted, combined)
+			t.Errorf("the title call should be fed the stored summary only, not %q:\n%s", unwanted, combined)
 		}
-	}
-	if strings.Contains(req.SystemPrompt, `"summary"`) {
-		t.Errorf("the title-only call should not ask for a summary:\n%s", req.SystemPrompt)
 	}
 }
 
+// Both calls state the title rule and constrain their answer through the
+// request's response schema, so neither prompt teaches an answer format.
 func TestDescriptionsStateTheTitleRule(t *testing.T) {
 	entry, graph := titledFixture()
 	for name, candidate := range map[string]*model.Entry{"title": untitledCopy(entry), "summary": unsummarizedCopy(entry)} {
@@ -129,53 +138,105 @@ func TestDescriptionsStateTheTitleRule(t *testing.T) {
 			if err != nil {
 				t.Fatalf("NewDescription: %v", err)
 			}
-			if !strings.Contains(description.Request.SystemPrompt, model.TitleRule) {
-				t.Errorf("the prompt should state the title rule:\n%s", description.Request.SystemPrompt)
-			}
-			for _, want := range []string{"uses no quotation marks", "no trailing punctuation but a question mark"} {
-				if !strings.Contains(description.Request.SystemPrompt, want) {
-					t.Errorf("the prompt should say %q:\n%s", want, description.Request.SystemPrompt)
+			prompt := description.Request.SystemPrompt
+			for _, want := range []string{model.TitleRule, "no trailing punctuation but a question mark"} {
+				if !strings.Contains(prompt, want) {
+					t.Errorf("the prompt should say %q:\n%s", want, prompt)
 				}
 			}
-			if strings.Contains(description.Request.SystemPrompt, "at most 32 characters") {
-				t.Errorf("the prompt should no longer cap titles at 32 characters:\n%s", description.Request.SystemPrompt)
+			combined := description.Request.Combined()
+			for _, rule := range []string{`{"title"`, "JSON object", "code fence"} {
+				if strings.Contains(combined, rule) {
+					t.Errorf("the prompt should teach no answer format, found %q:\n%s", rule, combined)
+				}
 			}
 		})
 	}
 }
 
-// Each call constrains its answer to the fields its parser reads; the title-only
-// call must not be asked for a summary it would discard.
+// A title repeating any other entry's title is re-run (Retitle), so neither
+// prompt may allow reusing a related entry's title.
+func TestDescriptionsForbidReusingARelatedTitle(t *testing.T) {
+	entry, graph := titledFixture()
+	for name, candidate := range map[string]*model.Entry{"title": untitledCopy(entry), "summary": unsummarizedCopy(entry)} {
+		t.Run(name, func(t *testing.T) {
+			description, err := llmops.NewDescription(candidate, graph, "", false, nil)
+			if err != nil {
+				t.Fatalf("NewDescription: %v", err)
+			}
+			prompt := description.Request.SystemPrompt
+			if !strings.Contains(prompt, "Never reuse a related entry's title") || strings.Contains(prompt, "Reuse a related entry's title only") {
+				t.Errorf("the prompt should forbid reusing a related entry's title:\n%s", prompt)
+			}
+		})
+	}
+}
+
+// readSchema reads a response schema file as it ships in the binary.
+func readSchema(t *testing.T, name string) map[string]any {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("response_schemas", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema map[string]any
+	if err := json.Unmarshal(data, &schema); err != nil {
+		t.Fatalf("%s is not valid JSON: %v", name, err)
+	}
+	return schema
+}
+
+// The title rule lives in model.TitleRule and reaches the model through the
+// prompt; the schema's field description only points at it.
+func TestTitleSchemasPointAtTheTitleRule(t *testing.T) {
+	for _, name := range []string{"summary.json", "title.json"} {
+		t.Run(name, func(t *testing.T) {
+			title, _ := readSchema(t, name)["properties"].(map[string]any)["title"].(map[string]any)
+			description, _ := title["description"].(string)
+			if !strings.Contains(description, "title rule") {
+				t.Errorf("the title field should point at the title rule, got %q", description)
+			}
+			if strings.Contains(description, "words") || strings.Contains(description, "characters") {
+				t.Errorf("the title field should not state its own length guidance, got %q", description)
+			}
+		})
+	}
+}
+
+// Each call constrains its answer to the fields its parser reads; the
+// title-only call must not be asked for a summary it would discard.
 func TestDescriptionsDeclareTheirSchema(t *testing.T) {
 	entry, graph := titledFixture()
 	for _, tc := range []struct {
-		name    string
-		entry   *model.Entry
-		want    []string
-		without string
+		name     string
+		entry    *model.Entry
+		file     string
+		required []any
 	}{
-		{name: "summary", entry: unsummarizedCopy(entry), want: []string{`"title"`, `"summary"`}},
-		{name: "title", entry: untitledCopy(entry), want: []string{`"title"`}, without: `"summary"`},
+		{name: "summary", entry: unsummarizedCopy(entry), file: "summary.json", required: []any{"title", "summary"}},
+		{name: "title", entry: untitledCopy(entry), file: "title.json", required: []any{"title"}},
+		{name: "summary of a titled entry", entry: titledUnsummarizedCopy(entry), file: "summary_only.json", required: []any{"summary"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			description, err := llmops.NewDescription(tc.entry, graph, "", false, nil)
 			if err != nil {
 				t.Fatalf("NewDescription: %v", err)
 			}
-			schema := string(description.Request.ResponseSchema)
-			for _, field := range tc.want {
-				if !strings.Contains(schema, field) {
-					t.Errorf("the request schema should declare %s, got %s", field, schema)
-				}
+			var sent map[string]any
+			if err := json.Unmarshal(description.Request.ResponseSchema, &sent); err != nil {
+				t.Fatalf("the request should carry a JSON schema: %v", err)
 			}
-			if tc.without != "" && strings.Contains(schema, tc.without) {
-				t.Errorf("the request schema should not declare %s, got %s", tc.without, schema)
+			if fmt.Sprint(sent) != fmt.Sprint(readSchema(t, tc.file)) {
+				t.Errorf("the request should carry %s, got %s", tc.file, description.Request.ResponseSchema)
+			}
+			if got, _ := sent["required"].([]any); !slices.Equal(got, tc.required) {
+				t.Errorf("the schema should require exactly the fields the parser reads, got %v", got)
 			}
 		})
 	}
 }
 
-func TestPairedDescriptionParsesTheAnswer(t *testing.T) {
+func TestParseSummaryResponse(t *testing.T) {
 	entry, graph := titledFixture()
 	description, err := llmops.NewDescription(unsummarizedCopy(entry), graph, "", false, nil)
 	if err != nil {
@@ -187,22 +248,21 @@ func TestPairedDescriptionParsesTheAnswer(t *testing.T) {
 		wantTitle   string
 		wantSummary string
 		wantErr     string
+		// wantRefusal is what a refused title's re-run names; the answer
+		// itself keeps its summary.
+		wantRefusal string
 	}{
 		{name: "paired answer", output: `{"title": "daemon project removal", "summary": "The daemon project is removed."}`, wantTitle: "Daemon project removal", wantSummary: "The daemon project is removed."},
 		{name: "answer wrapped in prose", output: "Here it is:\n```json\n{\"title\": \"daemon project removal\", \"summary\": \"The daemon project is removed.\"}\n```", wantTitle: "Daemon project removal", wantSummary: "The daemon project is removed."},
-		{name: "trailing period dropped from the title", output: `{"title": "daemon project removal.", "summary": "The daemon goes."}`, wantTitle: "Daemon project removal", wantSummary: "The daemon goes."},
-		{name: "trailing punctuation dropped from the title", output: `{"title": "daemon project removal …", "summary": "The daemon goes."}`, wantTitle: "Daemon project removal", wantSummary: "The daemon goes."},
-		{name: "a question mark kept", output: `{"title": "should the daemon go?", "summary": "The daemon goes."}`, wantTitle: "Should the daemon go?", wantSummary: "The daemon goes."},
-		{name: "only punctuation", output: `{"title": " … ", "summary": "The daemon goes."}`, wantErr: "empty title"},
+		{name: "trailing period dropped from the title", output: `{"title": "daemon project removal.", "summary": "The daemon stops."}`, wantTitle: "Daemon project removal", wantSummary: "The daemon stops."},
+		{name: "a question mark kept", output: `{"title": "should the daemon go?", "summary": "The daemon stops."}`, wantTitle: "Should the daemon go?", wantSummary: "The daemon stops."},
+		{name: "quotation marks removed", output: `{"title": "the \"daemon\" removal", "summary": "The daemon stops."}`, wantTitle: "The daemon removal", wantSummary: "The daemon stops."},
+		{name: "only punctuation", output: `{"title": " … ", "summary": "The daemon stops."}`, wantSummary: "The daemon stops.", wantRefusal: "title is empty"},
 		{name: "plain prose", output: "The daemon project is removed.", wantErr: "no JSON object"},
-		{name: "empty title", output: `{"title": " ", "summary": "The daemon goes."}`, wantErr: "empty title"},
-		{name: "multi-line title", output: `{"title": "daemon\nremoval", "summary": "The daemon goes."}`, wantErr: "more than one line"},
+		{name: "empty title", output: `{"title": " ", "summary": "The daemon stops."}`, wantSummary: "The daemon stops.", wantRefusal: "title is empty"},
+		{name: "multi-line title", output: `{"title": "daemon\nremoval", "summary": "The daemon stops."}`, wantSummary: "The daemon stops.", wantRefusal: "more than one line"},
+		{name: "title too long", output: `{"title": "Very long generated title that runs past fifty characters", "summary": "The daemon stops."}`, wantSummary: "The daemon stops.", wantRefusal: model.ErrTitleLength.Error()},
 		{name: "empty summary", output: `{"title": "daemon project removal", "summary": ""}`, wantErr: "empty summary"},
-		{name: "summary of three dots", output: `{"title": "daemon project removal", "summary": "..."}`, wantErr: "empty summary"},
-		{name: "summary without a letter or digit", output: `{"title": "daemon project removal", "summary": "— … — !"}`, wantErr: "empty summary"},
-		{name: "summary of two words", output: `{"title": "daemon project removal", "summary": "Daemon goes."}`, wantErr: "empty summary"},
-		{name: "summary of three words", output: `{"title": "daemon project removal", "summary": "Daemon goes away."}`, wantTitle: "Daemon project removal", wantSummary: "Daemon goes away."},
-		{name: "summary of three numbered words", output: `{"title": "daemon project removal", "summary": "Release 0.18 ships."}`, wantTitle: "Daemon project removal", wantSummary: "Release 0.18 ships."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -219,11 +279,21 @@ func TestPairedDescriptionParsesTheAnswer(t *testing.T) {
 			if got.Title != tc.wantTitle || got.Summary != tc.wantSummary {
 				t.Errorf("title and summary should be read from the answer, got %+v", got)
 			}
+			if tc.wantRefusal == "" {
+				return
+			}
+			rerun, err := description.Retitle(got)
+			if err != nil {
+				t.Fatalf("Retitle: %v", err)
+			}
+			if rerun == nil || !strings.Contains(rerun.Request.UserPrompt, "## Refused title") || !strings.Contains(rerun.Request.UserPrompt, tc.wantRefusal) {
+				t.Errorf("a refused title should be re-run naming the refusal %q, got %+v", tc.wantRefusal, rerun)
+			}
 		})
 	}
 }
 
-func TestTitleDescriptionParsesTheAnswer(t *testing.T) {
+func TestParseTitleResponse(t *testing.T) {
 	entry, graph := titledFixture()
 	description, err := llmops.NewDescription(untitledCopy(entry), graph, "", false, nil)
 	if err != nil {
@@ -236,9 +306,71 @@ func TestTitleDescriptionParsesTheAnswer(t *testing.T) {
 	if got.Title != "Daemon project removal" || got.Summary != "" {
 		t.Errorf("the title should be read trimmed and capitalized, leaving the summary alone, got %+v", got)
 	}
-	_, err = description.Parse(`{"title": ""}`)
-	if err == nil {
-		t.Error("an empty title should be refused")
+	refused, err := description.Parse(`{"title": ""}`)
+	if err != nil || refused.Title != "" {
+		t.Fatalf("a first answer's empty title should be left to the re-run, got %+v, %v", refused, err)
+	}
+	rerun, err := description.Retitle(refused)
+	if err != nil || rerun == nil {
+		t.Fatalf("an empty title should be re-run, got %v, %v", rerun, err)
+	}
+	if _, err := rerun.Parse(`{"title": ""}`); err == nil || !strings.Contains(err.Error(), "title is empty") {
+		t.Errorf("the re-run should refuse an empty title, got %v", err)
+	}
+}
+
+func TestDescribeRerunsARefusedTitleOnce(t *testing.T) {
+	const long = "Very long generated title that runs past fifty characters"
+	cases := []struct {
+		name      string
+		entry     func(*model.Entry) *model.Entry
+		replies   []string
+		wantTitle string
+		wantErr   string
+	}{
+		{name: "paired answer, re-run within the rule", entry: unsummarizedCopy,
+			replies: []string{`{"title": "` + long + `", "summary": "The daemon stops first."}`, `{"title": "Daemon stop sequence"}`}, wantTitle: "Daemon stop sequence"},
+		{name: "title-only answer, re-run within the rule", entry: untitledCopy,
+			replies: []string{`{"title": "` + long + `"}`, `{"title": "Daemon stop sequence"}`}, wantTitle: "Daemon stop sequence"},
+		{name: "re-run refused again", entry: unsummarizedCopy,
+			replies: []string{`{"title": "` + long + `", "summary": "The daemon stops first."}`, `{"title": "` + long + `"}`}, wantErr: model.ErrTitleLength.Error()},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			entry, graph := titledFixture()
+			runner := &scriptedRunner{replies: tc.replies}
+			got, err := llmops.Describe(context.Background(), runner, tc.entry(entry), graph, "", false, nil)
+			if len(runner.requests) != 2 {
+				t.Fatalf("a refused title should be re-run exactly once, got %d calls", len(runner.requests))
+			}
+			rerun := runner.requests[1]
+			if rerun.Purpose != llm.PurposeTitle || !strings.Contains(rerun.UserPrompt, `"`+long+`"`) || !strings.Contains(rerun.UserPrompt, model.ErrTitleLength.Error()) {
+				t.Errorf("the re-run should be the title-only call naming the refused title and why:\n%s", rerun.UserPrompt)
+			}
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Errorf("a re-run title breaking the rule should fail the call, got %+v, %v", got, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Describe: %v", err)
+			}
+			if got.Title != tc.wantTitle {
+				t.Errorf("the re-run's title should be stored, got %+v", got)
+			}
+		})
+	}
+}
+
+// A re-run for a repeated title is held to the title rule too: no further
+// re-run follows it.
+func TestDescribeRefusesARepeatRerunBreakingTheRule(t *testing.T) {
+	entry, graph := repeatFixture()
+	runner := &scriptedRunner{replies: []string{`{"title": "Daemon shutdown order", "summary": "The daemon stops first."}`, `{"title": "daemon."}`}}
+	_, err := llmops.Describe(context.Background(), runner, unsummarizedCopy(entry), graph, "", false, nil)
+	if err == nil || !strings.Contains(err.Error(), model.ErrTitleWords.Error()) {
+		t.Errorf("a repeat re-run breaking the title rule should fail the call, got %v", err)
 	}
 }
 
@@ -249,146 +381,8 @@ func TestDescribeGivesTitleAndSummaryFromOneCall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Describe: %v", err)
 	}
-	if len(runner.requests) != 1 || got.Title == "" || got.Summary == "" {
+	if len(runner.requests) != 1 || got.Title != "Daemon project shutdown" || got.Summary != "The daemon project is removed." {
 		t.Errorf("an entry without a summary should get both from one call, got %+v after %d calls", got, len(runner.requests))
-	}
-}
-
-// A summary drifts when it carries a claim the entry never made, often one
-// lent from a related entry; the prompt holds every claim to the entry.
-func TestPairedDescriptionClaimsOnlyWhatTheEntrySays(t *testing.T) {
-	entry, graph := titledFixture()
-	description, err := llmops.NewDescription(unsummarizedCopy(entry), graph, "", false, nil)
-	if err != nil {
-		t.Fatalf("NewDescription: %v", err)
-	}
-	want := "Claim only what the entry itself states: add no cause, consequence, actor or example it does not name, and never lend it a related entry's claims."
-	if !strings.Contains(description.Request.SystemPrompt, want) {
-		t.Errorf("the prompt should hold every summary claim to the entry:\n%s", description.Request.SystemPrompt)
-	}
-}
-
-func pairedAnswer(summary string) string {
-	return `{"title": "Daemon project goes", "summary": "` + summary + `"}`
-}
-
-func sentenceOfWords(n int) string {
-	return strings.TrimSpace(strings.Repeat("word ", n)) + "."
-}
-
-func TestDescribeRepairsALongFirstSentence(t *testing.T) {
-	entry, graph := titledFixture()
-	long := sentenceOfWords(llmops.MaxFirstSentenceWords+5) + " It relates to s-tac-rel."
-	short := "The daemon project is removed. It relates to s-tac-rel."
-	runner := &scriptedRunner{replies: []string{pairedAnswer(long), pairedAnswer(short)}}
-
-	got, err := llmops.Describe(context.Background(), runner, unsummarizedCopy(entry), graph, "", false, nil)
-	if err != nil {
-		t.Fatalf("Describe: %v", err)
-	}
-	if got.Summary != short {
-		t.Errorf("the repaired summary should be used, got %q", got.Summary)
-	}
-	if len(runner.requests) != 2 {
-		t.Fatalf("a long first sentence should cost exactly one repair call, got %d calls", len(runner.requests))
-	}
-	repair := runner.requests[1].UserPrompt
-	for _, want := range []string{fmt.Sprintf("%d words", llmops.MaxFirstSentenceWords+5), fmt.Sprintf("%d-word", llmops.MaxFirstSentenceWords), long} {
-		if !strings.Contains(repair, want) {
-			t.Errorf("the repair call should name the first sentence's length, the limit and the answer it repairs (%q):\n%s", want, repair)
-		}
-	}
-}
-
-func TestDescribeGeneratesAFreshSummaryWhenTheRepairLeavesItLong(t *testing.T) {
-	entry, graph := titledFixture()
-	long := pairedAnswer(sentenceOfWords(llmops.MaxFirstSentenceWords + 1))
-	short := "The daemon project is removed."
-	runner := &scriptedRunner{replies: []string{long, long, pairedAnswer(short)}}
-	var logs bytes.Buffer
-	ctx := slogutils.WithLogger(context.Background(), slog.New(slog.NewTextHandler(&logs, nil)))
-
-	got, err := llmops.Describe(ctx, runner, unsummarizedCopy(entry), graph, "", false, nil)
-	if err != nil {
-		t.Fatalf("Describe: %v", err)
-	}
-	if got.Summary != short {
-		t.Errorf("the fresh generation's summary should be used, got %q", got.Summary)
-	}
-	if len(runner.requests) != 3 {
-		t.Fatalf("a repair left too long should cost one fresh generation, got %d calls", len(runner.requests))
-	}
-	if runner.requests[2].UserPrompt != runner.requests[0].UserPrompt {
-		t.Errorf("the fresh generation should send the first call's request again")
-	}
-	if !strings.Contains(logs.String(), fmt.Sprintf("words=%d", llmops.MaxFirstSentenceWords+1)) {
-		t.Errorf("the fresh generation should leave a trace naming the word count:\n%s", logs.String())
-	}
-}
-
-func TestDescribeRefusesAFirstSentenceTheFreshGenerationLeavesLong(t *testing.T) {
-	entry, graph := titledFixture()
-	long := pairedAnswer(sentenceOfWords(llmops.MaxFirstSentenceWords + 1))
-	runner := &scriptedRunner{replies: []string{long, long, long, long}}
-
-	_, err := llmops.Describe(context.Background(), runner, unsummarizedCopy(entry), graph, "", false, nil)
-	if !errors.Is(err, llmops.ErrLongFirstSentence) {
-		t.Fatalf("a first sentence still too long after the fresh generation should fail the description, got %v", err)
-	}
-	if !strings.Contains(err.Error(), "publishing again generates a new summary") {
-		t.Errorf("the error should say that trying again can help, got %v", err)
-	}
-	if len(runner.requests) != 4 {
-		t.Errorf("one fresh generation with its own repair call should be made, got %d calls", len(runner.requests))
-	}
-}
-
-func TestDescribeRegeneratesAnEmptySummary(t *testing.T) {
-	entry, graph := titledFixture()
-	full := "The daemon project is removed."
-	runner := &scriptedRunner{replies: []string{pairedAnswer("..."), pairedAnswer(full)}}
-
-	got, err := llmops.Describe(context.Background(), runner, unsummarizedCopy(entry), graph, "", false, nil)
-	if err != nil {
-		t.Fatalf("Describe: %v", err)
-	}
-	if got.Summary != full {
-		t.Errorf("the regenerated summary should be used, got %q", got.Summary)
-	}
-	if len(runner.requests) != 2 {
-		t.Fatalf("an empty summary should cost exactly one repair call, got %d calls", len(runner.requests))
-	}
-	repair := runner.requests[1].UserPrompt
-	for _, want := range []string{pairedAnswer("..."), fmt.Sprintf("fewer than %d words", llmops.MinSummaryWords)} {
-		if !strings.Contains(repair, want) {
-			t.Errorf("the repair call should carry the answer it repairs and name the defect (%q):\n%s", want, repair)
-		}
-	}
-}
-
-func TestDescribeRefusesASummaryTheRepairLeavesEmpty(t *testing.T) {
-	entry, graph := titledFixture()
-	runner := &scriptedRunner{replies: []string{pairedAnswer("..."), pairedAnswer("Removed.")}}
-
-	_, err := llmops.Describe(context.Background(), runner, unsummarizedCopy(entry), graph, "", false, nil)
-	if !errors.Is(err, llmops.ErrEmptySummary) {
-		t.Fatalf("a summary still empty after the repair should fail the description, got %v", err)
-	}
-	if len(runner.requests) != 2 {
-		t.Errorf("only one repair call should be made, got %d calls", len(runner.requests))
-	}
-}
-
-func TestDescribeLeavesAFirstSentenceAtTheLimitAlone(t *testing.T) {
-	entry, graph := titledFixture()
-	runner := &scriptedRunner{replies: []string{pairedAnswer(sentenceOfWords(llmops.MaxFirstSentenceWords))}}
-
-	_, err := llmops.Describe(context.Background(), runner, unsummarizedCopy(entry), graph, "", false, nil)
-	if err != nil {
-		t.Fatalf("Describe: %v", err)
-	}
-	if len(runner.requests) != 1 {
-		t.Errorf("a first sentence within the limit should need no repair call, got %d calls", len(runner.requests))
 	}
 }
 
@@ -428,8 +422,8 @@ func TestDescriptionsListSimilarTitles(t *testing.T) {
 			if got := listedSimilarTitles(prompt); !slices.Equal(got, similar) {
 				t.Errorf("the prompt should list the similar titles in rank order, got %q:\n%s", got, prompt)
 			}
-			if !strings.Contains(prompt, "Title: daemon project removal") && !strings.Contains(prompt, ": daemon project removal") {
-				t.Errorf("the related entries should still be listed:\n%s", prompt)
+			if !strings.Contains(prompt, "Daemon project removal") {
+				t.Errorf("the linked entries should still be listed apart:\n%s", prompt)
 			}
 
 			without, err := llmops.NewDescription(candidate, graph, "", false, nil)
@@ -522,13 +516,13 @@ func TestDescribeKeepsATitleNoOtherEntryHolds(t *testing.T) {
 		regenerate bool
 		reply      string
 	}{
-		{name: "free title", entry: unsummarizedCopy, reply: `{"title": "Daemon stop sequence", "summary": "The daemon goes."}`},
-		{name: "the entry's own title", entry: func(e *model.Entry) *model.Entry { return e }, regenerate: true, reply: `{"title": "index segment cache", "summary": "The daemon goes."}`},
+		{name: "free title", entry: unsummarizedCopy, reply: `{"title": "Daemon stop sequence", "summary": "The daemon stops."}`},
+		{name: "the entry's own title", entry: func(e *model.Entry) *model.Entry { return e }, regenerate: true, reply: `{"title": "index segment cache", "summary": "The daemon stops."}`},
 		{name: "a title the caller keeps", entry: func(e *model.Entry) *model.Entry {
 			kept := unsummarizedCopy(e)
 			kept.Title = "Caller title"
 			return kept
-		}, reply: `{"title": "Daemon shutdown order", "summary": "The daemon goes."}`},
+		}, reply: `{"title": "Daemon shutdown order", "summary": "The daemon stops."}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -543,4 +537,200 @@ func TestDescribeKeepsATitleNoOtherEntryHolds(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A summary drifts when it carries a claim the entry never made, often one
+// lent from a related entry; the prompt holds every claim to the entry.
+func TestPairedDescriptionClaimsOnlyWhatTheEntrySays(t *testing.T) {
+	entry, graph := titledFixture()
+	description, err := llmops.NewDescription(unsummarizedCopy(entry), graph, "", false, nil)
+	if err != nil {
+		t.Fatalf("NewDescription: %v", err)
+	}
+	want := "Claim only what the entry itself states: add no cause, consequence, actor or example it does not name, and never lend it a related entry's claims."
+	if !strings.Contains(description.Request.SystemPrompt, want) {
+		t.Errorf("the prompt should hold every summary claim to the entry:\n%s", description.Request.SystemPrompt)
+	}
+}
+
+// Listings already show an entry's type, layer and confidence, so a summary
+// opening on a label like "Signal:" or restating them spends words on nothing.
+func TestPairedDescriptionLeavesOutWhatListingsShow(t *testing.T) {
+	entry, graph := titledFixture()
+	description, err := llmops.NewDescription(unsummarizedCopy(entry), graph, "", false, nil)
+	if err != nil {
+		t.Fatalf("NewDescription: %v", err)
+	}
+	want := "Leave out what listings already show: no label such as `Signal:` opening a sentence, no sentence restating the entry's layer or confidence."
+	if !strings.Contains(description.Request.SystemPrompt, want) {
+		t.Errorf("the prompt should keep labels and listed metadata out of the summary:\n%s", description.Request.SystemPrompt)
+	}
+}
+
+// An entry that holds a title, a new one titled by its heading among them,
+// gets a summary call that asks for the summary alone: no title rule, no
+// similar titles, no title in the answer and no re-run.
+func TestSummaryCallOfATitledEntryAsksForTheSummaryAlone(t *testing.T) {
+	entry, graph := titledFixture()
+	titled := titledUnsummarizedCopy(entry)
+	description, err := llmops.NewDescription(titled, graph, "", false, []string{"Search index layout"})
+	if err != nil {
+		t.Fatalf("NewDescription: %v", err)
+	}
+	combined := description.Request.Combined()
+	for _, unwanted := range []string{"## Title", model.TitleRule, similarHeading, "Search index layout"} {
+		if strings.Contains(combined, unwanted) {
+			t.Errorf("the summary-only call should not carry %q:\n%s", unwanted, combined)
+		}
+	}
+	runner := &scriptedRunner{replies: []string{`{"title": "Daemon project removal", "summary": "The daemon project goes."}`}}
+	got, err := llmops.Describe(context.Background(), runner, titled, graph, "", false, nil)
+	if err != nil {
+		t.Fatalf("Describe: %v", err)
+	}
+	if len(runner.requests) != 1 || got.Title != "" || got.Summary != "The daemon project goes." {
+		t.Errorf("the summary-only call should yield the summary alone from one call, got %+v after %d calls", got, len(runner.requests))
+	}
+}
+
+// The summary call sees the body from its first sentence on: the title
+// heading is cut, so the summary is not steered by the title.
+func TestSummaryCallLeavesTheTitleHeadingOut(t *testing.T) {
+	entry, graph := titledFixture()
+	for name, candidate := range map[string]*model.Entry{"titled": titledUnsummarizedCopy(entry), "untitled": untitledCopy(titledUnsummarizedCopy(entry))} {
+		t.Run(name, func(t *testing.T) {
+			description, err := llmops.NewDescription(candidate, graph, "", true, nil)
+			if err != nil {
+				t.Fatalf("NewDescription: %v", err)
+			}
+			prompt := description.Request.UserPrompt
+			if strings.Contains(prompt, "Daemon shutdown plan") || !strings.Contains(prompt, "The daemon project goes.") {
+				t.Errorf("the summary call should see the body without its title heading:\n%s", prompt)
+			}
+		})
+	}
+}
+
+func TestDescribeRepairsALongFirstSentence(t *testing.T) {
+	entry, graph := titledFixture()
+	long := sentenceOfWords(llmops.MaxFirstSentenceWords+5) + " It relates to s-tac-rel."
+	short := "The daemon project is removed. It relates to s-tac-rel."
+	runner := &scriptedRunner{replies: []string{pairedAnswer(long), pairedAnswer(short)}}
+
+	got, err := llmops.Describe(context.Background(), runner, unsummarizedCopy(entry), graph, "", false, nil)
+	if err != nil {
+		t.Fatalf("Describe: %v", err)
+	}
+	if got.Summary != short {
+		t.Errorf("the repaired summary should be used, got %q", got.Summary)
+	}
+	if len(runner.requests) != 2 {
+		t.Fatalf("a long first sentence should cost exactly one repair call, got %d calls", len(runner.requests))
+	}
+	repair := runner.requests[1].UserPrompt
+	for _, want := range []string{fmt.Sprintf("%d words", llmops.MaxFirstSentenceWords+5), fmt.Sprintf("%d-word", llmops.MaxFirstSentenceWords), long} {
+		if !strings.Contains(repair, want) {
+			t.Errorf("the repair call should name the first sentence's length, the limit and the answer it repairs (%q):\n%s", want, repair)
+		}
+	}
+}
+
+func TestDescribeLeavesAFirstSentenceAtTheLimitAlone(t *testing.T) {
+	entry, graph := titledFixture()
+	runner := &scriptedRunner{replies: []string{pairedAnswer(sentenceOfWords(llmops.MaxFirstSentenceWords))}}
+
+	_, err := llmops.Describe(context.Background(), runner, unsummarizedCopy(entry), graph, "", false, nil)
+	if err != nil {
+		t.Fatalf("Describe: %v", err)
+	}
+	if len(runner.requests) != 1 {
+		t.Errorf("a first sentence within the limit should need no repair call, got %d calls", len(runner.requests))
+	}
+}
+
+func TestDescribeGeneratesAFreshSummaryWhenTheRepairLeavesItLong(t *testing.T) {
+	entry, graph := titledFixture()
+	long := pairedAnswer(sentenceOfWords(llmops.MaxFirstSentenceWords + 1))
+	short := "The daemon project is removed."
+	runner := &scriptedRunner{replies: []string{long, long, pairedAnswer(short)}}
+	var logs bytes.Buffer
+	ctx := slogutils.WithLogger(context.Background(), slog.New(slog.NewTextHandler(&logs, nil)))
+
+	got, err := llmops.Describe(ctx, runner, unsummarizedCopy(entry), graph, "", false, nil)
+	if err != nil {
+		t.Fatalf("Describe: %v", err)
+	}
+	if got.Summary != short {
+		t.Errorf("the fresh generation's summary should be used, got %q", got.Summary)
+	}
+	if len(runner.requests) != 3 {
+		t.Fatalf("a repair left too long should cost one fresh generation, got %d calls", len(runner.requests))
+	}
+	if runner.requests[2].UserPrompt != runner.requests[0].UserPrompt {
+		t.Errorf("the fresh generation should send the first call's request again")
+	}
+	if !strings.Contains(logs.String(), fmt.Sprintf("words=%d", llmops.MaxFirstSentenceWords+1)) {
+		t.Errorf("the fresh generation should leave a trace naming the word count:\n%s", logs.String())
+	}
+}
+
+func TestDescribeRefusesAFirstSentenceTheFreshGenerationLeavesLong(t *testing.T) {
+	entry, graph := titledFixture()
+	long := pairedAnswer(sentenceOfWords(llmops.MaxFirstSentenceWords + 1))
+	runner := &scriptedRunner{replies: []string{long, long, long, long}}
+
+	_, err := llmops.Describe(context.Background(), runner, unsummarizedCopy(entry), graph, "", false, nil)
+	if !errors.Is(err, llmops.ErrLongFirstSentence) {
+		t.Fatalf("a first sentence still too long after the fresh generation should fail the description, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "publishing again generates a new summary") {
+		t.Errorf("the error should say that trying again can help, got %v", err)
+	}
+	if len(runner.requests) != 4 {
+		t.Errorf("one fresh generation with its own repair call should be made, got %d calls", len(runner.requests))
+	}
+}
+
+func TestDescribeRegeneratesAnEmptySummary(t *testing.T) {
+	entry, graph := titledFixture()
+	full := "The daemon project is removed."
+	runner := &scriptedRunner{replies: []string{pairedAnswer("..."), pairedAnswer(full)}}
+
+	got, err := llmops.Describe(context.Background(), runner, unsummarizedCopy(entry), graph, "", false, nil)
+	if err != nil {
+		t.Fatalf("Describe: %v", err)
+	}
+	if got.Summary != full {
+		t.Errorf("the regenerated summary should be used, got %q", got.Summary)
+	}
+	if len(runner.requests) != 2 {
+		t.Fatalf("an empty summary should cost exactly one repair call, got %d calls", len(runner.requests))
+	}
+	repair := runner.requests[1].UserPrompt
+	for _, want := range []string{pairedAnswer("..."), fmt.Sprintf("fewer than %d words", llmops.MinSummaryWords)} {
+		if !strings.Contains(repair, want) {
+			t.Errorf("the repair call should carry the answer it repairs and name the defect (%q):\n%s", want, repair)
+		}
+	}
+}
+
+func TestDescribeRefusesASummaryTheRepairLeavesEmpty(t *testing.T) {
+	entry, graph := titledFixture()
+	runner := &scriptedRunner{replies: []string{pairedAnswer("..."), pairedAnswer("Removed.")}}
+
+	_, err := llmops.Describe(context.Background(), runner, unsummarizedCopy(entry), graph, "", false, nil)
+	if !errors.Is(err, llmops.ErrEmptySummary) {
+		t.Fatalf("a summary still empty after the repair should fail the description, got %v", err)
+	}
+	if len(runner.requests) != 2 {
+		t.Errorf("only one repair call should be made, got %d calls", len(runner.requests))
+	}
+}
+
+func sentenceOfWords(n int) string {
+	return strings.TrimSpace(strings.Repeat("word ", n)) + "."
+}
+
+func pairedAnswer(summary string) string {
+	return `{"title": "Daemon project goes", "summary": "` + summary + `"}`
 }

@@ -14,8 +14,10 @@ import (
 	"github.com/networkteam/sdd/test"
 )
 
+const untitledEntryContent = "---\ntype: signal\nlayer: tactical\nkind: gap\nsummary: An untitled entry.\n---\n\nBody.\n"
+
 // A stopped serve exits within Claude Code's shutdown window while the title
-// backfill a session start began still waits on the model: the stop ends the
+// backfill its start began still waits on the model: the stop ends the
 // backfill instead of waiting it out.
 func TestServeExitsWithinTheWindowWhileTheBackfillWaitsOnTheModel(t *testing.T) {
 	f := newAppFixture(t)
@@ -55,7 +57,7 @@ func TestServeExitsWithinTheWindowWhileTheBackfillWaitsOnTheModel(t *testing.T) 
 	deadline := time.Now().Add(10 * time.Second)
 	for len(llm.Requests()) == 0 {
 		if time.Now().After(deadline) {
-			t.Fatalf("the session start should have begun a title backfill\n%s", stderr.String())
+			t.Fatalf("the serve start should have begun a title backfill\n%s", stderr.String())
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

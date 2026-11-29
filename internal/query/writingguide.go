@@ -5,8 +5,8 @@ import "github.com/networkteam/sdd/internal/model"
 // WritingGuideQuery captures intent to check a draft entry against the
 // writing guide — the isolation-scoped LLM check of the capture-guide
 // architecture (d-cpt-20r). Pure read intent; the runner dependency injected
-// into the finder handles the LLM call, and the draft is judged without any
-// graph or dialogue context.
+// into the finder handles the LLM call, and the draft is judged without the
+// dialogue and without graph context beyond ClosureTargets and NearestTitles.
 type WritingGuideQuery struct {
 	Entry *model.Entry
 	// ClosureTargets describes what the draft closes or supersedes, one
@@ -17,6 +17,10 @@ type WritingGuideQuery struct {
 	// Changed confines the check to the passages changed since the guide
 	// last judged the draft; empty judges the whole draft.
 	Changed []string
+	// NearestTitles are the titles of the entries nearest the draft's body,
+	// which its title must be told apart from; none without search by meaning
+	// or when the search fails.
+	NearestTitles []string
 }
 
 // GuideSeverity weighs a writing-guide finding. Nothing gates on it — the

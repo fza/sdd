@@ -18,7 +18,7 @@ import (
 	"github.com/networkteam/sdd/pkg/application/types"
 )
 
-const stagedBodyFile = "---\nentryKind: gap\nlayer: tac\nkind: ignored-key\ntitle: anything\n---\nA tactical gap drafted in a reviewed file.\n"
+const stagedBodyFile = "---\nentryKind: gap\nlayer: tac\nkind: ignored-key\ntitle: anything\n---\n# Gap drafted for the playback\n\nA tactical gap drafted in a reviewed file.\n"
 
 func sha256Hex(content string) string {
 	sum := sha256.Sum256([]byte(content))
@@ -141,7 +141,7 @@ func TestCapture_StagedBodyRefusals(t *testing.T) {
 			file: stagedBodyFile,
 			report: func(handle string) map[string]any {
 				draft := stagedBodyDraft(handle)
-				draft["body"] = "inline"
+				draft["body"] = "# Inline fixture n6e99\n\ninline"
 				return draft
 			},
 			want: "not both",
@@ -200,7 +200,7 @@ func TestCapture_BoundStagedBodyRefusesInlineEdits(t *testing.T) {
 		t.Fatalf("a body patch on a staged body should be refused, got %v", err)
 	}
 
-	serve = session.Answer(t, serve.Instance, "playback", "adjust", map[string]any{"bodyHandle": nil, "body": "Drafted inline instead."}, "draft it here")
+	serve = session.Answer(t, serve.Instance, "playback", "adjust", map[string]any{"bodyHandle": nil, "body": "# " + captureTitle + "\n\nDrafted inline instead."}, "draft it here")
 	proctest.RequireStep(t, serve, "playback")
 	if !strings.Contains(serve.Instructions, "Drafted inline instead.") {
 		t.Errorf("clearing the handle should let the body be drafted inline:\n%s", serve.Instructions)
@@ -278,15 +278,16 @@ func TestCapture_RestagedBodyReopensConfirmedPlayback(t *testing.T) {
 }
 
 func TestCapture_HeaderDisagreeingAtTheConfirmIsRefused(t *testing.T) {
-	const ambiguous = "reads both as a header and as markdown"
+	// Hash lines in the block are YAML comments: a new body opens with its
+	// title heading, so the block is a header wherever they stand.
 	tests := []struct {
 		name    string
 		file    string
 		wantKey string
 	}{
-		{name: "a plain header", file: "---\nconfidence: high\n---\nA tactical gap with a header.\n", wantKey: `"confidence"`},
-		{name: "a comment line before the keys", file: "---\n# header\nentryKind: gap\nlayer: ops\n---\nA tactical gap.\n", wantKey: ambiguous},
-		{name: "a heading before a line shaped like a key", file: "---\n# Context\nlayer: the tactical layer is where this lives\n---\nRest\n", wantKey: ambiguous},
+		{name: "a plain header", file: "---\nconfidence: high\n---\n# Gap with a disagreeing header\n\nA tactical gap with a header.\n", wantKey: `"confidence"`},
+		{name: "a comment line before the keys", file: "---\n# header\nentryKind: gap\nconfidence: high\n---\n# Gap with a commented header\n\nA tactical gap.\n", wantKey: `"confidence"`},
+		{name: "a heading before a line shaped like a key", file: "---\n# Context\nconfidence: high\n---\n# Gap with a headed header\n\nRest\n", wantKey: `"confidence"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -313,23 +314,17 @@ func TestCapture_HeaderDisagreeingAtTheConfirmIsRefused(t *testing.T) {
 	}
 }
 
-// A markdown body opening with a --- rule keeps the prose before the second
-// rule: only a block holding a report field key is a header.
+// A --- block holding no header key stays in the body, which then opens with
+// no title heading and is refused before playback.
 func TestCapture_ProseBetweenRulesStaysInTheBody(t *testing.T) {
 	const file = "---\nThe first section.\n\n---\nThe second section.\n"
-	world, session := newCaptureWorld(t, "staged-body-prose-block")
+	_, session := newCaptureWorld(t, "staged-body-prose-block")
 	handle := session.Stage(t, "draft.md", []byte(file))
 	serve := session.Start(t, "capture", nil)
 	serve = session.Report(t, serve.Instance, stagedBodyDraft(handle))
-	proctest.RequireStep(t, serve, "playback")
-	serve = session.Answer(t, serve.Instance, "playback", "confirm", nil, "capture it")
-	proctest.RequireStep(t, serve, "verifySummary")
-	serve = session.Answer(t, serve.Instance, "verifySummary", "faithful", map[string]any{"fidelityNote": "matches"}, "")
-	proctest.RequireStatus(t, serve, "completed")
-	entryID, _ := serve.Produced["entryId"].(string)
-	entry := proctest.LoadEntry(t, world.GraphDir, entryID)
-	if !strings.Contains(entry.Content, "The first section.") || !strings.Contains(entry.Content, "The second section.") {
-		t.Errorf("the entry body should keep the prose before the second rule, got %q", entry.Content)
+	proctest.RequireStep(t, serve, "assemble")
+	if !hasDiagnostic(serve, "the body opens with no level-1 heading") {
+		t.Errorf("the body should keep the block and be refused for its missing title heading, got %+v", serve.Diagnostics)
 	}
 }
 
@@ -345,7 +340,7 @@ func answerPlayback(t *testing.T, session *proctest.Session, instance, choice st
 }
 
 func TestCapture_HeaderFieldEditInEitherOrder(t *testing.T) {
-	const restaged = "---\nentryKind: gap\nlayer: strategic\n---\nA strategic gap after the edit.\n"
+	const restaged = "---\nentryKind: gap\nlayer: strategic\n---\n# Gap drafted for the playback\n\nA strategic gap after the edit.\n"
 	edits := map[string]func(t *testing.T, session *proctest.Session, instance, handle string){
 		"re-stage first": func(t *testing.T, session *proctest.Session, instance, handle string) {
 			session.Stage(t, handle, []byte(restaged))
@@ -383,7 +378,7 @@ func TestCapture_HeaderFieldEditInEitherOrder(t *testing.T) {
 func TestCapture_AdjustNamesAnotherStagedBody(t *testing.T) {
 	world, session := newCaptureWorld(t, "staged-body-switch")
 	handle := session.Stage(t, "draft.md", []byte(stagedBodyFile))
-	other := session.StageFile(t, "second.md", []byte("A second draft of the gap.\n"))
+	other := session.StageFile(t, "second.md", []byte("# Second staged draft of the gap\n\nA second draft of the gap.\n"))
 	serve := session.Start(t, "capture", nil)
 	instance := serve.Instance
 	proctest.RequireStep(t, session.Report(t, instance, stagedBodyDraft(handle)), "playback")
@@ -401,7 +396,7 @@ func TestCapture_AdjustNamesAnotherStagedBody(t *testing.T) {
 	}
 }
 
-const unseenStagedBody = "A tactical gap in text not yet played back.\n"
+const unseenStagedBody = "# Tactical gap in text n20db\n\nA tactical gap in text not yet played back.\n"
 
 func TestCapture_RestageAtPlaybackServesTheChangeBeforeAConfirm(t *testing.T) {
 	world, session := newCaptureWorld(t, "staged-body-unseen")
@@ -622,7 +617,7 @@ func TestCapture_PlaybackOnAStaleSessionFails(t *testing.T) {
 // re-staged at the approval gate goes through the checks again before it is
 // played back, whether an adjust reports it or a confirm meets it.
 func TestCapture_RestageAtTheApprovalGateIsCheckedBeforeItsPlayback(t *testing.T) {
-	const restaged = "---\nentryKind: gap\nlayer: tac\n---\nA tactical gap: the fixture observes something twice.\n"
+	const restaged = "---\nentryKind: gap\nlayer: tac\n---\n# Gap drafted for the playback\n\nA tactical gap: the fixture observes something twice.\n"
 	answers := map[string]func(session *proctest.Session, instance, handle string) *sdd.WorkflowServe{
 		"an adjust reporting it": func(session *proctest.Session, instance, handle string) *sdd.WorkflowServe {
 			return session.Answer(t, instance, "playback", "adjust", map[string]any{"bodyHandle": handle}, "take the edited file")

@@ -1070,6 +1070,7 @@ func (c *EntryConstruction) ValidateForWrite(g *Graph) (*Entry, []Finding) {
 		findings = append(findings, Finding{Field: w.Field, Value: w.Value, Message: w.Message})
 	}
 	findings = append(findings, c.Validate(g)...)
+	findings = append(findings, c.RepeatedTitleFindings(g)...)
 	return e, findings
 }
 

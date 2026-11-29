@@ -4,104 +4,112 @@ import (
 	"context"
 	"errors"
 	"fmt"
-
-	"github.com/networkteam/slogutils"
+	"os"
 
 	"github.com/networkteam/sdd/internal/command"
+	"github.com/networkteam/sdd/internal/llmops"
 	"github.com/networkteam/sdd/internal/meta"
 	"github.com/networkteam/sdd/internal/model"
 )
 
-// GraphLock serializes every writer of one graph directory across processes.
-type GraphLock interface {
-	// LockGraph waits for the graph lock until ctx ends.
-	LockGraph(ctx context.Context) (release func(), err error)
-}
-
-// TitlesLock keeps one title backfill running per checkout.
-type TitlesLock interface {
-	// TryLockTitles takes the lock when it is free; release is nil when a
-	// backfill holds it.
-	TryLockTitles(ctx context.Context) (release func(), err error)
-}
-
-// BackfillTitles titles the graph's untitled entries through the batch path
-// of Summarize and commits them as one `sdd: summarize N entries` commit.
-// A failure is recorded beside the blocked-sync
-// record for the sync notice, never failing the trigger; a run that succeeds
-// clears it.
-func (h *Handler) BackfillTitles(ctx context.Context, cmd *command.BackfillTitlesCmd) error {
+// BackfillTitles titles one batch of the graph's untitled entries through the
+// backfill path of Summarize, at most once per model.TitleBackfillCooldown
+// and one backfill per checkout. The attempt is stamped before any work, so a
+// crash counts toward the cooldown. A failure is recorded for the session
+// notice and returned; a stop is no failure, and a success clears the record.
+func (h *Handler) BackfillTitles(ctx context.Context, cmd *command.BackfillTitlesCmd) (err error) {
 	if !cmd.Enabled {
-		return h.clearRecord(model.SyncBlocked.TitlesFailed)
+		return nil
 	}
 	skip := func() {
 		if cmd.OnSkipped != nil {
 			cmd.OnSkipped()
 		}
 	}
-	if h.titlesLock != nil {
-		release, err := h.titlesLock.TryLockTitles(ctx)
-		if err != nil {
-			return fmt.Errorf("taking the title backfill lock: %w", err)
-		}
-		if release == nil {
-			skip()
-			return nil
-		}
-		defer release()
-	}
-	if cmd.SDDDir != "" {
-		last, err := meta.ReadLastTitles(cmd.SDDDir)
-		if err != nil {
-			return fmt.Errorf("reading last-titles: %w", err)
-		}
-		if cmd.Cooldown > 0 && !last.IsZero() && h.now().Sub(last) < cmd.Cooldown {
-			skip()
-			return nil
-		}
-		// Stamped whatever the outcome: the cooldown bounds attempts, so a
-		// failing LLM is not retried by every call.
-		err = meta.TouchLastTitles(cmd.SDDDir)
-		if err != nil {
-			return fmt.Errorf("stamping last-titles: %w", err)
-		}
-	}
-	if h.llmRunner == nil {
-		return h.recordTitlesFailed(ctx, "no LLM is configured")
-	}
-	err := h.Summarize(ctx, &command.SummarizeCmd{Backfill: true})
-	if err != nil && errors.Is(ctx.Err(), context.Canceled) {
-		// A stop is no failure of the titles: the next run titles the rest.
-		return ctx.Err()
-	}
+	release, err := h.titleBackfillLock.TryLockTitleBackfill(ctx)
 	if err != nil {
-		slogutils.FromContext(ctx).Warn("title backfill failed", "err", err)
-		return h.recordTitlesFailed(ctx, "a title call or its commit failed")
+		return fmt.Errorf("taking the title backfill lock: %w", err)
 	}
-	return h.clearRecord(model.SyncBlocked.TitlesFailed)
-}
-
-// recordTitlesFailed records a failed backfill unless a blocked sync is
-// recorded, which takes precedence, and reports it either way. The detail is
-// a fixed phrase: the notice is served to agents as instructions, so an
-// error's own text is never passed on.
-func (h *Handler) recordTitlesFailed(ctx context.Context, detail string) error {
-	block := model.SyncBlocked{Kind: model.SyncBlockedTitles, Since: h.now(), Repo: h.graphDir, Detail: detail}
-	if h.syncRecord == nil {
-		h.reportBlocked(ctx, block)
+	if release == nil {
+		skip()
 		return nil
 	}
-	renewed := block
-	err := h.syncRecord.Update(func(current *model.SyncBlocked) *model.SyncBlocked {
-		if current != nil && !current.TitlesFailed() {
-			return current
+	defer func() {
+		if releaseErr := release(); releaseErr != nil {
+			err = errors.Join(err, fmt.Errorf("releasing the title backfill lock: %w", releaseErr))
 		}
-		renewed = block.Renew(current)
-		return &renewed
-	})
+	}()
+
+	state, err := meta.ReadTitleBackfillState(h.sddDir)
 	if err != nil {
-		return fmt.Errorf("recording the failed title backfill: %w", err)
+		return fmt.Errorf("reading the title backfill record: %w", err)
 	}
-	h.reportBlocked(ctx, renewed)
+	if !state.Due(h.now(), model.TitleBackfillCooldown) {
+		skip()
+		return nil
+	}
+	state.LastAttempt = h.now()
+	if err := meta.WriteTitleBackfillState(h.sddDir, state); err != nil {
+		return fmt.Errorf("stamping the title backfill attempt: %w", err)
+	}
+
+	if cmd.NoLLM != nil {
+		return h.recordTitleBackfill(state, model.TitleBackfillNoLLM, fmt.Errorf("title backfill: %w", cmd.NoLLM))
+	}
+	runErr := h.Summarize(ctx, &command.SummarizeCmd{Backfill: true, Concurrency: 1})
+	if runErr != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if runErr != nil {
+		return h.recordTitleBackfill(state, model.TitleBackfillFailed, fmt.Errorf("title backfill: %w", runErr))
+	}
+	state.Failure = nil
+	if err := meta.WriteTitleBackfillState(h.sddDir, state); err != nil {
+		return fmt.Errorf("clearing the title backfill failure: %w", err)
+	}
 	return nil
+}
+
+// recordTitleBackfill records the failure kind and returns cause, joined
+// with a failure to record it.
+func (h *Handler) recordTitleBackfill(state model.TitleBackfillState, kind model.TitleBackfillFailureKind, cause error) error {
+	state.Failure = &kind
+	if err := meta.WriteTitleBackfillState(h.sddDir, state); err != nil {
+		return errors.Join(cause, fmt.Errorf("recording the title backfill failure: %w", err))
+	}
+	return cause
+}
+
+// writeBackfilledTitle writes a backfilled title under the graph lock onto the
+// entry as it is on disk now, and reports false for an entry that gained a
+// title since the backfill read it, which keeps that title.
+func (h *Handler) writeBackfilledTitle(ctx context.Context, id, filePath string, result llmops.DescriptionResult, titleOnly bool) (written bool, err error) {
+	release, err := h.graphLock.LockGraph(ctx)
+	if err != nil {
+		return false, fmt.Errorf("taking the graph lock: %w", err)
+	}
+	defer func() {
+		if releaseErr := release(); releaseErr != nil {
+			err = errors.Join(err, fmt.Errorf("releasing the graph lock: %w", releaseErr))
+		}
+	}()
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		return false, fmt.Errorf("re-reading %s: %w", filePath, err)
+	}
+	current, err := model.ParseEntry(id+".md", string(data))
+	if err != nil {
+		return false, fmt.Errorf("re-reading %s: %w", filePath, err)
+	}
+	if current.Title != "" {
+		return false, nil
+	}
+	current.Title = result.Title
+	if !titleOnly && current.Summary == "" {
+		current.Summary = result.Summary
+	}
+	if err := os.WriteFile(filePath, []byte(model.FormatFrontmatter(current)+"\n"+current.Content+"\n"), 0o644); err != nil {
+		return false, fmt.Errorf("writing %s: %w", filePath, err)
+	}
+	return true, nil
 }

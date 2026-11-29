@@ -1,7 +1,7 @@
 {
   "type": "object",
   "properties": {
-    "title": {"type": "string"}
+    "title": {"type": "string", "description": "the entry's title, written to the title rule the instructions state"}
   },
   "required": ["title"],
   "additionalProperties": false
