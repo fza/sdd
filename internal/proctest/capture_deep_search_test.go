@@ -63,7 +63,7 @@ func TestCaptureDeep_TheVerifiersReadingKeepsTheChecksJudgements(t *testing.T) {
 	}
 	asked := len(scorer.Scored())
 	draft := captureDraft()
-	draft["body"] = "A tactical gap: the fixture observes something else."
+	draft["body"] = "# Tactical gap fixture observes n3a38\n\nA tactical gap: the fixture observes something else."
 	serve = session.Report(t, instance, answerMarked(checked.Text, draft))
 	proctest.RequireStep(t, serve, "playback")
 	serve = session.Answer(t, instance, "playback", "confirm", nil, "write it")

@@ -36,7 +36,7 @@ func TestCapture_NeverSuppliesTheWhyOrTheIntent(t *testing.T) {
 			t.Errorf("playback should carry %q:\n%s", want, playback)
 		}
 	}
-	serve = session.Answer(t, instance, "playback", "adjust", map[string]any{"body": "A tactical gap: the fixture observes one thing."}, "say one thing")
+	serve = session.Answer(t, instance, "playback", "adjust", map[string]any{"body": "# " + captureTitle + "\n\nA tactical gap: the fixture observes one thing."}, "say one thing")
 	proctest.RequireStep(t, serve, "playback")
 	playback = serve.Instructions
 	for _, want := range wants {

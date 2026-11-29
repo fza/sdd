@@ -77,8 +77,8 @@ func (b *background) wait(ctx context.Context) error {
 
 // Shutdown ends the work the application runs past the calls that started
 // it: it starts no more of it, ends the background ranking passes, runs
-// OnShutdown, then waits for that work, each title backfill too. It returns
-// ctx's cause when ctx ends first.
+// OnShutdown, then waits for that work. It returns ctx's cause when ctx
+// ends first.
 func (a *Application) Shutdown(ctx context.Context) error {
 	a.background.end()
 	if a.onShutdown != nil {

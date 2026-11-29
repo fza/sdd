@@ -1,6 +1,7 @@
 package model_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/networkteam/sdd/internal/model"
@@ -30,23 +31,20 @@ func TestSplitStagedBody(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			header, body, ambiguous := model.SplitStagedBody(tt.content)
+			header, body := model.SplitStagedBody(tt.content)
 			if (header != nil) != tt.wantHeader {
 				t.Errorf("header presence should match the block, got %v", header)
 			}
 			if body != tt.wantBody {
 				t.Errorf("body should be the text after the block:\n%q\nwant\n%q", body, tt.wantBody)
 			}
-			if ambiguous {
-				t.Error("a block reading one way only should not be ambiguous")
-			}
 		})
 	}
 }
 
-// A block holding a compared key and a hash line at the margin reads as a
-// commented header and as a markdown heading alike.
-func TestSplitStagedBodyAmbiguous(t *testing.T) {
+// A block holding a compared key reads as a header whatever hash lines it
+// holds: they are YAML comments, since a new body opens with its title heading.
+func TestSplitStagedBodyReadsHashLinesAsComments(t *testing.T) {
 	tests := []struct {
 		name    string
 		content string
@@ -64,12 +62,12 @@ func TestSplitStagedBodyAmbiguous(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			header, body, ambiguous := model.SplitStagedBody(tt.content)
-			if !ambiguous {
-				t.Fatal("the block should be ambiguous")
+			header, body := model.SplitStagedBody(tt.content)
+			if header == nil {
+				t.Fatalf("the block should read as a header, got all body %q", body)
 			}
-			if header != nil || body != tt.content {
-				t.Errorf("an ambiguous block should leave the whole file body, got header %v, body %q", header, body)
+			if !strings.HasSuffix(tt.content, body) || strings.Contains(body, "---") || strings.Contains(body, "#") {
+				t.Errorf("the body should be the text after the block, got %q", body)
 			}
 		})
 	}
@@ -110,7 +108,7 @@ func TestStagedHeaderMismatch(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			header, _, _ := model.SplitStagedBody("---\n" + tt.header + "---\nBody\n")
+			header, _ := model.SplitStagedBody("---\n" + tt.header + "---\nBody\n")
 			if header == nil {
 				t.Fatal("the test header should parse")
 			}

@@ -25,8 +25,7 @@ func TestNewWritesAnApproval(t *testing.T) {
 		"--approves", "d-tac-agt", "--skip-grounding",
 		"--confidence", "high", "--skip-preflight",
 		"--summary", "Ada approves the agent's plan.",
-		"--title", "Plan approval",
-		"The agent's plan holds: Ada checked it against the build.",
+		"# Approval of the agent's build plan\n\nThe agent's plan holds: Ada checked it against the build.",
 	)
 
 	for _, name := range graphEntries(t, graph) {

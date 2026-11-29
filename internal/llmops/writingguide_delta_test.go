@@ -17,7 +17,7 @@ func TestWritingGuideDelta_ConfinesTheJudgmentToChangedPassages(t *testing.T) {
 	facts := llmops.ReferenceFacts{Source: responseFactSource{graph}, TypeSystemFactID: basefacts.OverviewFactID}
 
 	runner := &lightRunner{}
-	_, err := llmops.WritingGuideDelta(t.Context(), runner, entry, nil, facts, []string{"It happens on every reload."})
+	_, err := llmops.WritingGuideDelta(t.Context(), runner, entry, nil, nil, facts, []string{"It happens on every reload."})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestWritingGuideDelta_ConfinesTheJudgmentToChangedPassages(t *testing.T) {
 	}
 
 	full := &lightRunner{}
-	_, err = llmops.WritingGuide(t.Context(), full, entry, nil, facts)
+	_, err = llmops.WritingGuide(t.Context(), full, entry, nil, nil, facts)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,16 +16,14 @@ var StagedHeaderKeys = []string{"entryKind", "layer", "confidence", "intent", "r
 // line closes a YAML mapping holding one of StagedHeaderKeys; the body is then
 // everything after the second line. Any other file is all body, so a markdown
 // body opening with a `---` rule keeps its first section. A leading byte order
-// mark never reaches the body. header is nil when there is no block.
-//
-// A header block holding a line that opens with `#` at the margin is
-// ambiguous: a YAML comment, but also a markdown heading. Such a file is all
-// body and ambiguous is true, for the confirm to refuse.
-func SplitStagedBody(content string) (header map[string]any, body string, ambiguous bool) {
+// mark never reaches the body. header is nil when there is no block. A line
+// in the block opening with `#` is a YAML comment, not a markdown heading: a
+// new body opens with its title heading (CheckBodyTitle), never with a block.
+func SplitStagedBody(content string) (header map[string]any, body string) {
 	content = strings.TrimPrefix(content, "\uFEFF")
 	lines := strings.SplitAfter(content, "\n")
 	if !isHeaderDelimiter(lines[0]) {
-		return nil, content, false
+		return nil, content
 	}
 	for i := 1; i < len(lines); i++ {
 		if !isHeaderDelimiter(lines[i]) {
@@ -33,17 +31,14 @@ func SplitStagedBody(content string) (header map[string]any, body string, ambigu
 		}
 		var parsed map[string]any
 		if err := yaml.Unmarshal([]byte(strings.Join(lines[1:i], "")), &parsed); err != nil {
-			return nil, content, false
+			return nil, content
 		}
 		if !slices.ContainsFunc(StagedHeaderKeys, func(key string) bool { _, ok := parsed[key]; return ok }) {
-			return nil, content, false
+			return nil, content
 		}
-		if slices.ContainsFunc(lines[1:i], func(line string) bool { return strings.HasPrefix(line, "#") }) {
-			return nil, content, true
-		}
-		return parsed, strings.Join(lines[i+1:], ""), false
+		return parsed, strings.Join(lines[i+1:], "")
 	}
-	return nil, content, false
+	return nil, content
 }
 
 // StagedHeaderMismatch names the first of StagedHeaderKeys whose header value

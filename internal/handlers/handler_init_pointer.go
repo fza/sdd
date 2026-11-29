@@ -198,7 +198,7 @@ func (h *Handler) commitInitPaths(ctx context.Context, cmd *command.InitCmd, tou
 		return record.clear()
 	}
 	*changed = true
-	err = h.commitUnderGraphLock(ctx, commitMessage, commitPaths...)
+	err = h.committer.Commit(commitMessage, commitPaths...)
 	if err != nil {
 		return errors.Join(fmt.Errorf("git commit, which the next sdd init retries: %w", err), record.write(commitPaths))
 	}

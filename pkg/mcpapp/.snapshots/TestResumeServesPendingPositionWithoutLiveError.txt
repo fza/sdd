@@ -47,7 +47,10 @@ instructions: |
 open_instances:
   -
     collected:
-      body: Test capture entry: the fixture oscillation gap also shows up in integration tests. This entry exists to verify the engine write path end to end.
+      body: |
+        # Draft fixture entry
+
+        Test capture entry: the fixture oscillation gap also shows up in integration tests. This entry exists to verify the engine write path end to end.
       confidence: low
       entryKind: gap
       layer: tactical

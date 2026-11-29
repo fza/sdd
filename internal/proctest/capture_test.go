@@ -21,6 +21,8 @@ const (
 	// captureRef2ID resolves in the fixture graph but is never logged as read —
 	// the refsInspected gate tests draft against it.
 	captureRef2ID = "20260601-130000-s-tac-raw"
+	// captureTitle is the title heading captureDraft's body opens with.
+	captureTitle = "Fixture observation gap"
 )
 
 func captureFixtureEntries() []*model.Entry {
@@ -57,9 +59,17 @@ func clientActor(connID string) proctest.Option {
 }
 
 // captureDraft is the one-shot batched report covering every assemble field.
+// secondCaptureDraft is captureDraft under a title of its own, for a second
+// capture into a graph the first one wrote to.
+func secondCaptureDraft() map[string]any {
+	draft := captureDraft()
+	draft["body"] = "# Second fixture observation gap\n\nA tactical gap: the fixture observes something."
+	return draft
+}
+
 func captureDraft() map[string]any {
 	return map[string]any{
-		"body":        "A tactical gap: the fixture observes something.",
+		"body":        "# " + captureTitle + "\n\nA tactical gap: the fixture observes something.",
 		"entryKind":   "gap",
 		"layer":       "tactical",
 		"refs":        []any{map[string]any{"id": captureRefID, "kind": "addresses", "desc": "realizes it"}},
@@ -138,7 +148,7 @@ func TestCapture_BodyAssertingMissingAttachmentBlockedAtGate(t *testing.T) {
 	serve := session.Start(t, "capture", nil)
 	instance := serve.Instance
 	draft := captureDraft()
-	draft["body"] = "A tactical gap: the fixture observes something. Full record: [review]({{attachments}}/review.md)."
+	draft["body"] = "# Proctest fixture entry\n\nA tactical gap: the fixture observes something. Full record: [review]({{attachments}}/review.md)."
 	serve = session.Report(t, instance, draft)
 	proctest.RequireStep(t, serve, "playback")
 
@@ -159,7 +169,7 @@ func TestCapture_AttachmentLinkResolvesOnDisk(t *testing.T) {
 	instance := serve.Instance
 	handle := session.Stage(t, "review.md", []byte("the full record"))
 	draft := captureDraft()
-	draft["body"] = "A tactical gap: the fixture observes something. Full record: [review]({{attachments}}/review.md)."
+	draft["body"] = "# Proctest fixture entry\n\nA tactical gap: the fixture observes something. Full record: [review]({{attachments}}/review.md)."
 	draft["attachments"] = []any{handle}
 	serve = session.Report(t, instance, draft)
 	proctest.RequireStep(t, serve, "playback")
@@ -330,7 +340,7 @@ func TestCapture_TopLevelFieldWithChooserAnswerRefused(t *testing.T) {
 	_, err := session.ReportErr(t, instance, map[string]any{
 		"chooser":     "playback",
 		"choice":      "adjust",
-		"fields":      map[string]any{"body": "An adjusted body."},
+		"fields":      map[string]any{"body": "# Proctest fixture entry\n\nAn adjusted body."},
 		"userWords":   "fix the body and the involvement",
 		"involvement": []any{map[string]any{"target": captureRefID}},
 	})
@@ -435,7 +445,7 @@ func TestCapture_WritingGuideRunsOncePerCapture(t *testing.T) {
 	}
 
 	serve = session.Answer(t, instance, "guideReview", "revise",
-		map[string]any{"body": "A tactical gap: the fixture observes one thing."}, "")
+		map[string]any{"body": "# Proctest fixture entry\n\nA tactical gap: the fixture observes one thing."}, "")
 	proctest.RequireStep(t, serve, "playback")
 	if !strings.Contains(serve.Instructions, "observes one thing") {
 		t.Errorf("the user should see the revised body for one more confirm, got %q", serve.Instructions)
@@ -456,12 +466,12 @@ func TestCapture_GuideRevisionPlaybackListsRemovedSentences(t *testing.T) {
 		Quote: "It blocks the release.", Repair: "cut", Severity: "substantive",
 	}}
 	draft := captureDraft()
-	draft["body"] = "A tactical gap: the fixture observes something. It blocks the release."
+	draft["body"] = "# Tactical gap fixture observes nec57\n\nA tactical gap: the fixture observes something. It blocks the release."
 	serve := session.Start(t, "capture", nil)
 	instance := serve.Instance
 	session.Report(t, instance, draft)
 	session.Answer(t, instance, "playback", "confirm", nil, "yes")
-	serve = session.Answer(t, instance, "guideReview", "revise", map[string]any{"body": "A tactical gap: the fixture observes something."}, "")
+	serve = session.Answer(t, instance, "guideReview", "revise", map[string]any{"body": "# " + captureTitle + "\n\nA tactical gap: the fixture observes something."}, "")
 	proctest.RequireStep(t, serve, "playback")
 	for _, want := range []string{"Changed by the checks", "Removed:", `- "It blocks the release."`} {
 		if !strings.Contains(serve.Instructions, want) {
@@ -485,12 +495,12 @@ func TestCapture_GuideRevisionPlaybackListsAddedSentences(t *testing.T) {
 	}{
 		{
 			name:      "a written-in sentence is listed",
-			body:      "A tactical gap: the fixture observes something.\n\nThe earlier approach failed under load.",
+			body:      "# " + captureTitle + "\n\nA tactical gap: the fixture observes something.\n\nThe earlier approach failed under load.",
 			wantAdded: []string{`- "The earlier approach failed under load."`},
 		},
 		{
 			name: "a revision adding nothing shows no list",
-			body: "A tactical gap: the fixture observes.",
+			body: "# " + captureTitle + "\n\nA tactical gap: the fixture observes.",
 		},
 	}
 	for _, tt := range tests {
@@ -544,11 +554,11 @@ func TestCapture_LastAdjustGetsADeltaCheck(t *testing.T) {
 	session.Report(t, instance, captureDraft())
 	session.Answer(t, instance, "playback", "confirm", nil, "yes")
 	world.LLM.GuideFindings = nil
-	serve = session.Answer(t, instance, "guideReview", "revise", map[string]any{"body": "A tactical gap: the fixture observes one thing."}, "")
+	serve = session.Answer(t, instance, "guideReview", "revise", map[string]any{"body": "# " + captureTitle + "\n\nA tactical gap: the fixture observes one thing."}, "")
 	proctest.RequireStep(t, serve, "playback")
 
 	serve = session.Answer(t, instance, "playback", "adjust",
-		map[string]any{"body": "A tactical gap: the fixture observes one thing.\n\nIt shows on every run."}, "add the frequency")
+		map[string]any{"body": "# Tactical gap fixture observes na118\n\nA tactical gap: the fixture observes one thing.\n\nIt shows on every run."}, "add the frequency")
 	proctest.RequireStep(t, serve, "playback")
 	serve = session.Answer(t, instance, "playback", "confirm", nil, "now it is right")
 	proctest.RequireStep(t, serve, "verifySummary")
@@ -583,7 +593,7 @@ func TestCapture_WritingGuideRecheckRunsFreshOnReworkedDraft(t *testing.T) {
 	// user, and the guide judges it fresh after the next confirm.
 	world.LLM.GuideFindings = nil
 	serve = session.Answer(t, instance, "guideReview", "recheck",
-		map[string]any{"body": "A tactical gap: a completely reworked observation."}, "")
+		map[string]any{"body": "# Proctest fixture entry\n\nA tactical gap: a completely reworked observation."}, "")
 	proctest.RequireStep(t, serve, "playback")
 	serve = session.Answer(t, instance, "playback", "confirm", nil, "yes")
 	proctest.RequireStep(t, serve, "verifySummary")
@@ -675,7 +685,7 @@ func TestCapture_FactIndexSetThenCleared(t *testing.T) {
 	instance := serve.Instance
 	draft := captureDraft()
 	draft["entryKind"] = "fact"
-	draft["body"] = "Graph views compose from layout expressions; this fact records how."
+	draft["body"] = "# Proctest fixture entry\n\nGraph views compose from layout expressions; this fact records how."
 	draft["index"] = map[string]any{"title": "How to compose graph views", "topic": "cli/ux"}
 	serve = session.Report(t, instance, draft)
 	proctest.RequireStep(t, serve, "playback")
@@ -788,7 +798,7 @@ func TestCapture_EditAfterConfirmReopensPlayback(t *testing.T) {
 
 	// Blocked at preflightRoute. The agent edits the body — the confirmed
 	// state is now stale.
-	session.Report(t, instance, map[string]any{"body": "Edited after confirmation is a stale draft."})
+	session.Report(t, instance, map[string]any{"body": "# Proctest fixture entry\n\nEdited after confirmation is a stale draft."})
 
 	// A hold would go on toward the write — but the confirmation no longer
 	// covers the state, so playback reopens instead of writing.
@@ -831,7 +841,7 @@ func TestCapture_AdjustLoopsBackAndRequiresReconfirm(t *testing.T) {
 	// Adjust with a revised body: back through assemble, fields still
 	// complete, so the cascade returns to playback for a fresh confirm.
 	serve = session.Answer(t, instance, "playback", "adjust",
-		map[string]any{"body": "Sharper first sentence for the fixture observation."}, "tighten it")
+		map[string]any{"body": "# Proctest fixture entry\n\nSharper first sentence for the fixture observation."}, "tighten it")
 	proctest.RequireStep(t, serve, "playback")
 	if !strings.Contains(serve.Instructions, "Sharper first sentence") {
 		t.Errorf("playback should render the adjusted body, got %q", serve.Instructions)
@@ -895,10 +905,10 @@ func TestCapture_DeltaCheckKeepsOnlyFindingsOnChangedLines(t *testing.T) {
 	instance := serve.Instance
 	session.Report(t, instance, captureDraft())
 	session.Answer(t, instance, "playback", "confirm", nil, "yes")
-	serve = session.Answer(t, instance, "guideReview", "revise", map[string]any{"body": "A tactical gap: the fixture observes one thing."}, "")
+	serve = session.Answer(t, instance, "guideReview", "revise", map[string]any{"body": "# " + captureTitle + "\n\nA tactical gap: the fixture observes one thing."}, "")
 	proctest.RequireStep(t, serve, "playback")
 	serve = session.Answer(t, instance, "playback", "adjust",
-		map[string]any{"body": "A tactical gap: the fixture observes one thing.\n\nIt shows on every run."}, "add the frequency")
+		map[string]any{"body": "# Tactical gap fixture observes na118\n\nA tactical gap: the fixture observes one thing.\n\nIt shows on every run."}, "add the frequency")
 	proctest.RequireStep(t, serve, "playback")
 
 	world.LLM.GuideFindings = []proctest.GuideFinding{

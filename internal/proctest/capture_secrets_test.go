@@ -20,7 +20,7 @@ func TestCapture_CredentialRoutesToRevise(t *testing.T) {
 	}
 	world, session := newCaptureWorld(t, "core-credential")
 	draft := captureDraft()
-	draft["body"] = "A tactical gap: the fixture observes " + strings.TrimSpace(string(content)) + "."
+	draft["body"] = "# Tactical gap fixture observes n72f6\n\nA tactical gap: the fixture observes " + strings.TrimSpace(string(content)) + "."
 
 	serve := session.Start(t, "capture", nil)
 	instance := serve.Instance
@@ -47,7 +47,7 @@ func TestCapture_CredentialRoutesToRevise(t *testing.T) {
 		t.Fatal("a draft holding a credential must reach no model")
 	}
 
-	serve = session.Answer(t, instance, "preflightRoute", "revise", map[string]any{"body": "A tactical gap: the fixture observes something."}, "")
+	serve = session.Answer(t, instance, "preflightRoute", "revise", map[string]any{"body": "# " + captureTitle + "\n\nA tactical gap: the fixture observes something."}, "")
 	proctest.RequireStep(t, serve, "playback")
 	serve = session.Answer(t, instance, "playback", "confirm", nil, "capture it")
 	if serve.Step == "guideReview" {

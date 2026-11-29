@@ -86,7 +86,7 @@ func revisedBesideRanking(t *testing.T, connID string) revisedCapture {
 	before := len(judge.Scored())
 	capture.asked = func() []string { return judge.Scored()[before:] }
 	revised.Store(true)
-	serve, err := session.ReportErr(t, instance, map[string]any{"body": "A tactical gap: the fixture observes something twice."})
+	serve, err := session.ReportErr(t, instance, map[string]any{"body": "# Tactical gap fixture observes n5b7b\n\nA tactical gap: the fixture observes something twice."})
 	if err != nil {
 		t.Fatalf("the revision's report should advance the capture, got: %v", err)
 	}

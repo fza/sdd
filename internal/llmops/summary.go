@@ -41,72 +41,97 @@ const MaxFirstSentenceWords = 25
 // summary carries; below it the summary counts as empty.
 const MinSummaryWords = 3
 
-// DescriptionResult holds a generated title and, from the paired call, a
-// generated summary. A title-only answer leaves Summary empty: the stored
-// summary stays as it is, since it may have been corrected by hand.
+// DescriptionResult holds what a description call generated. A title-only
+// answer leaves Summary empty: the stored summary stays as it is, since it may
+// have been corrected by hand. A summary-only answer leaves Title empty.
 type DescriptionResult struct {
 	Title   string
 	Summary string
+	// refused is a first answer's title CheckTitle refused; Title stays
+	// empty and Retitle re-runs the title once, naming the refusal.
+	refused *refusedTitle
 }
 
-// Description is the one call that writes an entry's title, and its summary
-// when the entry needs one. Rendering it is
-// separate from running it so a caller can render under its graph lock and
-// run the call outside it.
+type refusedTitle struct {
+	title string
+	err   error
+}
+
+// Description is the one call that writes an entry's summary, its title when
+// the entry has none, or both, so an untitled entry costs no extra call for
+// its title. Rendering it is separate from running it so a caller can render
+// under its graph lock and run the call outside it.
 type Description struct {
-	Request   llm.Request
-	titleOnly bool
-	// keepsTitle marks a paired call whose title the caller supplied and
-	// keeps, so its generated title is never re-run.
-	keepsTitle    bool
+	Request       llm.Request
+	titleOnly     bool
+	summaryOnly   bool
 	entry         *model.Entry
 	graph         *model.Graph
 	language      string
 	similarTitles []string
+	// rerun marks Retitle's re-run: a title it writes that CheckTitle refuses
+	// fails the call, since no further re-run follows.
+	rerun bool
 }
 
 // NewDescription chooses the call an entry needs: with no summary, or with
-// regenerate set, the paired title-and-summary call over the full entry; with
-// a summary but no title, the title-only call over the stored summary.
-// configuredLanguage is the graph's authoring language locale code (empty =
-// English default). similarTitles are the titles of the entries nearest the
+// regenerate set, the summary call over the full entry, paired with its title
+// when it has none; with a summary but no title, the title-only call over the
+// stored summary. A stored title is kept: a caller replacing it passes the
+// entry without it. configuredLanguage is the
+// graph's authoring language locale code (empty = English default). similarTitles are the titles of the entries nearest the
 // entry's body, which the new title must not conflict with.
 func NewDescription(entry *model.Entry, graph *model.Graph, configuredLanguage string, regenerate bool, similarTitles []string) (*Description, error) {
 	d := &Description{entry: entry, graph: graph, language: configuredLanguage, similarTitles: similarTitles}
 	switch {
 	case regenerate || entry.Summary == "":
 		sctx := newSummaryContext(entry, graph, configuredLanguage)
-		sctx.SimilarTitles = similarTitles
-		req, err := renderSummaryTemplates(llm.PurposeSummarize, "summary", summarySchema, sctx)
+		schema := summarySchema
+		if d.summaryOnly = entry.Title != ""; d.summaryOnly {
+			schema = summaryOnlySchema
+		} else {
+			sctx.WritesTitle, sctx.SimilarTitles = true, similarTitles
+		}
+		req, err := renderSummaryTemplates(llm.PurposeSummarize, "summary", schema, sctx)
 		if err != nil {
 			return nil, fmt.Errorf("rendering summary prompt: %w", err)
 		}
-		d.Request, d.keepsTitle = req, !regenerate && entry.Title != ""
+		d.Request = req
 		return d, nil
 	case entry.Title == "":
-		sctx := newTitleContext(entry, graph, configuredLanguage)
-		sctx.SimilarTitles = similarTitles
-		req, err := renderSummaryTemplates(llm.PurposeTitle, "title", titleSchema, sctx)
-		if err != nil {
-			return nil, fmt.Errorf("rendering title prompt: %w", err)
-		}
-		d.Request, d.titleOnly = req, true
-		return d, nil
+		return d, d.renderTitleOnly(nil)
 	default:
 		return nil, fmt.Errorf("describing %s: %w", entry.ID, ErrDescribed)
 	}
 }
 
-// Retitle is the one re-run of the title-only call for an answer whose title
-// repeats another entry's title in the graph: the repeated title leads the
-// similar titles, the last of them dropped. The answer's summary, or the
-// stored one, is what the re-run titles. Nil when the title repeats none.
-func (d *Description) Retitle(result DescriptionResult) (*Description, error) {
-	if d.keepsTitle {
-		return nil, nil
+// renderTitleOnly renders the title-only call over d.entry's stored summary,
+// naming a refused title when the call re-runs one.
+func (d *Description) renderTitleOnly(refused *refusedTitle) error {
+	sctx := newTitleContext(d.entry, d.graph, d.language)
+	sctx.SimilarTitles = d.similarTitles
+	if refused != nil {
+		sctx.Refused = true
+		sctx.RefusedTitle = refused.title
+		sctx.Refusal = strings.ReplaceAll(refused.err.Error(), "\n", "; ")
 	}
-	repeated, ok := model.RepeatedTitle(d.graph.Entries, result.Title, d.entry.ID)
-	if !ok {
+	req, err := renderSummaryTemplates(llm.PurposeTitle, "title", titleSchema, sctx)
+	if err != nil {
+		return fmt.Errorf("rendering title prompt: %w", err)
+	}
+	d.Request, d.titleOnly = req, true
+	return nil
+}
+
+// Retitle is the one re-run of the title-only call an answer asks for: one
+// whose title CheckTitle refused, the refusal named in the prompt, or one
+// whose title repeats another entry's title in the graph, the repeated title
+// leading the similar titles and the last of them dropped. The answer's
+// summary, or the stored one, is what the re-run titles. Nil when the title
+// needs neither. A re-run title CheckTitle refuses fails the re-run; a repeat
+// after the re-run is stored as it is.
+func (d *Description) Retitle(result DescriptionResult) (*Description, error) {
+	if d.summaryOnly {
 		return nil, nil
 	}
 	retitled := *d.entry
@@ -114,7 +139,16 @@ func (d *Description) Retitle(result DescriptionResult) (*Description, error) {
 	if result.Summary != "" {
 		retitled.Summary = result.Summary
 	}
-	return NewDescription(&retitled, d.graph, d.language, false, leadTitle(repeated, d.similarTitles))
+	rerun := &Description{entry: &retitled, graph: d.graph, language: d.language, similarTitles: d.similarTitles, rerun: true}
+	if result.refused != nil {
+		return rerun, rerun.renderTitleOnly(result.refused)
+	}
+	repeated := model.RepeatedTitle(d.graph.Entries, result.Title, d.entry.ID)
+	if repeated == nil {
+		return nil, nil
+	}
+	rerun.similarTitles = leadTitle(repeated.GivenTitle(), d.similarTitles)
+	return rerun, rerun.renderTitleOnly(nil)
 }
 
 // leadTitle puts title first in titles, dropping a repeat of it and capping
@@ -134,13 +168,34 @@ func (d *Description) TitleOnly() bool {
 	return d.titleOnly
 }
 
-// Parse reads the call's answer.
+// Parse reads the call's answer. A title CheckTitle refuses fails a re-run;
+// a first answer keeps its summary and leaves the refusal to Retitle.
 func (d *Description) Parse(output string) (DescriptionResult, error) {
-	if d.titleOnly {
-		title, err := parseTitleResponse(output)
-		return DescriptionResult{Title: title}, err
+	var result DescriptionResult
+	var given string
+	var err error
+	switch {
+	case d.titleOnly:
+		given, err = parseTitleResponse(output)
+	case d.summaryOnly:
+		result.Summary, err = parseSummaryOnlyResponse(output)
+		return result, err
+	default:
+		given, result.Summary, err = parseSummaryResponse(output)
 	}
-	return parseSummaryResponse(output)
+	if err != nil {
+		return DescriptionResult{}, err
+	}
+	title, err := model.ParseTitle(given)
+	switch {
+	case err == nil:
+		result.Title = title
+	case d.rerun:
+		return DescriptionResult{}, fmt.Errorf("answer: %w", err)
+	default:
+		result.refused = &refusedTitle{title: model.NormalizeTitle(given), err: err}
+	}
+	return result, nil
 }
 
 // Describe builds, runs and parses an entry's description in one step, with
@@ -251,6 +306,7 @@ func firstSentenceWords(summary string) int {
 }
 
 // summaryWords counts the words of a summary that hold a letter or a digit.
+// summaryWords counts the words of a summary that hold a letter or a digit.
 func summaryWords(summary string) int {
 	n := 0
 	for _, field := range strings.Fields(summary) {
@@ -261,30 +317,43 @@ func summaryWords(summary string) int {
 	return n
 }
 
-// parseSummaryResponse reads a paired call's answer. Both fields are
-// required: a reply without a usable title is as broken as one without a
-// summary.
-func parseSummaryResponse(output string) (DescriptionResult, error) {
+// parseSummaryResponse reads a paired call's answer: the title as given,
+// which Parse checks, and the summary, required.
+func parseSummaryResponse(output string) (title, summary string, err error) {
 	jsonText, err := extractJSONObject(output)
 	if err != nil {
-		return DescriptionResult{}, fmt.Errorf("reading summary answer: %w", err)
+		return "", "", fmt.Errorf("reading summary answer: %w", err)
 	}
 	var resp struct {
 		Title   string `json:"title"`
 		Summary string `json:"summary"`
 	}
 	if err := json.Unmarshal([]byte(jsonText), &resp); err != nil {
-		return DescriptionResult{}, fmt.Errorf("parsing summary answer: %w", err)
+		return "", "", fmt.Errorf("parsing summary answer: %w", err)
 	}
-	title, err := cleanTitle(resp.Title)
+	summary = strings.TrimSpace(resp.Summary)
+	if summaryWords(summary) < MinSummaryWords {
+		return "", "", fmt.Errorf("%w: %q holds fewer than %d words", ErrEmptySummary, summary, MinSummaryWords)
+	}
+	return resp.Title, summary, nil
+}
+
+func parseSummaryOnlyResponse(output string) (string, error) {
+	jsonText, err := extractJSONObject(output)
 	if err != nil {
-		return DescriptionResult{}, err
+		return "", fmt.Errorf("reading summary answer: %w", err)
+	}
+	var resp struct {
+		Summary string `json:"summary"`
+	}
+	if err := json.Unmarshal([]byte(jsonText), &resp); err != nil {
+		return "", fmt.Errorf("parsing summary answer: %w", err)
 	}
 	summary := strings.TrimSpace(resp.Summary)
 	if summaryWords(summary) < MinSummaryWords {
-		return DescriptionResult{}, fmt.Errorf("%w: %q holds fewer than %d words", ErrEmptySummary, summary, MinSummaryWords)
+		return "", fmt.Errorf("%w: %q holds fewer than %d words", ErrEmptySummary, summary, MinSummaryWords)
 	}
-	return DescriptionResult{Title: title, Summary: summary}, nil
+	return summary, nil
 }
 
 func parseTitleResponse(output string) (string, error) {
@@ -298,18 +367,7 @@ func parseTitleResponse(output string) (string, error) {
 	if err := json.Unmarshal([]byte(jsonText), &resp); err != nil {
 		return "", fmt.Errorf("parsing title answer: %w", err)
 	}
-	return cleanTitle(resp.Title)
-}
-
-func cleanTitle(raw string) (string, error) {
-	title := model.NormalizeTitle(raw)
-	if title == "" {
-		return "", fmt.Errorf("answer carries an empty title")
-	}
-	if strings.ContainsAny(title, "\r\n") {
-		return "", fmt.Errorf("title %q spans more than one line", title)
-	}
-	return title, nil
+	return resp.Title, nil
 }
 
 // summaryContext holds all data needed to render the summary and title
@@ -324,11 +382,24 @@ type summaryContext struct {
 	StoredSummary      string
 	TitleRule          string
 	SimilarTitles      []string
+	// WritesTitle pairs the summary call with the title of an entry that has
+	// none.
+	WritesTitle bool
+	// Refused marks Retitle's re-run of a title CheckTitle refused:
+	// RefusedTitle is that title, Refusal what the check said of it.
+	Refused      bool
+	RefusedTitle string
+	Refusal      string
 }
 
+// newSummaryContext renders the entry without its title heading: the summary
+// states what the body says, and a title shown beside it would offer the
+// summary a shortcut around what the title leaves out.
 func newSummaryContext(entry *model.Entry, graph *model.Graph, configuredLanguage string) *summaryContext {
+	untitled := *entry
+	untitled.Content = entry.Prose()
 	sctx := &summaryContext{
-		EntryContent:       FormatEntryForPrompt(entry),
+		EntryContent:       FormatEntryForPrompt(&untitled),
 		ConfiguredLanguage: configuredLanguage,
 		TitleRule:          model.TitleRule,
 	}
@@ -357,7 +428,9 @@ func newSummaryContext(entry *model.Entry, graph *model.Graph, configuredLanguag
 
 // newTitleContext carries only what a title names: the entry's type, layer
 // and kind, its stored summary, and the titles of its direct refs, closes and
-// supersedes entries. Neither the body nor any related summary is sent.
+// supersedes entries. Neither the body nor any related summary is sent: the
+// title names the subject the stored summary states, which may have been
+// corrected by hand.
 func newTitleContext(entry *model.Entry, graph *model.Graph, configuredLanguage string) *summaryContext {
 	var head strings.Builder
 	fmt.Fprintf(&head, "Type: %s\nLayer: %s\n", entry.Type, entry.Layer)

@@ -1,17 +1,21 @@
 package command
 
-import "time"
+import "github.com/networkteam/sdd/internal/model"
 
 // SummarizeCmd captures intent to generate or regenerate entry summaries and
 // titles, which one LLM call writes together.
 type SummarizeCmd struct {
 	// EntryIDs lists specific entries to summarize. Empty means --all.
 	EntryIDs []string
-	// Force, on an --all run, regenerates every entry rather than filling
-	// only what is missing: an entry without a summary gets both, an entry
-	// with a summary but no title gets a title and keeps its summary. Named
-	// entries always regenerate both, so Force has no effect on them.
+	// Force, on an --all run, regenerates the Only fields of every entry
+	// rather than filling only what is missing, a title only where
+	// model.Entry.TitleWritable allows it. Named entries always regenerate
+	// them, so Force has no effect on them.
 	Force bool
+	// Only limits the fields the run writes; the zero value writes both. A
+	// field outside it keeps what the entry stores, on named entries, --all
+	// and --all --force alike.
+	Only model.DescriptionFields
 	// Model is the LLM model to use for summary generation.
 	Model string
 	// Concurrency bounds the worker pool for batch summarize. Zero falls
@@ -41,24 +45,14 @@ type SummarizeCmd struct {
 	Backfill bool
 }
 
-// CommitStrandedTitlesCmd captures intent to commit entry files that hold a
-// title on disk but not at HEAD.
-type CommitStrandedTitlesCmd struct {
-	// OnCommitted fires after the stranded files were committed, carrying
-	// their count.
-	OnCommitted func(count int)
-}
-
-// BackfillTitlesCmd captures intent to title the graph's untitled entries in
-// the background and record a failure for the sync notice.
+// BackfillTitlesCmd captures intent to title a batch of the graph's untitled
+// entries in the background and record how it went for the session notice.
 type BackfillTitlesCmd struct {
-	// Enabled is the titles.backfill switch. Off, nothing is titled, and a
-	// recorded failure is dropped, since nothing retries it.
+	// Enabled is the titles.backfill switch; off, nothing is titled.
 	Enabled bool
-	SDDDir  string
-	// Cooldown skips the backfill when the last one is more recent; zero
-	// always runs.
-	Cooldown time.Duration
+	// NoLLM is why no LLM runner could be built; set, the backfill records
+	// that failure instead of running.
+	NoLLM error
 	// OnSkipped is invoked when the cooldown or a backfill already running
 	// in the checkout kept this one from running.
 	OnSkipped func()
