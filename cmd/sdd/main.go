@@ -19,11 +19,15 @@ import (
 // version is stamped at release time via -ldflags "-X main.version=...".
 var version = "dev"
 
+// updateTap is the Homebrew tap whose cask the update check reads, stamped
+// at release time via -ldflags "-X main.updateTap=...".
+var updateTap = "networkteam/homebrew-tap"
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	app := cliapp.New(cliapp.Options{
-		Version: version, Reader: os.Stdin, Writer: os.Stdout, ErrWriter: os.Stderr, LaunchCachePrune: launchCachePrune,
+		Version: version, UpdateTap: updateTap, Reader: os.Stdin, Writer: os.Stdout, ErrWriter: os.Stderr, LaunchCachePrune: launchCachePrune,
 		Gitleaks: secrets.NewGitHub(secrets.GitHubOptions{UserAgent: "sdd/" + version}),
 	})
 	if err := app.Run(ctx, os.Args); err != nil {

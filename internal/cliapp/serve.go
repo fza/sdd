@@ -40,7 +40,7 @@ import (
 	mcpserver "github.com/networkteam/sdd/pkg/mcpapp"
 )
 
-func serveCmd(launchCachePrune func(dir, logPath string) error) *cli.Command {
+func serveCmd(launchCachePrune func(dir, logPath string) error, updates updateSource) *cli.Command {
 	return &cli.Command{
 		Name:  "serve",
 		Usage: "Run the workflow MCP server: dialogue-loop tools over stdio or HTTP",
@@ -101,6 +101,10 @@ func serveCmd(launchCachePrune func(dir, logPath string) error) *cli.Command {
 			if err != nil {
 				return err
 			}
+			checker, err := updates.checker()
+			if err != nil {
+				return err
+			}
 
 			timerCtx, stopTimer := context.WithCancel(ctx)
 			timerDone := make(chan struct{})
@@ -117,6 +121,7 @@ func serveCmd(launchCachePrune func(dir, logPath string) error) *cli.Command {
 				stopTimer()
 				<-timerDone
 			}()
+			go checker.Run(timerCtx)
 			var cacheNotice func(context.Context) string
 			if launchCachePrune != nil {
 				go runCachePruneTimer(timerCtx, launchCachePrune)
@@ -127,6 +132,7 @@ func serveCmd(launchCachePrune func(dir, logPath string) error) *cli.Command {
 				LocalIdentity:   identity,
 				OutputSchema:    cmd.Bool("output-schema"),
 				MCPOutputTokens: cmd.Int("mcp-output-tokens"),
+				Updates:         checker,
 				BeforeCall: func(ctx context.Context, session string) (context.Context, mcpserver.Notices, error) {
 					call, notice, err := watch.admit(ctx, session)
 					notices := mcpserver.Notices{Config: notice}

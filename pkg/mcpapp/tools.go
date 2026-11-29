@@ -505,6 +505,7 @@ type InfoResult struct {
 	Language     string             `json:"language,omitempty" jsonschema:"configured graph language; empty = English"`
 	Search       string             `json:"search" jsonschema:"available retrieval modes: text or vector,text"`
 	Version      string             `json:"version,omitempty"`
+	Update       string             `json:"update,omitempty" jsonschema:"a newer SDD release and how to upgrade; tell the user"`
 	Contribution string             `json:"contribution,omitempty" jsonschema:"upstream ref the checkout contributes to; when set, graph writes are refused off a feature branch cut from it"`
 	SecretRules  SecretRulesResult  `json:"secretRules" jsonschema:"the gitleaks rule file credential scans use"`
 }
@@ -1502,7 +1503,7 @@ func (s *toolSet) info(ctx context.Context, req *mcp.CallToolRequest, args InfoA
 	return nil, InfoResult{
 		SyncBlocked: syncBlockedResult(info.SyncBlocked),
 		Project:     string(info.Project.ID), Participant: info.Participant, Language: info.Language, Search: info.Search,
-		Version: s.version, Contribution: info.Contribution, SecretRules: secretRulesResult(info.SecretRules),
+		Version: s.version, Update: s.updateNotice(), Contribution: info.Contribution, SecretRules: secretRulesResult(info.SecretRules),
 	}, nil
 
 }
@@ -1709,6 +1710,19 @@ func noteCallSession(ctx context.Context, identity sdd.RequestIdentity, ss *shel
 
 // --- serve conversion --------------------------------------------------------
 
+// withUpdateNotice adds the update notice to the framing blocks: like the
+// parked notice, no step declares it, and it serves once per change.
+func (s *toolSet) withUpdateNotice(blocks []types.ServeLane) []types.ServeLane {
+	return append(blocks, types.ServeLane{Name: "update", Text: s.updateNotice()})
+}
+
+func (s *toolSet) updateNotice() string {
+	if s.updates == nil {
+		return ""
+	}
+	return s.updates.Notice()
+}
+
 // serveResultBody converts the serve fields every landing shares —
 // instructions with per-lane dedup, the first keep lanes of them, chooser,
 // the first framing blocks of the framing, open threads; framing below zero
@@ -1752,7 +1766,7 @@ func (s *toolSet) serveResultBody(ctx context.Context, req *mcp.CallToolRequest,
 		if err != nil {
 			return ServeResult{}, servedCount{}, err
 		}
-		composed := composeFraming(ss, blocks, framing)
+		composed := composeFraming(ss, s.withUpdateNotice(blocks), framing)
 		res.Framing, count.framing, count.blocks = composed.text, composed.fresh, composed.blocks
 		if len(composed.waiting) > 0 {
 			res.Instructions = strings.TrimPrefix(res.Instructions+"\n\n"+framingWaitLine(composed.waiting, keep < len(serve.InstructionLanes)), "\n\n")
@@ -2139,7 +2153,7 @@ func (s *toolSet) mapRootResume(ctx context.Context, req *mcp.CallToolRequest, s
 	if len(omitted) > 0 {
 		result.Instructions += fmt.Sprintf("\n\n%d open moves omitted here for size — each resumes at its current step through next: %s", len(omitted), strings.Join(omitted, "; "))
 	}
-	shell, err := resumeFraming(ctx, ss, moves.shell, framing, &result)
+	shell, err := resumeFraming(ctx, ss, moves.shell, s.withUpdateNotice(framing), &result)
 	if err != nil {
 		return ResumeSessionResult{}, err
 	}

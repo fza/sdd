@@ -12,12 +12,16 @@ import (
 )
 
 // RenderInfo writes the session-framing header — participant, language
-// (when configured), search capability and contribution mode (when on).
-// These lines are what skill session-start injections read for framing.
-func RenderInfo(w io.Writer, result *query.InfoResult) {
+// (when configured), search capability and contribution mode (when on), then
+// the update notice when one is known. These lines are what skill
+// session-start injections read for framing.
+func RenderInfo(w io.Writer, result *query.InfoResult, updateNotice string) {
 	writeInfoHeader(w, result.LocalParticipant, result.Language, result.Search)
 	if result.Contribution != "" {
 		fmt.Fprintf(w, "Mode: contribution (%s)\n", result.Contribution)
+	}
+	if updateNotice != "" {
+		fmt.Fprintln(w, updateNotice)
 	}
 }
 

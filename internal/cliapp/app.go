@@ -46,6 +46,12 @@ type Options struct {
 	Reader    io.Reader
 	Writer    io.Writer
 	ErrWriter io.Writer
+	// UpdateTap is the Homebrew tap whose cask names the latest release;
+	// empty turns the update check off.
+	UpdateTap string
+	// Executable is the running binary's resolved path; empty resolves it
+	// from the process.
+	Executable string
 	// LaunchCachePrune starts the daily background `sdd cache prune
 	// --scheduled` in dir, detached, with its output in logPath. Nil launches
 	// nothing: an in-process host or a test runs no background pass.
@@ -391,6 +397,7 @@ func New(options Options) *cli.Command {
 	if options.Version == "" {
 		options.Version = "dev"
 	}
+	updates := updateSource{version: options.Version, tap: model.UpdateTap(options.UpdateTap), executable: options.Executable}
 
 	app := &cli.Command{
 		Name:           "sdd",
@@ -512,7 +519,7 @@ func New(options Options) *cli.Command {
 		},
 		Commands: []*cli.Command{
 			initCmd(),
-			infoCmd(),
+			infoCmd(updates),
 			configCmd(),
 			eventsCmd(),
 			hooksCmd(),
@@ -529,7 +536,7 @@ func New(options Options) *cli.Command {
 			searchCmd(),
 			gatherCmd(),
 			groundingCmd(),
-			serveCmd(options.LaunchCachePrune),
+			serveCmd(options.LaunchCachePrune, updates),
 			delegateRoundCmd(),
 			sessionsCmd(),
 			relevanceCmd(),
@@ -565,7 +572,7 @@ func loadGraph(ctx context.Context, cmd *cli.Command) (*model.Graph, error) {
 	return f.CurrentGraph(dir)
 }
 
-func infoCmd() *cli.Command {
+func infoCmd(updates updateSource) *cli.Command {
 	return &cli.Command{
 		Name:  "info",
 		Usage: "Show session framing — participant, language, search capability",
@@ -582,7 +589,15 @@ func infoCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			presenters.RenderInfo(cmd.Writer, result)
+			checker, err := updates.checker()
+			if err != nil {
+				return err
+			}
+			err = checker.Load()
+			if err != nil {
+				return err
+			}
+			presenters.RenderInfo(cmd.Writer, result, checker.Notice())
 			block, err := syncBlocked(ctx)
 			if err != nil {
 				return err
