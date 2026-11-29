@@ -40,7 +40,7 @@ import (
 	mcpserver "github.com/networkteam/sdd/pkg/mcpapp"
 )
 
-func serveCmd(launchCachePrune func(dir, logPath string) error) *cli.Command {
+func serveCmd(launchCachePrune func(dir, logPath string) error, updates updateSource) *cli.Command {
 	return &cli.Command{
 		Name:  "serve",
 		Usage: "Run the workflow MCP server: dialogue-loop tools over stdio or HTTP",
@@ -93,6 +93,10 @@ func serveCmd(launchCachePrune func(dir, logPath string) error) *cli.Command {
 			if err != nil {
 				return err
 			}
+			checker, err := updates.checker()
+			if err != nil {
+				return err
+			}
 			timerCtx, stopTimer := context.WithCancel(ctx)
 			timerDone := make(chan struct{})
 			go func() {
@@ -128,6 +132,7 @@ func serveCmd(launchCachePrune func(dir, logPath string) error) *cli.Command {
 				enterServeStage(ctx, "waiting for the embedding model's warm-up")
 				<-warmDone
 			}()
+			go checker.Run(timerCtx)
 			var cacheNotice func(context.Context) string
 			if launchCachePrune != nil {
 				go runCachePruneTimer(timerCtx, launchCachePrune)
@@ -138,6 +143,7 @@ func serveCmd(launchCachePrune func(dir, logPath string) error) *cli.Command {
 				Application:     application,
 				LocalIdentity:   identity,
 				CacheNotice:     cacheNotice,
+				Updates:         checker,
 				MCPOutputTokens: cmd.Int("mcp-output-tokens"),
 				OnClient:        prefilterWarnings(ctx, application, identity, watch.served().access.project),
 				BeforeCall: func(ctx context.Context) (context.Context, string, error) {

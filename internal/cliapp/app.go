@@ -56,6 +56,12 @@ type Options struct {
 	// SecretRulesGitHub is where the daily pass fetches gitleaks' newest rule
 	// file. Nil fetches nothing, so no test reaches GitHub.
 	SecretRulesGitHub *secrets.GitHub
+	// UpdateTap is the Homebrew tap whose cask names the latest release;
+	// empty turns the update check off.
+	UpdateTap string
+	// Executable is the running binary's resolved path; empty resolves it
+	// from the process.
+	Executable string
 }
 
 // localConfigOverride carries --local-config: the file that stands in for
@@ -473,6 +479,7 @@ func New(options Options) *cli.Command {
 	if options.Version == "" {
 		options.Version = "dev"
 	}
+	updates := updateSource{version: options.Version, tap: model.UpdateTap(options.UpdateTap), executable: options.Executable}
 
 	app := &cli.Command{
 		Name:           "sdd",
@@ -632,7 +639,7 @@ func New(options Options) *cli.Command {
 		},
 		Commands: []*cli.Command{
 			initCmd(),
-			infoCmd(),
+			infoCmd(updates),
 			configCmd(),
 			hooksCmd(),
 			showCmd(),
@@ -649,7 +656,7 @@ func New(options Options) *cli.Command {
 			gatherCmd(),
 			dismissCmd(),
 			groundingCmd(),
-			serveCmd(options.LaunchCachePrune),
+			serveCmd(options.LaunchCachePrune, updates),
 			delegateRoundCmd(),
 			sessionsCmd(),
 			eventsCmd(),
@@ -687,7 +694,7 @@ func loadGraph(cmd *cli.Command) (*model.Graph, error) {
 	return f.CurrentGraph(dir)
 }
 
-func infoCmd() *cli.Command {
+func infoCmd(updates updateSource) *cli.Command {
 	return &cli.Command{
 		Name:  "info",
 		Usage: "Show session framing — participant, language, search capability",
@@ -739,7 +746,15 @@ func infoCmd() *cli.Command {
 			if format == "json" {
 				return presenters.RenderInfoJSON(cmd.Writer, result, block, prune, rules, time.Now())
 			}
-			presenters.RenderInfo(cmd.Writer, result)
+			checker, err := updates.checker()
+			if err != nil {
+				return err
+			}
+			err = checker.Load()
+			if err != nil {
+				return err
+			}
+			presenters.RenderInfo(cmd.Writer, result, checker.Notice())
 			presenters.RenderSyncBlocked(cmd.Writer, block, time.Now())
 			presenters.RenderCachePruneStatus(cmd.Writer, prune)
 			presenters.RenderSecretRules(cmd.Writer, rules)

@@ -19,7 +19,7 @@ builds:
       - amd64
       - arm64
     ldflags:
-      - -s -w -X main.version={{ .Version }}
+      - -s -w -X main.version={{ .Version }} -X main.updateTap={{ envOrDefault "GITHUB_REPOSITORY_OWNER" "networkteam" }}/homebrew-tap
 
 archives:
   - ids:
@@ -34,6 +34,7 @@ homebrew_casks:
     # HOMEBREW_CASK_SKIP_UPLOAD to false.
     skip_upload: "{{ with .Env.HOMEBREW_CASK_SKIP_UPLOAD }}{{ . }}{{ else }}auto{{ end }}"
     repository:
+      # main.updateTap above names the same tap.
       owner: "{{ .Env.GITHUB_REPOSITORY_OWNER }}"
       name: homebrew-tap
       branch: main
