@@ -149,8 +149,8 @@ func TestInitGraphRepoAndTheStockGuard(t *testing.T) {
 	gitIn(t, code, "commit", "-q", "-am", "read as stock sdd reads it")
 	head := headSubject(t, code)
 	out, err := runAppErr(t, code,
-		"new", "signal", "tactical", "A capture that must not land in the code repository.",
-		"--confidence", "high", "--skip-preflight", "--skip-grounding", "--participants", "Ada", "--summary", "A stray capture.", "--title", "Stray capture")
+		"new", "signal", "tactical", "# Stray capture in the code repository\n\nA capture that must not land in the code repository.",
+		"--confidence", "high", "--skip-preflight", "--skip-grounding", "--participants", "Ada", "--summary", "A stray capture.")
 	if err == nil || !strings.Contains(err.Error()+out, model.GraphElsewhereFile) {
 		t.Errorf("a capture should fail on the guard file, got %v:\n%s", err, out)
 	}

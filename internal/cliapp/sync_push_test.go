@@ -71,7 +71,7 @@ func localHead(t *testing.T, root string) string {
 func captureArgs() []string {
 	return []string{
 		"new", "signal", "tactical",
-		"The work repository carries only the work, while signals and decisions live in a project beside it.",
+		"# Captures kept apart from the work\n\nThe work repository carries only the work, while signals and decisions live in a project beside it.",
 		"--confidence", "high", "--skip-preflight", "--skip-grounding",
 		"--summary", "A project beside the work keeps the work history free of capture commits.",
 	}

@@ -16,6 +16,7 @@ import (
 // playbackBody is a capture body of nine paragraphs, each repeat sentences long.
 func playbackBody(repeat int) string {
 	var body strings.Builder
+	body.WriteString("# Playback fixture under load\n\n")
 	for i := range 9 {
 		fmt.Fprintf(&body, "Paragraph %d as drafted: %s\n", i, strings.Repeat("the playback fixture observes one more thing about the draft under load. ", repeat))
 	}

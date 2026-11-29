@@ -57,7 +57,7 @@ func TestCommitThatLandedIsNotReportedAsAFailedCommit(t *testing.T) {
 		}},
 		{name: "new", run: func(_ *testing.T, h *handlers.Handler) error {
 			return h.NewEntry(context.Background(), &command.NewEntryCmd{
-				Type: model.TypeSignal, Layer: model.LayerTactical, Description: "A capture whose commit lands.",
+				Type: model.TypeSignal, Layer: model.LayerTactical, Description: fixtureHeading + "A capture whose commit lands.",
 				Summary: "The capture commit lands.", SkipPreflight: true,
 			})
 		}},

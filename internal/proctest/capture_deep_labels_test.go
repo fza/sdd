@@ -130,7 +130,7 @@ func TestCaptureDeep_AnEndedVerifiersOpeningCountsAtPublish(t *testing.T) {
 	round.Finish("", nil)
 	waitForRounds(t, world, round.Launch.Session, 1)
 	proctest.RequireStep(t, x.pickUp(t), "deepAnswer")
-	proctest.RequireStep(t, x.settleWithAChange(t, "A tactical gap: the fixture observes a subject twice."), "deepDispatch")
+	proctest.RequireStep(t, x.settleWithAChange(t, titledBody("A tactical gap: the fixture observes a subject twice.")), "deepDispatch")
 	session.Answer(t, instance, "deepDispatch", "delegate", nil, "")
 	driveRound(t, world, launcher.NextRound(t))
 	if _, _, err := world.App.ResumeWorkflow(t.Context(), world.Identity, sdd.WorkflowResumeRequest{SessionID: round.Launch.Session}); err == nil {

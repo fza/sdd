@@ -330,6 +330,8 @@ func (t *testBranchTargets) setError(branch string, err error) {
 type testServerOptions struct {
 	Application sdd.ApplicationOptions
 	MCP         mcpserver.Options
+	// Notices is the runtime's notice source; nil serves none.
+	Notices func(context.Context) ([]string, error)
 }
 
 var testRuntimeGeneration atomic.Int64
@@ -376,8 +378,15 @@ func newTestServerRuntime(t *testing.T, findings []query.Finding, graphDir, sess
 	// stamp — the real world's invariant — so recency-sorted lanes rank
 	// test-written entries above the merged base facts.
 	now := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(testRuntimeGeneration.Add(1)) * time.Hour)
+	var opts testServerOptions
 	runtimeOptions := sdd.ProjectRuntimeOptions{
 		Project: sdd.ProjectRef{ID: "test", DisplayName: "Test"}, DefaultBranch: "main", Language: language,
+		Notices: func(ctx context.Context) ([]string, error) {
+			if opts.Notices == nil {
+				return nil, nil
+			}
+			return opts.Notices(ctx)
+		},
 		Graph: testBranchReadStore{GraphStore: graph, targets: targets}, Targets: targets, Sync: graphSync, Connected: connected,
 		Branches: sdd.BranchValidatorFunc(func(_ context.Context, target sdd.MutationTarget) error {
 			if target.Project != "test" {
@@ -409,7 +418,7 @@ func newTestServerRuntime(t *testing.T, findings []query.Finding, graphDir, sess
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := testServerOptions{
+	opts = testServerOptions{
 		Application: sdd.ApplicationOptions{Access: rootAccess{runtime: runtime}, Sessions: sessions, StagedBlobs: blobs, Clock: sdd.ClockFunc(func() time.Time { return now }), ReadLocalFile: os.ReadFile},
 		MCP:         mcpserver.Options{SearchSyncMode: sdd.SearchSyncAll, LocalIdentity: sdd.RequestIdentity{Subject: "tester"}, Version: "test"},
 	}
@@ -603,7 +612,7 @@ func contentText(res *mcp.CallToolResult) string {
 // playback.
 func assembleReport() map[string]any {
 	return map[string]any{
-		"body": "Test capture entry: the fixture oscillation gap also shows up in integration tests. " +
+		"body": "# Draft fixture entry\n\nTest capture entry: the fixture oscillation gap also shows up in integration tests. " +
 			"This entry exists to verify the engine write path end to end.",
 		"entryKind":  "gap",
 		"layer":      "tactical",
@@ -1408,7 +1417,7 @@ func TestCaptureProcedureLoop(t *testing.T) {
 	// so the re-rendered unit is different bytes — served in full again: a
 	// confirm must never bind to an unseen description (content-hash dedup,
 	// no per-step memory; d-tac-dbk).
-	const tightened = "Test capture entry, tightened: the fixture oscillation gap also " +
+	const tightened = "# Draft fixture entry\n\nTest capture entry, tightened: the fixture oscillation gap also " +
 		"shows up in integration tests, verifying the engine write path end to end."
 	call(t, cs, "next", map[string]any{"session": session, "instance": serve.Instance, "report": map[string]any{
 		"chooser": "playback", "choice": "adjust", "userWords": "tighten the first sentence",
@@ -1628,7 +1637,7 @@ func TestEmbeddedEvaluateToCaptureHandoff(t *testing.T) {
 	// it, so one report cascades assemble → playback.
 	captureCalls++
 	call(t, cs, "next", map[string]any{"session": session, "instance": cap.Instance, "report": map[string]any{
-		"body":       "Record the teardown rough edge from the evaluation as a follow-up gap to fix next.",
+		"body":       "# Draft fixture entry\n\nRecord the teardown rough edge from the evaluation as a follow-up gap to fix next.",
 		"entryKind":  "gap",
 		"layer":      "tactical",
 		"refs":       []map[string]any{{"id": fixtureGapID, "kind": "related", "desc": "the evaluated work this follow-up sits beside"}},
@@ -1717,7 +1726,7 @@ func TestRejectedWriteKeepsConnectionUsable(t *testing.T) {
 	// (so the collect schema accepts it) yet resolves to nothing in the graph.
 	const danglingRef = "20990101-000000-s-tac-zzz"
 	call(t, cs, "next", map[string]any{"session": session, "instance": serve.Instance, "report": map[string]any{
-		"body": "Probe capture whose ref does not resolve, so the write gate rejects it. " +
+		"body": "# Draft fixture entry\n\nProbe capture whose ref does not resolve, so the write gate rejects it. " +
 			"This exists to exercise the newEntry failure path end to end.",
 		"entryKind":   "gap",
 		"layer":       "tactical",
@@ -1907,7 +1916,7 @@ func TestResumeProjectsCollectedState(t *testing.T) {
 	session := openSession(t, cs).Session
 
 	report := assembleReport()
-	report["body"] = "Oscillation gap detail. " + strings.Repeat("z", 4000)
+	report["body"] = "# Draft fixture entry\n\nOscillation gap detail. " + strings.Repeat("z", 4000)
 
 	var serve mcpserver.ServeResult
 	call(t, cs, "start_procedure", map[string]any{
@@ -2003,7 +2012,7 @@ func TestReadValueReturnsACollectedValueWhole(t *testing.T) {
 	session := openSession(t, cs).Session
 
 	report := assembleReport()
-	body := "Oscillation gap detail. " + strings.Repeat("word ", 9000) + "the end."
+	body := "# Draft fixture entry\n\nOscillation gap detail. " + strings.Repeat("word ", 9000) + "the end."
 	report["body"] = body
 
 	var serve mcpserver.ServeResult
@@ -2132,7 +2141,7 @@ func TestParkMove(t *testing.T) {
 	call(t, cs, "start_procedure", map[string]any{
 		"session":   session,
 		"canonical": "capture",
-		"params":    map[string]any{"anchor": fixtureGapID, "body": "A draft noted for later."},
+		"params":    map[string]any{"anchor": fixtureGapID, "body": "# Draft fixture entry\n\nA draft noted for later."},
 		"label":     "noted for later",
 	}, &serve)
 

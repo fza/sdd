@@ -100,7 +100,7 @@ func (f groundedDependencyFixture) capture(t *testing.T, project sdd.ProjectID, 
 		t.Fatal(err)
 	}
 	serve = advanceWorkflow(t, f.workflow, f.alice, instance, map[string]any{
-		"body": "A gap noticed while reading the graph.", "entryKind": "gap", "layer": "tactical",
+		"body": "# Draft fixture entry\n\nA gap noticed while reading the graph.", "entryKind": "gap", "layer": "tactical",
 		"refs":       refDocuments(refIDs),
 		"topics":     []any{"testing/dependency"},
 		"confidence": "high",

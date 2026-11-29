@@ -84,7 +84,7 @@ func TestCaptureDeep_SettledFindingsRideOnePlaybackRound(t *testing.T) {
 	if !strings.Contains(serve.Instructions, settled) {
 		t.Fatalf("the first playback after the exchange should carry the settled finding:\n%s", serve.Instructions)
 	}
-	serve = session.Answer(t, x.instance, "playback", "adjust", map[string]any{"body": "A tactical gap: the fixture observes one thing."}, "say one thing")
+	serve = session.Answer(t, x.instance, "playback", "adjust", map[string]any{"body": titledBody("A tactical gap: the fixture observes one thing.")}, "say one thing")
 	proctest.RequireStep(t, serve, "playback")
 	if text := serve.Instructions; strings.Contains(text, settled) || strings.Contains(text, "left these findings without a change") {
 		t.Fatalf("a playback round after the one that carried the settled findings should leave them out:\n%s", text)

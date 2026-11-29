@@ -69,7 +69,7 @@ func TestRepositoryTargetsApplyContributionModePerCheckout(t *testing.T) {
 	}))
 	capture := func(sequence uint64, branch string) error {
 		_, err := application.CreateEntry(t.Context(), identity, "example", binding, sdd.EntryDraft{
-			Kind: "gap", Layer: "tactical", Confidence: "high", Body: "A contributed gap.",
+			Kind: "gap", Layer: "tactical", Confidence: "high", Body: fmt.Sprintf("# Contributed gap number %d\n\nA contributed gap.", sequence),
 			EntryID:     fmt.Sprintf("20260914-02000%d-s-tac-con", sequence),
 			Publication: sdd.PublicationKey{Session: binding.SessionID, Sequence: sequence, Discriminator: "new-entry"},
 			Target:      sdd.MutationTarget{Project: "example", Branch: branch},

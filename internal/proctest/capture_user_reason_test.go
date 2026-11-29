@@ -14,7 +14,7 @@ import (
 
 func decisionDraft(kind string) map[string]any {
 	draft := map[string]any{
-		"body":        "The parser rejects empty input with an explicit error, since empty input hid upstream bugs twice.",
+		"body":        "# Parser refuses empty input\n\nThe parser rejects empty input with an explicit error, since empty input hid upstream bugs twice.",
 		"entryKind":   kind,
 		"layer":       "tactical",
 		"confidence":  "high",

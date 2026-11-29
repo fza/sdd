@@ -19,6 +19,9 @@ func RenderInfo(w io.Writer, result *query.InfoResult) {
 	if result.Contribution != "" {
 		fmt.Fprintf(w, "Mode: contribution (%s)\n", result.Contribution)
 	}
+	for _, notice := range result.Notices {
+		fmt.Fprintf(w, "Notice: %s\n", notice)
+	}
 }
 
 // writeInfoHeader emits the canonical session-header lines.

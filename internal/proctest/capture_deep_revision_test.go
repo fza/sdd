@@ -52,7 +52,7 @@ func TestCaptureDeep_AChangeAfterTheVerdictGoesToTheLiveVerifier(t *testing.T) {
 	x := startDeep(t, world, session, captureDraft())
 	x.judge(t, subjectFinding("observes something."))
 	proctest.RequireStep(t, x.pickUp(t), "deepAnswer")
-	serve := x.settleWithAChange(t, "A tactical gap: the fixture observes a subject twice.")
+	serve := x.settleWithAChange(t, titledBody("A tactical gap: the fixture observes a subject twice."))
 	proctest.RequireStep(t, serve, "deepWait")
 	if properties, _ := serve.ReportSchema["properties"].(map[string]any); len(properties) != 1 || properties["deepGone"] == nil {
 		t.Errorf("deepWait awaits the verifier, so its report schema should take only the report that the delegate ended, got %v", serve.ReportSchema["properties"])
@@ -86,7 +86,7 @@ func TestCaptureDeep_TakingBackTheVerifiersEditStaysSettled(t *testing.T) {
 	x := startDeep(t, world, session, captureDraft())
 	x.judge(t, subjectFinding("observes something."))
 	proctest.RequireStep(t, x.pickUp(t), "deepAnswer")
-	serve := x.settleWithAChange(t, "A tactical gap: the fixture observes something.")
+	serve := x.settleWithAChange(t, titledBody("A tactical gap: the fixture observes something."))
 	proctest.RequireStep(t, serve, "verifySummary")
 	if got := world.LLM.Calls("writing-guide"); got != 1 {
 		t.Fatalf("the guide should judge the approved draft once and leave the taken-back edit alone, ran %d times", got)
@@ -100,7 +100,7 @@ func TestCaptureDeep_RewordingTheVerifiersWordsIsCheckedAgain(t *testing.T) {
 	x := startDeep(t, world, session, captureDraft())
 	x.judge(t, subjectFinding("observes something."))
 	proctest.RequireStep(t, x.pickUp(t), "deepAnswer")
-	proctest.RequireStep(t, x.settleWithAChange(t, "A tactical gap: the fixture observes something. It names its subject."), "deepWait")
+	proctest.RequireStep(t, x.settleWithAChange(t, titledBody("A tactical gap: the fixture observes something. It names its subject.")), "deepWait")
 }
 
 func TestCaptureDeep_ARevisionCanBeReadWhole(t *testing.T) {
@@ -108,7 +108,7 @@ func TestCaptureDeep_ARevisionCanBeReadWhole(t *testing.T) {
 	x := startDeep(t, world, session, captureDraft())
 	x.judge(t, subjectFinding("observes something."))
 	x.pickUp(t)
-	proctest.RequireStep(t, x.settleWithAChange(t, "A tactical gap: the fixture observes a subject twice."), "deepWait")
+	proctest.RequireStep(t, x.settleWithAChange(t, titledBody("A tactical gap: the fixture observes a subject twice.")), "deepWait")
 	x.pickUpRevision(t)
 	serve := x.delegate.Answer(t, x.child, "read", "reread", nil, "")
 	if !strings.Contains(serve.Instructions, "Page 1 of ") || !strings.Contains(serve.Instructions, "Role in the reading: declared target") || !strings.Contains(serve.Instructions, "observes a subject twice.") {
@@ -132,7 +132,7 @@ func TestCaptureDeep_ARevisionIsJudgedOnlyOnceServed(t *testing.T) {
 	session.Answer(t, x.instance, "deepAnswer", "accept", nil, "")
 	proctest.RequireStep(t, session.Answer(t, x.instance, "deepProposal", "accept", nil, ""), "playback")
 	session.Gather(t, x.instance, read.ID)
-	serve := session.Answer(t, x.instance, "playback", "adjust", map[string]any{"body": "A tactical gap: the fixture observes a subject twice."}, "one more change")
+	serve := session.Answer(t, x.instance, "playback", "adjust", map[string]any{"body": titledBody("A tactical gap: the fixture observes a subject twice.")}, "one more change")
 	proctest.RequireStep(t, serve, "assemble")
 	serve = session.Report(t, x.instance, map[string]any{"verdicts": []any{map[string]any{"ids": []any{read.ID}, "code": "other"}}})
 	proctest.RequireStep(t, serve, "playback")
@@ -168,7 +168,7 @@ func TestCaptureDeep_AFreshVerifierAfterThreeRevisions(t *testing.T) {
 	proctest.RequireStep(t, x.pickUp(t), "deepAnswer")
 	for revision := 1; revision <= model.DeepRevisions; revision++ {
 		body := fmt.Sprintf("A tactical gap: revision %d.", revision)
-		proctest.RequireStep(t, x.settleWithAChange(t, body), "deepWait")
+		proctest.RequireStep(t, x.settleWithAChange(t, titledBody(body)), "deepWait")
 		serve := x.pickUpRevision(t)
 		if !strings.Contains(serve.Instructions, fmt.Sprintf("## Revision %d of the draft", revision)) {
 			t.Fatalf("revision %d should reach the same verifier:\n%s", revision, serve.Instructions)
@@ -176,7 +176,7 @@ func TestCaptureDeep_AFreshVerifierAfterThreeRevisions(t *testing.T) {
 		x.delegate.Answer(t, x.child, "read", "judge", map[string]any{"findings": subjectFinding(fmt.Sprintf("revision %d.", revision))}, "")
 		proctest.RequireStep(t, x.pickUpFindings(t), "deepAnswer")
 	}
-	proctest.RequireStep(t, x.settleWithAChange(t, "A tactical gap: one change too many."), "deepDispatch")
+	proctest.RequireStep(t, x.settleWithAChange(t, titledBody("A tactical gap: one change too many.")), "deepDispatch")
 	fresh := dispatchDeep(t, world, session, x.instance)
 	if fresh.dispatch.Session == x.dispatch.Session {
 		t.Fatal("a fourth revision should go to a fresh verifier")
@@ -222,7 +222,7 @@ func TestCaptureDeep_AHeadlessVerifierResumesForARevision(t *testing.T) {
 	launcher := headlessLauncher(t)
 	world, session := newDeepWorld(t, "deep-revision-headless", sdd.VerifierPolicy{Runner: "claude"}, proctest.WithDelegateLauncher(launcher))
 	x, first := headlessVerdict(t, world, session, launcher, "cli-session")
-	proctest.RequireStep(t, x.settleWithAChange(t, "A tactical gap: the fixture observes a subject twice."), "deepWait")
+	proctest.RequireStep(t, x.settleWithAChange(t, titledBody("A tactical gap: the fixture observes a subject twice.")), "deepWait")
 	round := launcher.NextRound(t)
 	if round.Launch.Session != first.Launch.Session || round.Round.Number != 2 || round.Round.Resume != "cli-session" {
 		t.Fatalf("the revision should resume the verifier's session in its child, got round %+v of %s", round.Round, round.Launch.Session)
@@ -254,7 +254,7 @@ func TestCaptureDeep_AFallbackVerifierResumesHeadlessForARevision(t *testing.T) 
 	x := &deepExchange{world: world, session: session, instance: instance, dispatch: forked.Dispatches[0], delegate: delegate, child: first.Launch.Instance}
 	session.Refresh(t)
 	proctest.RequireStep(t, session.Answer(t, instance, "deepLaunch", "started", nil, ""), "deepAnswer")
-	serve = x.settleWithAChange(t, "A tactical gap: the fixture observes a subject twice.")
+	serve = x.settleWithAChange(t, titledBody("A tactical gap: the fixture observes a subject twice."))
 	proctest.RequireStep(t, serve, "deepWait")
 	for _, dispatch := range serve.Dispatches {
 		if strings.Contains(dispatch.Instructions, "Continue the same delegate") || dispatch.Prompt != "" {
@@ -284,7 +284,7 @@ func TestCaptureDeep_AFreshVerifierWhereItsRunnerCannotResume(t *testing.T) {
 	launcher := headlessLauncher(t)
 	world, session := newDeepWorld(t, "deep-revision-no-resume", sdd.VerifierPolicy{Runner: "claude"}, proctest.WithDelegateLauncher(launcher))
 	x, _ := headlessVerdict(t, world, session, launcher, "")
-	proctest.RequireStep(t, x.settleWithAChange(t, "A tactical gap: the fixture observes a subject twice."), "deepDispatch")
+	proctest.RequireStep(t, x.settleWithAChange(t, titledBody("A tactical gap: the fixture observes a subject twice.")), "deepDispatch")
 	forked := session.Answer(t, x.instance, "deepDispatch", "delegate", nil, "")
 	if dispatch := forked.Dispatches[0]; !strings.HasPrefix(dispatch.Instructions, "A fresh verifier reads the draft anew, as its runner reported no session to resume.") {
 		t.Fatalf("the fresh dispatch should say why, got %q", dispatch.Instructions)
@@ -317,7 +317,7 @@ func TestCaptureDeep_TheVerifierRulesServeAsALaneOfTheirOwn(t *testing.T) {
 	first := rulesLane(t, x.delegate.Report(t, x.child, nil))
 	x.judge(t, subjectFinding("observes something."))
 	proctest.RequireStep(t, x.pickUp(t), "deepAnswer")
-	proctest.RequireStep(t, x.settleWithAChange(t, "A tactical gap: the fixture observes a subject twice."), "deepWait")
+	proctest.RequireStep(t, x.settleWithAChange(t, titledBody("A tactical gap: the fixture observes a subject twice.")), "deepWait")
 	if revised := rulesLane(t, x.pickUpRevision(t)); revised != first {
 		t.Fatalf("a revision should serve the same rules lane:\n%s", revised)
 	}

@@ -49,7 +49,7 @@ func TestCaptureDeep_TheUsersRevisionAtAnOpenPointGetsNoDeltaCheck(t *testing.T)
 	x.pickUp(t)
 	session.Answer(t, x.instance, "deepAnswer", "accept", nil, "")
 	proctest.RequireStep(t, session.Answer(t, x.instance, "deepProposal", "accept", nil, ""), "deepUser")
-	serve := session.Answer(t, x.instance, "deepUser", "revise", map[string]any{"body": "A tactical gap in scope: the fixture observes something."}, "it is in scope, say so")
+	serve := session.Answer(t, x.instance, "deepUser", "revise", map[string]any{"body": titledBody("A tactical gap in scope: the fixture observes something.")}, "it is in scope, say so")
 	proctest.RequireStep(t, serve, "playback")
 	proctest.RequireStep(t, session.Answer(t, x.instance, "playback", "confirm", nil, "yes"), "verifySummary")
 	if got := world.LLM.Calls("writing-guide"); got != 1 {
@@ -62,7 +62,7 @@ func TestCaptureDeep_TheUsersRevisionAtAnOpenPointGetsNoDeltaCheck(t *testing.T)
 func TestCaptureDeep_TheDeltaCheckAfterAnAcceptedProposalJudgesTheUsersLines(t *testing.T) {
 	world, session, instance := acceptedDeepEdit(t, "deep-guide-delta")
 	serve := session.Answer(t, instance, "playback", "adjust",
-		map[string]any{"body": "A tactical gap: the fixture observes the attachment writer dropping a file.\n\nIt shows on every run."}, "add the frequency")
+		map[string]any{"body": titledBody("A tactical gap: the fixture observes the attachment writer dropping a file.\n\nIt shows on every run.")}, "add the frequency")
 	proctest.RequireStep(t, serve, "playback")
 	session.Answer(t, instance, "playback", "confirm", nil, "now it is right")
 	prompts := world.LLM.Prompts("writing-guide")

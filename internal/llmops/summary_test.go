@@ -51,6 +51,16 @@ func untitledCopy(entry *model.Entry) *model.Entry {
 	return &untitled
 }
 
+// titledUnsummarizedCopy is a new entry as capture writes it: titled by its
+// heading, its summary still to come.
+func titledUnsummarizedCopy(entry *model.Entry) *model.Entry {
+	titled := *entry
+	titled.Summary = ""
+	titled.Title = "Daemon shutdown plan"
+	titled.Content = "# Daemon shutdown plan\n\n" + entry.Content
+	return &titled
+}
+
 func unsummarizedCopy(entry *model.Entry) *model.Entry {
 	unsummarized := *entry
 	unsummarized.Summary = ""
@@ -216,6 +226,7 @@ func TestDescriptionsDeclareTheirSchema(t *testing.T) {
 	}{
 		{name: "summary", entry: unsummarizedCopy(entry), file: "summary.json", required: []any{"title", "summary"}},
 		{name: "title", entry: untitledCopy(entry), file: "title.json", required: []any{"title"}},
+		{name: "summary of a titled entry", entry: titledUnsummarizedCopy(entry), file: "summary_only.json", required: []any{"summary"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			description, err := llmops.NewDescription(tc.entry, graph, "", false, nil)
@@ -248,16 +259,20 @@ func TestParseSummaryResponse(t *testing.T) {
 		wantTitle   string
 		wantSummary string
 		wantErr     string
+		// wantRefusal is what a refused title's re-run names; the answer
+		// itself keeps its summary.
+		wantRefusal string
 	}{
 		{name: "paired answer", output: `{"title": "daemon project removal", "summary": "The daemon project is removed."}`, wantTitle: "Daemon project removal", wantSummary: "The daemon project is removed."},
 		{name: "answer wrapped in prose", output: "Here it is:\n```json\n{\"title\": \"daemon project removal\", \"summary\": \"The daemon project is removed.\"}\n```", wantTitle: "Daemon project removal", wantSummary: "The daemon project is removed."},
 		{name: "trailing period dropped from the title", output: `{"title": "daemon project removal.", "summary": "S."}`, wantTitle: "Daemon project removal", wantSummary: "S."},
 		{name: "a question mark kept", output: `{"title": "should the daemon go?", "summary": "S."}`, wantTitle: "Should the daemon go?", wantSummary: "S."},
 		{name: "quotation marks removed", output: `{"title": "the \"daemon\" removal", "summary": "S."}`, wantTitle: "The daemon removal", wantSummary: "S."},
-		{name: "only punctuation", output: `{"title": " … ", "summary": "S."}`, wantErr: "title is empty"},
+		{name: "only punctuation", output: `{"title": " … ", "summary": "S."}`, wantSummary: "S.", wantRefusal: "title is empty"},
 		{name: "plain prose", output: "The daemon project is removed.", wantErr: "no JSON object"},
-		{name: "empty title", output: `{"title": " ", "summary": "S."}`, wantErr: "title is empty"},
-		{name: "multi-line title", output: `{"title": "daemon\nremoval", "summary": "S."}`, wantErr: "more than one line"},
+		{name: "empty title", output: `{"title": " ", "summary": "S."}`, wantSummary: "S.", wantRefusal: "title is empty"},
+		{name: "multi-line title", output: `{"title": "daemon\nremoval", "summary": "S."}`, wantSummary: "S.", wantRefusal: "more than one line"},
+		{name: "title too long", output: `{"title": "Very long generated title that runs past fifty characters", "summary": "S."}`, wantSummary: "S.", wantRefusal: model.ErrTitleLength.Error()},
 		{name: "empty summary", output: `{"title": "daemon project removal", "summary": ""}`, wantErr: "empty summary"},
 	}
 	for _, tc := range cases {
@@ -274,6 +289,16 @@ func TestParseSummaryResponse(t *testing.T) {
 			}
 			if got.Title != tc.wantTitle || got.Summary != tc.wantSummary {
 				t.Errorf("title and summary should be read from the answer, got %+v", got)
+			}
+			if tc.wantRefusal == "" {
+				return
+			}
+			rerun, err := description.Retitle(got)
+			if err != nil {
+				t.Fatalf("Retitle: %v", err)
+			}
+			if rerun == nil || !strings.Contains(rerun.Request.UserPrompt, "## Refused title") || !strings.Contains(rerun.Request.UserPrompt, tc.wantRefusal) {
+				t.Errorf("a refused title should be re-run naming the refusal %q, got %+v", tc.wantRefusal, rerun)
 			}
 		})
 	}
@@ -292,8 +317,71 @@ func TestParseTitleResponse(t *testing.T) {
 	if got.Title != "Daemon project removal" || got.Summary != "" {
 		t.Errorf("the title should be read trimmed and capitalized, leaving the summary alone, got %+v", got)
 	}
-	if _, err := description.Parse(`{"title": ""}`); err == nil {
-		t.Error("an empty title should be refused")
+	refused, err := description.Parse(`{"title": ""}`)
+	if err != nil || refused.Title != "" {
+		t.Fatalf("a first answer's empty title should be left to the re-run, got %+v, %v", refused, err)
+	}
+	rerun, err := description.Retitle(refused)
+	if err != nil || rerun == nil {
+		t.Fatalf("an empty title should be re-run, got %v, %v", rerun, err)
+	}
+	if _, err := rerun.Parse(`{"title": ""}`); err == nil || !strings.Contains(err.Error(), "title is empty") {
+		t.Errorf("the re-run should refuse an empty title, got %v", err)
+	}
+}
+
+func TestDescribeRerunsARefusedTitleOnce(t *testing.T) {
+	const long = "Very long generated title that runs past fifty characters"
+	cases := []struct {
+		name      string
+		entry     func(*model.Entry) *model.Entry
+		replies   []string
+		wantTitle string
+		wantErr   string
+	}{
+		{name: "paired answer, re-run within the rule", entry: unsummarizedCopy,
+			replies: []string{`{"title": "` + long + `", "summary": "The daemon stops first."}`, `{"title": "Daemon stop sequence"}`}, wantTitle: "Daemon stop sequence"},
+		{name: "title-only answer, re-run within the rule", entry: untitledCopy,
+			replies: []string{`{"title": "` + long + `"}`, `{"title": "Daemon stop sequence"}`}, wantTitle: "Daemon stop sequence"},
+		{name: "re-run refused again", entry: unsummarizedCopy,
+			replies: []string{`{"title": "` + long + `", "summary": "The daemon stops first."}`, `{"title": "` + long + `"}`}, wantErr: model.ErrTitleLength.Error()},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			entry, graph := titledFixture()
+			runner := &scriptedRunner{replies: tc.replies}
+			got, err := llmops.Describe(context.Background(), runner, tc.entry(entry), graph, "", false, nil)
+			if len(runner.requests) != 2 {
+				t.Fatalf("a refused title should be re-run exactly once, got %d calls", len(runner.requests))
+			}
+			rerun := runner.requests[1]
+			if rerun.Purpose != llm.PurposeTitle || !strings.Contains(rerun.UserPrompt, `"`+long+`"`) || !strings.Contains(rerun.UserPrompt, model.ErrTitleLength.Error()) {
+				t.Errorf("the re-run should be the title-only call naming the refused title and why:\n%s", rerun.UserPrompt)
+			}
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Errorf("a re-run title breaking the rule should fail the call, got %+v, %v", got, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Describe: %v", err)
+			}
+			if got.Title != tc.wantTitle {
+				t.Errorf("the re-run's title should be stored, got %+v", got)
+			}
+		})
+	}
+}
+
+// A re-run for a repeated title is held to the title rule too: no further
+// re-run follows it.
+func TestDescribeRefusesARepeatRerunBreakingTheRule(t *testing.T) {
+	entry, graph := repeatFixture()
+	runner := &scriptedRunner{replies: []string{`{"title": "Daemon shutdown order", "summary": "The daemon stops first."}`, `{"title": "daemon."}`}}
+	_, err := llmops.Describe(context.Background(), runner, unsummarizedCopy(entry), graph, "", false, nil)
+	if err == nil || !strings.Contains(err.Error(), model.ErrTitleWords.Error()) {
+		t.Errorf("a repeat re-run breaking the title rule should fail the call, got %v", err)
 	}
 }
 
@@ -487,5 +575,49 @@ func TestPairedDescriptionLeavesOutWhatListingsShow(t *testing.T) {
 	want := "Leave out what listings already show: no label such as `Signal:` opening a sentence, no sentence restating the entry's layer or confidence."
 	if !strings.Contains(description.Request.SystemPrompt, want) {
 		t.Errorf("the prompt should keep labels and listed metadata out of the summary:\n%s", description.Request.SystemPrompt)
+	}
+}
+
+// An entry that holds a title, a new one titled by its heading among them,
+// gets a summary call that asks for the summary alone: no title rule, no
+// similar titles, no title in the answer and no re-run.
+func TestSummaryCallOfATitledEntryAsksForTheSummaryAlone(t *testing.T) {
+	entry, graph := titledFixture()
+	titled := titledUnsummarizedCopy(entry)
+	description, err := llmops.NewDescription(titled, graph, "", false, []string{"Search index layout"})
+	if err != nil {
+		t.Fatalf("NewDescription: %v", err)
+	}
+	combined := description.Request.Combined()
+	for _, unwanted := range []string{"## Title", model.TitleRule, similarHeading, "Search index layout"} {
+		if strings.Contains(combined, unwanted) {
+			t.Errorf("the summary-only call should not carry %q:\n%s", unwanted, combined)
+		}
+	}
+	runner := &scriptedRunner{replies: []string{`{"title": "Daemon project removal", "summary": "The daemon project goes."}`}}
+	got, err := llmops.Describe(context.Background(), runner, titled, graph, "", false, nil)
+	if err != nil {
+		t.Fatalf("Describe: %v", err)
+	}
+	if len(runner.requests) != 1 || got.Title != "" || got.Summary != "The daemon project goes." {
+		t.Errorf("the summary-only call should yield the summary alone from one call, got %+v after %d calls", got, len(runner.requests))
+	}
+}
+
+// The summary call sees the body from its first sentence on: the title
+// heading is cut, so the summary is not steered by the title.
+func TestSummaryCallLeavesTheTitleHeadingOut(t *testing.T) {
+	entry, graph := titledFixture()
+	for name, candidate := range map[string]*model.Entry{"titled": titledUnsummarizedCopy(entry), "untitled": untitledCopy(titledUnsummarizedCopy(entry))} {
+		t.Run(name, func(t *testing.T) {
+			description, err := llmops.NewDescription(candidate, graph, "", true, nil)
+			if err != nil {
+				t.Fatalf("NewDescription: %v", err)
+			}
+			prompt := description.Request.UserPrompt
+			if strings.Contains(prompt, "Daemon shutdown plan") || !strings.Contains(prompt, "The daemon project goes.") {
+				t.Errorf("the summary call should see the body without its title heading:\n%s", prompt)
+			}
+		})
 	}
 }

@@ -8,8 +8,9 @@ type SummarizeCmd struct {
 	// EntryIDs lists specific entries to summarize. Empty means --all.
 	EntryIDs []string
 	// Force, on an --all run, regenerates the Only fields of every entry
-	// rather than filling only what is missing. Named entries always
-	// regenerate them, so Force has no effect on them.
+	// rather than filling only what is missing, a title only where
+	// model.Entry.TitleWritable allows it. Named entries always regenerate
+	// them, so Force has no effect on them.
 	Force bool
 	// Only limits the fields the run writes; the zero value writes both. A
 	// field outside it keeps what the entry stores, on named entries, --all
@@ -38,4 +39,21 @@ type SummarizeCmd struct {
 	// OnSkipped is called for each --all entry skipped because it already has
 	// a summary and a title.
 	OnSkipped func(id string)
+	// Backfill titles only untitled entries, newest first and at most
+	// model.TitleBackfillBatch of them; each is re-read under the graph lock
+	// before it is written and skipped when it gained a title meanwhile.
+	Backfill bool
+}
+
+// BackfillTitlesCmd captures intent to title a batch of the graph's untitled
+// entries in the background and record how it went for the session notice.
+type BackfillTitlesCmd struct {
+	// Enabled is the titles.backfill switch; off, nothing is titled.
+	Enabled bool
+	// NoLLM is why no LLM runner could be built; set, the backfill records
+	// that failure instead of running.
+	NoLLM error
+	// OnSkipped is invoked when the cooldown or a backfill already running
+	// in the checkout kept this one from running.
+	OnSkipped func()
 }

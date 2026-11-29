@@ -171,7 +171,7 @@ func TestCallsRenewTheLeaseOfTheProjectTheyWorkIn(t *testing.T) {
 		}},
 		{name: "a capture ref into a dependency", dep: 1, call: func(t *testing.T, f leaseFixture, workflow *sdd.WorkflowSession) error {
 			_, err := f.application.PreflightEntry(t.Context(), f.alice, "project-a", workflow.Binding(), sdd.EntryDraft{
-				Kind: "fact", Layer: "tactical", Confidence: "high", Body: "A fact about the dependency.",
+				Kind: "fact", Layer: "tactical", Confidence: "high", Body: "# Draft fixture entry\n\nA fact about the dependency.",
 				Refs: []sdd.EntryRef{{ID: "example.test/b:20260713-120000-s-tac-dep", Kind: "related", Desc: "the dependency's fact"}},
 			})
 			return err

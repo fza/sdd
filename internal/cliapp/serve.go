@@ -101,6 +101,11 @@ func serveCmd(launchCachePrune func(dir, logPath string) error) *cli.Command {
 			if err != nil {
 				return err
 			}
+			waitBackfill, titleNotice, err := startServeBackfill(ctx, cmd)
+			if err != nil {
+				return err
+			}
+			defer waitBackfill()
 
 			timerCtx, stopTimer := context.WithCancel(ctx)
 			timerDone := make(chan struct{})
@@ -132,6 +137,9 @@ func serveCmd(launchCachePrune func(dir, logPath string) error) *cli.Command {
 					notices := mcpserver.Notices{Config: notice}
 					if cacheNotice != nil {
 						notices.Cache = cacheNotice(ctx)
+					}
+					if err == nil {
+						notices.Titles, err = titleNotice()
 					}
 					return call, notices, err
 				},
@@ -731,6 +739,9 @@ func buildServedProject(ctx context.Context, cmd *cli.Command, timeoutFlag strin
 		Grounding: groundingPolicy(cfg), Verifier: verifierPolicy(cfg), ContextTokens: cfg.LLM.ContextTokens,
 		Checkout: os.DirFS(workRoot), Commits: git.CLI{Dir: workRoot}, Git: localadapter.GitHistory{Dir: workRoot},
 		Hooks: hooks.New(hooks.Sources{GlobalConfig: locations.ConfigPath, Project: layout, Tracker: git.TrackedFiles{}}, hooks.NewAllows(locations.StateRoot)),
+		Notices: func(context.Context) ([]string, error) {
+			return meta.TitleBackfillNotices(sddDir, cfg.Titles.Backfills())
+		},
 	})
 	if err != nil {
 		return nil, err

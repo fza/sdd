@@ -20,9 +20,9 @@ func TestGraphInsideTheProjectCommitsThere(t *testing.T) {
 
 	runApp(t, project,
 		"new", "signal", "tactical",
-		"The graph living inside the project's repository keeps one history for work and captures alike.",
+		"# Graph inside the project repository\n\nThe graph living inside the project's repository keeps one history for work and captures alike.",
 		"--confidence", "high", "--skip-preflight", "--skip-grounding",
-		"--title", "Test title", "--summary", "An in-repo graph keeps captures beside the work.",
+		"--summary", "An in-repo graph keeps captures beside the work.",
 	)
 
 	if entries := graphEntries(t, filepath.Join(project, ".sdd", "graph")); len(entries) != 1 {

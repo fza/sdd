@@ -34,6 +34,8 @@ type InfoResult struct {
 	// SyncBlocked is what blocks automatic sync of the branch's graph
 	// repository, nil while sync proceeds.
 	SyncBlocked *SyncBlocked
+	// Notices are what the host tells every session of the project now.
+	Notices []string
 }
 
 // SecretRules is the gitleaks rule file credential scans use: the built-in

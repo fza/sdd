@@ -25,6 +25,7 @@ import (
 	test "github.com/networkteam/sdd/internal/testsupport"
 	sdd "github.com/networkteam/sdd/pkg/application"
 	"github.com/networkteam/sdd/pkg/llm"
+	"github.com/networkteam/sdd/pkg/llm/embed"
 	localadapter "github.com/networkteam/sdd/pkg/local"
 )
 
@@ -85,13 +86,20 @@ func (s *LLMScript) Calls(purpose llm.Purpose) int {
 	return s.calls[purpose]
 }
 
+// Requests returns the requests the runner ran for the purpose, in order.
+func (s *LLMScript) Requests(purpose llm.Purpose) []llm.Request {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]llm.Request(nil), s.prompts[purpose]...)
+}
+
 var scriptIdentity = llm.Identity{Provider: "proctest", Model: "scripted"}
 
 func (s *LLMScript) Run(_ context.Context, request llm.Request) (llm.Result, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.calls == nil {
-		s.calls = map[llm.Purpose]int{}
+		s.calls, s.prompts = map[llm.Purpose]int{}, map[llm.Purpose][]llm.Request{}
 	}
 	s.calls[request.Purpose]++
 	if s.prompts == nil {
@@ -132,6 +140,37 @@ func locatedFindings(findings []PreflightFinding, prompt string) []PreflightFind
 		}
 	}
 	return out
+}
+
+// Embedder is a fake embedder answering each text with the same unit vector
+// and recording it, or failing with Err.
+type Embedder struct {
+	Err   error
+	mu    sync.Mutex
+	texts []string
+}
+
+func (e *Embedder) Embed(_ context.Context, req embed.Request) (embed.Result, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.Err != nil {
+		return embed.Result{}, e.Err
+	}
+	e.texts = append(e.texts, req.Texts...)
+	vectors := make([][]float32, len(req.Texts))
+	for i := range vectors {
+		vectors[i] = []float32{1, 0, 0, 0}
+	}
+	return embed.Result{Vectors: vectors}, nil
+}
+
+func (e *Embedder) Fingerprint() string { return "fake/v1/4" }
+
+// Texts returns the texts embedded so far, in order.
+func (e *Embedder) Texts() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]string(nil), e.texts...)
 }
 
 func marshalAnswer(answer map[string]string) (llm.Result, error) {
@@ -205,6 +244,8 @@ type config struct {
 	events        sdd.EventStore
 	hooks         sdd.HookCommands
 	wrapBlobs     func(sdd.StagedBlobStore) sdd.StagedBlobStore
+	embedder      embed.Embedder
+	searchIndex   sdd.SearchIndexStore
 }
 
 // Option configures NewWorld.
@@ -277,6 +318,11 @@ func WithEvents(store sdd.EventStore) Option {
 // WithPrefilter gives the world's project a relevance scorer.
 func WithPrefilter(prefilter sdd.Prefilter) Option {
 	return func(c *config) { c.prefilter = prefilter }
+}
+
+// WithSearch sets up search by meaning over the embedder and index.
+func WithSearch(embedder embed.Embedder, index sdd.SearchIndexStore) Option {
+	return func(c *config) { c.embedder, c.searchIndex = embedder, index }
 }
 
 // WithFinalizers configures required completion after publication.
@@ -459,10 +505,11 @@ func NewWorld(t *testing.T, opts ...Option) *World {
 	if cfg.wrapBlobs != nil {
 		blobs = cfg.wrapBlobs(blobs)
 	}
-	script := &LLMScript{Title: "generated title", Summary: "A generated summary."}
+	script := &LLMScript{Title: "generated fixture title", Summary: "A generated summary."}
 	options := sdd.ProjectRuntimeOptions{
 		Project: sdd.ProjectRef{ID: "proctest"}, DefaultBranch: "main",
 		Graph: graph, LLM: script, Finalizers: cfg.finalizers, Grounding: cfg.grounding, Verifier: cfg.verifier, Checkout: cfg.checkout, Relevance: cfg.relevance, Prefilter: cfg.prefilter, Events: cfg.events, ContextTokens: cfg.contextTokens, Hooks: cfg.hooks,
+		Embedder: cfg.embedder, SearchIndex: cfg.searchIndex,
 	}
 	var dropped map[string]bool
 	if len(cfg.branchDirs) > 0 {

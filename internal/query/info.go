@@ -27,4 +27,7 @@ type InfoResult struct {
 	// Contribution is the machine-local contribution ref, empty outside
 	// contribution mode.
 	Contribution string
+	// Notices are what the checkout tells every session now, such as a
+	// failed background title backfill.
+	Notices []string
 }

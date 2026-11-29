@@ -290,7 +290,9 @@ func TestCaptureGrounding_OwnCapturesNeverCountAsLanded(t *testing.T) {
 	proctest.RequireStep(t, serve, "playback")
 	confirmCapture(t, world, session, second)
 
-	serve = session.Report(t, first, captureDraft())
+	later := captureDraft()
+	later["body"] = secondCaptureBody
+	serve = session.Report(t, first, later)
 	proctest.RequireStep(t, serve, "playback")
 }
 

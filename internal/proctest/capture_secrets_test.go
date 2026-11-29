@@ -19,7 +19,7 @@ func TestCapture_CredentialRoutesToRevise(t *testing.T) {
 	}
 	world, session := newCaptureWorld(t, "core-credential")
 	draft := captureDraft()
-	draft["body"] = "A tactical gap: the fixture observes " + strings.TrimSpace(string(content)) + "."
+	draft["body"] = titledBody("A tactical gap: the fixture observes " + strings.TrimSpace(string(content)) + ".")
 
 	serve := session.Start(t, "capture", nil)
 	instance := serve.Instance
@@ -49,7 +49,7 @@ func TestCapture_CredentialRoutesToRevise(t *testing.T) {
 		t.Errorf("reviseOrOverride should say an override cannot lift the credential:\n%s", serve.Instructions)
 	}
 
-	serve = session.Answer(t, instance, "reviseOrOverride", "revise", map[string]any{"body": "A tactical gap: the fixture observes something."}, "drop the token")
+	serve = session.Answer(t, instance, "reviseOrOverride", "revise", map[string]any{"body": titledBody("A tactical gap: the fixture observes something.")}, "drop the token")
 	proctest.RequireStep(t, serve, "playback")
 	serve = session.Answer(t, instance, "playback", "confirm", nil, "capture it")
 	proctest.RequireStep(t, serve, "verifySummary")

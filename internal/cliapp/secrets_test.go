@@ -54,7 +54,7 @@ func TestNewRefusesACredential(t *testing.T) {
 	graphDir := filepath.Join(f.root, "decisions")
 	before := graphFiles(t, graphDir)
 
-	result := f.run(t, "new", "signal", "tactical", "Deployment notes:\n"+secretFixture(t, "aws-access-token"),
+	result := f.run(t, "new", "signal", "tactical", "# Deployment notes with a token\n\nDeployment notes:\n"+secretFixture(t, "aws-access-token"),
 		"--confidence", "high", "--skip-grounding", "--summary", "Deployment notes.")
 
 	if result.err == nil || !strings.Contains(result.err.Error(), "the body looks like a credential (aws-access-token") {

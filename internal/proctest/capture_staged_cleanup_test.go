@@ -91,7 +91,7 @@ func TestCapture_PublicationAndSessionEndFreeStagedAttachments(t *testing.T) {
 			serve := session.Start(t, "capture", nil)
 			draft := captureDraft()
 			draft["attachments"] = []any{handle}
-			draft["body"] = "The observation has a [full record]({{attachments}}/record.md)."
+			draft["body"] = titledBody("The observation has a [full record]({{attachments}}/record.md).")
 			session.Report(t, serve.Instance, draft)
 			serve = session.Answer(t, serve.Instance, "playback", "confirm", nil, "capture it")
 			proctest.RequireStep(t, serve, "verifySummary")
@@ -129,8 +129,11 @@ func TestCapture_AnAttachmentAnotherCaptureNamesStaysStaged(t *testing.T) {
 	handle := session.Stage(t, "record.md", []byte("The record."))
 	first := session.Start(t, "capture", nil)
 	second := session.Start(t, "capture", nil)
-	for _, serve := range []*sdd.WorkflowServe{first, second} {
+	for i, serve := range []*sdd.WorkflowServe{first, second} {
 		draft := captureDraft()
+		if i == 1 {
+			draft["body"] = secondCaptureBody
+		}
 		draft["attachments"] = []any{handle}
 		session.Report(t, serve.Instance, draft)
 	}
@@ -229,6 +232,7 @@ func TestCapture_ACaptureNamingAReleasedAttachmentRefusesIt(t *testing.T) {
 	}
 
 	second := session.Start(t, "capture", nil)
+	draft["body"] = secondCaptureBody
 	_, err := session.ReportErr(t, second.Instance, draft)
 	if err == nil {
 		_, err = session.AnswerErr(t, second.Instance, "playback", "confirm", nil, "capture it")
@@ -316,7 +320,9 @@ func TestCapture_PublicationKeepsAnAttachmentAReportNamedMeanwhile(t *testing.T)
 	if _, _, err := other.WF.ReadStagedAttachment(t.Context(), world.Identity, "record.md", 0, 1024); err != nil {
 		t.Fatalf("the attachment the report named should stay staged: %v", err)
 	}
-	other.Report(t, second.Instance, captureDraft())
+	secondDraft := captureDraft()
+	secondDraft["body"] = secondCaptureBody
+	other.Report(t, second.Instance, secondDraft)
 	serve = other.Answer(t, second.Instance, "playback", "confirm", nil, "capture it")
 	proctest.RequireStep(t, serve, "verifySummary")
 	serve = other.Answer(t, second.Instance, "verifySummary", "faithful", map[string]any{"fidelityNote": "matches"}, "")

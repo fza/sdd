@@ -45,7 +45,7 @@ func TestAnEndedMoveServesWithinTheResultBound(t *testing.T) {
 	capture := serve.Instance
 	callRaw(t, cs, "gather", map[string]any{"session": session, "instance": capture, "ids": ids})
 	call(t, cs, "next", map[string]any{"session": session, "instance": capture, "report": map[string]any{
-		"body": "A tactical gap: the ended fixture observes the reading under load.", "entryKind": "gap", "layer": "tactical",
+		"body": "# Ended fixture under load\n\nA tactical gap: the ended fixture observes the reading under load.", "entryKind": "gap", "layer": "tactical",
 		"refs":   []map[string]any{{"id": ids[0], "kind": "related", "desc": "the entry this gap sits beside"}},
 		"topics": []string{"testing/fixture"}, "confidence": "medium", "widenReport": "opened every fixture entry",
 	}}, &serve)

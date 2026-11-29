@@ -72,7 +72,7 @@ func TestCaptureVerifier_LightBlocksOnHighAndRerunsAfterRevise(t *testing.T) {
 	}
 
 	world.LLM.PreflightFindings = nil
-	serve = session.Answer(t, instance, "reviseOrOverride", "revise", map[string]any{"body": "A tactical gap: the fixture observes something new."}, "revise it")
+	serve = session.Answer(t, instance, "reviseOrOverride", "revise", map[string]any{"body": titledBody("A tactical gap: the fixture observes something new.")}, "revise it")
 	proctest.RequireStep(t, serve, "playback")
 	serve = session.Answer(t, instance, "playback", "confirm", nil, "now write it")
 	proctest.RequireStep(t, serve, "verifySummary")
@@ -150,7 +150,7 @@ func TestCaptureVerifier_ARevisedDraftAfterACutRunsPreflightAgain(t *testing.T) 
 	instance, serve := confirmedLightCapture(t, session)
 	proctest.RequireStep(t, serve, "preflightUnjudged")
 	world.LLM.PreflightErr = nil
-	serve = session.Answer(t, instance, "preflightUnjudged", "revise", map[string]any{"body": "A tactical gap: the fixture observes something new."}, "shorter, and the cap is raised")
+	serve = session.Answer(t, instance, "preflightUnjudged", "revise", map[string]any{"body": titledBody("A tactical gap: the fixture observes something new.")}, "shorter, and the cap is raised")
 	proctest.RequireStep(t, serve, "playback")
 	serve = session.Answer(t, instance, "playback", "confirm", nil, "now write it")
 	proctest.RequireStep(t, serve, "verifySummary")

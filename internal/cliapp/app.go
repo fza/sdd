@@ -582,6 +582,18 @@ func infoCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
+			sddDir, err := resolveSDDDir()
+			if err != nil {
+				return err
+			}
+			cfg, err := loadConfig()
+			if err != nil {
+				return err
+			}
+			result.Notices, err = meta.TitleBackfillNotices(sddDir, cfg != nil && cfg.Titles.Backfills())
+			if err != nil {
+				return err
+			}
 			presenters.RenderInfo(cmd.Writer, result)
 			block, err := syncBlocked(ctx)
 			if err != nil {
@@ -750,6 +762,8 @@ func newCmd() *cli.Command {
 		Name:      "new",
 		Usage:     "Create a new graph entry",
 		ArgsUsage: "<type> <layer> [description]",
+		Description: "The description is the entry's body. It opens with the entry's title as a level-1 heading, # <title>, " +
+			"which is also stored as the frontmatter title; a body without one passing the title rule, or whose title repeats another entry's title, is refused. " + model.TitleRule,
 		// Disable v3's slice-flag CSV-splitting at the subcommand level too —
 		// the root toggle does not propagate to subcommands in v3, and our
 		// JSON-bearing flags (--involvement, --topic) live here.
@@ -847,12 +861,6 @@ func newCmd() *cli.Command {
 			&cli.StringFlag{
 				Name:  "summary",
 				Usage: "Store this summary verbatim, skipping LLM summary generation",
-			},
-			&cli.StringFlag{
-				Name: "title",
-				// urfave takes the first backtick pair as the value
-				// placeholder; naming it keeps the title rule's code spans intact.
-				Usage: "Use `TITLE` instead of the generated title; double quotes and trailing punctuation but a question mark are removed, and a first letter that is not a backtick is capitalized. " + model.TitleRule,
 			},
 			&cli.BoolFlag{
 				Name:  "dry-run",
@@ -988,11 +996,6 @@ func newCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			var title *string
-			if cmd.IsSet("title") {
-				value := cmd.String("title")
-				title = &value
-			}
 			ncmd := &command.NewEntryCmd{
 				Type:              typ,
 				Layer:             layer,
@@ -1020,7 +1023,6 @@ func newCmd() *cli.Command {
 				PreflightVerified: cmd.Bool("preflight-verified"),
 				SkipGrounding:     cmd.Bool("skip-grounding"),
 				Summary:           strings.TrimSpace(cmd.String("summary")),
-				Title:             title,
 				DryRun:            cmd.Bool("dry-run"),
 				PreflightModel:    cmd.String("preflight-model"),
 				OnNewEntry: func(id, summary string) {
@@ -1308,11 +1310,11 @@ func summarizeCmd() *cli.Command {
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
 				Name:  "all",
-				Usage: "Fill what is missing on every entry (in topological order): summary and title, or the title alone beside a stored summary",
+				Usage: "Fill what is missing on every entry (in topological order): the summary, and the title of an entry without a frontmatter title",
 			},
 			&cli.BoolFlag{
 				Name:  "force",
-				Usage: "With --all, regenerate summary and title (or the --only fields) of every entry rather than only what is missing",
+				Usage: "With --all, regenerate the summary and title of every entry rather than only a missing one; a title mirroring the entry's title heading is kept",
 			},
 			&cli.StringFlag{
 				Name:  "provider",
@@ -1339,8 +1341,10 @@ func summarizeCmd() *cli.Command {
 				Usage: "Write the supplied text as the summary, bypassing the LLM. Use '-' to read from stdin. Single entry only.",
 			},
 			&cli.StringFlag{
-				Name:  "title",
-				Usage: "Write `TITLE` as the title, bypassing the LLM. Single entry only; combinable with --text. " + model.TitleRule,
+				Name: "title",
+				// urfave takes the first backtick pair as the value
+				// placeholder; naming it keeps the title rule's code spans intact.
+				Usage: "Write `TITLE` as the frontmatter title of an entry whose body opens with no title heading, bypassing the LLM; an entry with one is refused. Single entry only; combinable with --text. " + model.TitleRule,
 			},
 		},
 		Action: withWriteGate(withContributionGuard(func(ctx context.Context, cmd *cli.Command) error {

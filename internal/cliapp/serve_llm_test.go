@@ -87,14 +87,14 @@ func TestServeFollowsAnLLMChange(t *testing.T) {
 
 	fixture.serve(t, func(client *mcp.ClientSession) {
 		session := openServedSession(t, client)
-		draft := func(body string) {
+		draft := func(title, body string) {
 			t.Helper()
 			started, served, failed := callStepTool(t, client, "start_procedure", map[string]any{"session": session, "canonical": "capture"})
 			if failed {
 				t.Fatalf("start_procedure: %s", served)
 			}
 			report := map[string]any{
-				"body": body, "entryKind": "gap", "layer": "tactical", "topics": []string{"testing/llm"},
+				"body": "# " + title + "\n\n" + body, "entryKind": "gap", "layer": "tactical", "topics": []string{"testing/llm"},
 				"confidence": "low", "widenReport": "searched the graph for onboarding and release records; it holds none.",
 				// No gather reads the graph; verification's grounding gate lets the
 				// low-confidence draft past its reading.
@@ -110,13 +110,13 @@ func TestServeFollowsAnLLMChange(t *testing.T) {
 				"report": map[string]any{"chooser": "playback", "choice": "confirm", "userWords": "yes, capture it"}})
 		}
 
-		draft(firstBody)
+		draft("Changelog check missing from release", firstBody)
 		if len(first.callsAbout(firstBody)) == 0 {
 			t.Fatal("the draft should call the configured model")
 		}
 
 		fixture.write(t, ".sdd/config.local.yaml", llmLayer(secondURL, "second-model"))
-		draft(secondBody)
+		draft("Integration test run missing from onboarding", secondBody)
 		if len(first.callsAbout(secondBody)) != 0 {
 			t.Error("after an llm change no call should reach the model configured before")
 		}

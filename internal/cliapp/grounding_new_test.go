@@ -21,7 +21,7 @@ func TestCLINewIsRefusedUnderGroundingEnforcement(t *testing.T) {
 		}
 	}
 
-	result = f.run(t, "new", "--confidence", "high", "--skip-preflight", "--skip-grounding", "--dry-run", "s", "tac", "A bypassed signal.")
+	result = f.run(t, "new", "--confidence", "high", "--skip-preflight", "--skip-grounding", "--dry-run", "s", "tac", "# Signal past the grounding refusal\n\nA bypassed signal.")
 	if result.err != nil {
 		t.Fatalf("--skip-grounding should pass the refusal: %v\n%s", result.err, result.stderr)
 	}

@@ -185,11 +185,11 @@ func (w *WorkflowSession) runWorkflowWritingGuideDelta(ctx *engine.Context) erro
 	changed := textdiff.ChangedPassages(base.Text, text)
 	guideFindings := []query.GuideFinding{}
 	if len(changed) > 0 {
-		findings, err := w.app.writingGuideCheck(w.ctx, w.identity, w.instanceProject(ctx.Instance), w.draftFromStore(ctx.Store), changed)
+		result, err := w.app.writingGuideCheck(w.ctx, w.identity, w.instanceProject(ctx.Instance), w.draftFromStore(ctx.Store), changed)
 		if err != nil {
 			return fmt.Errorf("writingGuideDelta: %w", err)
 		}
-		for _, f := range findings {
+		for _, f := range result.Findings {
 			// The model sees the whole draft as context; what it judges is the change.
 			if !llmops.QuoteLocatesInAny(text, f.Quote, changed) {
 				continue

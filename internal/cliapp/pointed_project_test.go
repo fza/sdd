@@ -57,11 +57,16 @@ func runAppAs(t *testing.T, dir, version string, args ...string) (string, error)
 
 func captureSignal(t *testing.T, dir string) {
 	t.Helper()
+	captureTitledSignal(t, dir, "Work kept apart from its captures")
+}
+
+func captureTitledSignal(t *testing.T, dir, title string) {
+	t.Helper()
 	runApp(t, dir,
 		"new", "signal", "tactical",
-		"The work repository carries only the work, while signals and decisions live in a project beside it.",
+		"# "+title+"\n\nThe work repository carries only the work, while signals and decisions live in a project beside it.",
 		"--confidence", "high", "--skip-preflight", "--skip-grounding",
-		"--title", "Test title", "--summary", "A project beside the work keeps the work history free of capture commits.",
+		"--summary", "A project beside the work keeps the work history free of capture commits.",
 	)
 }
 
@@ -110,7 +115,7 @@ func TestProjectWorksWithoutItsWorkRepository(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	captureSignal(t, project)
+	captureTitledSignal(t, project, "Capture made in the project alone")
 
 	entries := graphEntries(t, filepath.Join(project, ".sdd", "graph"))
 	if len(entries) != 2 {
@@ -139,8 +144,8 @@ func TestPointedWriteGateReadsTheProjectSchema(t *testing.T) {
 	writeFile(t, filepath.Join(project, ".sdd", "meta.json"), `{"graph_schema_version": 99}`+"\n")
 
 	_, err := runAppAs(t, work, "1.2.3",
-		"new", "signal", "tactical", "A capture against a graph from a newer schema must not be written.",
-		"--confidence", "high", "--skip-preflight", "--skip-grounding", "--title", "Test title", "--summary", "Refused capture.",
+		"new", "signal", "tactical", "# Capture against a newer schema\n\nA capture against a graph from a newer schema must not be written.",
+		"--confidence", "high", "--skip-preflight", "--skip-grounding", "--summary", "Refused capture.",
 	)
 
 	if err == nil {
@@ -288,8 +293,8 @@ func TestGraphDirIntoAnotherRepositoryIsRefused(t *testing.T) {
 			writeFile(t, filepath.Join(project, ".sdd", "config.local.yaml"), "participant: Ada\n")
 
 			_, err := runAppErr(t, project,
-				"new", "signal", "tactical", "A graph reached across repositories must be refused.",
-				"--confidence", "high", "--skip-preflight", "--skip-grounding", "--title", "Test title", "--summary", "Refused capture.",
+				"new", "signal", "tactical", "# Graph reached across repositories\n\nA graph reached across repositories must be refused.",
+				"--confidence", "high", "--skip-preflight", "--skip-grounding", "--summary", "Refused capture.",
 			)
 
 			if err == nil || !strings.Contains(err.Error(), "project_dir") {
@@ -621,8 +626,8 @@ func TestGraphDirOutsideAnyRepositoryIsRefused(t *testing.T) {
 	writeFile(t, filepath.Join(project, ".sdd", "config.local.yaml"), "participant: Ada\n")
 
 	_, err := runAppErr(t, project,
-		"new", "signal", "tactical", "A graph outside any repository must be refused.",
-		"--confidence", "high", "--skip-preflight", "--skip-grounding", "--title", "Test title", "--summary", "Refused capture.",
+		"new", "signal", "tactical", "# Graph outside any repository\n\nA graph outside any repository must be refused.",
+		"--confidence", "high", "--skip-preflight", "--skip-grounding", "--summary", "Refused capture.",
 	)
 
 	if err == nil || !strings.Contains(err.Error(), "outside any repository") {
@@ -653,8 +658,8 @@ func TestProjectDirInsideTheWorkRepositoryIsRefused(t *testing.T) {
 			writeFile(t, filepath.Join(work, ".sdd", "config.local.yaml"), "project_dir: graph-project\n")
 
 			_, err := runAppErr(t, work,
-				"new", "signal", "tactical", "A project inside its work repository must be refused.",
-				"--confidence", "high", "--skip-preflight", "--skip-grounding", "--title", "Test title", "--summary", "Refused capture.",
+				"new", "signal", "tactical", "# Project inside its work repository\n\nA project inside its work repository must be refused.",
+				"--confidence", "high", "--skip-preflight", "--skip-grounding", "--summary", "Refused capture.",
 			)
 
 			if err == nil || !strings.Contains(err.Error(), "a repository of its own") {
@@ -680,8 +685,8 @@ func TestProjectDirInsideAnotherRepositoryIsRefused(t *testing.T) {
 	writeFile(t, filepath.Join(work, ".sdd", "config.local.yaml"), "project_dir: ../mono/sub\n")
 
 	_, err := runAppErr(t, work,
-		"new", "signal", "tactical", "A project inside another repository must be refused.",
-		"--confidence", "high", "--skip-preflight", "--skip-grounding", "--title", "Test title", "--summary", "Refused capture.",
+		"new", "signal", "tactical", "# Project inside another repository\n\nA project inside another repository must be refused.",
+		"--confidence", "high", "--skip-preflight", "--skip-grounding", "--summary", "Refused capture.",
 	)
 
 	if err == nil || !strings.Contains(err.Error(), "lies inside the repository") {
@@ -711,8 +716,8 @@ func TestPointedCaptureUnderAnInheritedGitDir(t *testing.T) {
 			t.Setenv("GIT_DIR", tc.gitDir(work))
 
 			_, err := runAppErr(t, work,
-				"new", "signal", "tactical", "A capture from a git hook lands in the project.",
-				"--confidence", "high", "--skip-preflight", "--skip-grounding", "--title", "Test title", "--summary", "Capture under GIT_DIR.",
+				"new", "signal", "tactical", "# Capture from a git hook\n\nA capture from a git hook lands in the project.",
+				"--confidence", "high", "--skip-preflight", "--skip-grounding", "--summary", "Capture under GIT_DIR.",
 			)
 			if unsetErr := os.Unsetenv("GIT_DIR"); unsetErr != nil {
 				t.Fatal(unsetErr)
@@ -742,8 +747,8 @@ func TestProjectDirOutsideAnyRepositoryIsRefused(t *testing.T) {
 	writeFile(t, filepath.Join(work, ".sdd", "config.local.yaml"), "project_dir: ../loose\n")
 
 	_, err := runAppErr(t, work,
-		"new", "signal", "tactical", "A project outside any repository must be refused.",
-		"--confidence", "high", "--skip-preflight", "--skip-grounding", "--title", "Test title", "--summary", "Refused capture.",
+		"new", "signal", "tactical", "# Project outside any repository\n\nA project outside any repository must be refused.",
+		"--confidence", "high", "--skip-preflight", "--skip-grounding", "--summary", "Refused capture.",
 	)
 
 	if err == nil || !strings.Contains(err.Error(), "outside any repository") {
@@ -777,8 +782,8 @@ func TestProjectDirContainingTheWorkRepositoryIsRefused(t *testing.T) {
 			writeFile(t, filepath.Join(work, ".sdd", "config.local.yaml"), "project_dir: ..\n")
 
 			_, err := runAppErr(t, work,
-				"new", "signal", "tactical", "A project holding its work repository must be refused.",
-				"--confidence", "high", "--skip-preflight", "--skip-grounding", "--title", "Test title", "--summary", "Refused capture.",
+				"new", "signal", "tactical", "# Project holding its work repository\n\nA project holding its work repository must be refused.",
+				"--confidence", "high", "--skip-preflight", "--skip-grounding", "--summary", "Refused capture.",
 			)
 
 			if err == nil || !strings.Contains(err.Error(), "contains the work repository") {

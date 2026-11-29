@@ -22,8 +22,9 @@ func TestNewActorRecordsTheActorKind(t *testing.T) {
 		"new", "signal", "process", "--kind", "actor",
 		"--canonical", "Claude", "--actor-kind", "machine",
 		"--confidence", "high", "--skip-preflight", "--skip-grounding",
-		"--title", "Test title", "--summary", "An assistant participating in the project.",
-		"Claude is an assistant working on this project; the decision behind its proposals belongs to a human participant.",
+		"--summary", "An assistant participating in the project.",
+		"# Claude as a project assistant\n\n"+
+			"Claude is an assistant working on this project; the decision behind its proposals belongs to a human participant.",
 	)
 
 	entries := graphEntries(t, filepath.Join(project, ".sdd", "graph"))

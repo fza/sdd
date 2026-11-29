@@ -286,9 +286,13 @@ func (w *WorkflowSession) registerWorkflowQueries(registry *engine.Registry) err
 		Doc:       engine.FuncDoc{Name: "generatedSummary", Doc: "The stored summary of the entry named by the store's entryId, for fidelity review.", Reads: []string{"entryId"}},
 		ServeSafe: true,
 		Fn: func(ctx *engine.Context, _ map[string]any) (any, error) {
-			entry, err := writtenEntry(ctx, "generatedSummary")
-			if err != nil {
-				return nil, err
+			id, ok := workflowStoreString(ctx.Store, "entryId")
+			if !ok {
+				return nil, fmt.Errorf("generatedSummary: entryId is not set — the write gate has not created an entry")
+			}
+			entry, ok := ctx.Graph.ByID[id]
+			if !ok {
+				return nil, fmt.Errorf("generatedSummary: entry %s not found", id)
 			}
 			return entry.Summary, nil
 		},
@@ -296,39 +300,59 @@ func (w *WorkflowSession) registerWorkflowQueries(registry *engine.Registry) err
 		return err
 	}
 	if err := registry.RegisterQuery(engine.Query{
-		Doc:       engine.FuncDoc{Name: "generatedTitle", Doc: "The stored title of the entry named by the store's entryId, for fidelity review.", Reads: []string{"entryId"}},
+		Doc:       engine.FuncDoc{Name: "titleRule", Doc: "The guidance every entry title follows, for an agent writing a body's title heading."},
 		ServeSafe: true,
-		Fn: func(ctx *engine.Context, _ map[string]any) (any, error) {
-			entry, err := writtenEntry(ctx, "generatedTitle")
-			if err != nil {
-				return nil, err
-			}
-			return entry.Title, nil
+		Fn: func(_ *engine.Context, _ map[string]any) (any, error) {
+			return model.TitleRule, nil
 		},
 	}); err != nil {
 		return err
 	}
 	return registry.RegisterQuery(engine.Query{
-		Doc:       engine.FuncDoc{Name: "titleRule", Doc: "The guidance every entry title follows, for an agent writing a title."},
-		ServeSafe: true,
-		Fn: func(_ *engine.Context, _ map[string]any) (any, error) {
-			return model.TitleRule, nil
+		Doc: engine.FuncDoc{
+			Name:  "nearestTitles",
+			Doc:   "While the body's title heading repeats another entry's title: the titles of the entries nearest the drafted body by meaning, one `- ` line each, for a new heading to stand apart from, or one `nearest titles unavailable: <error>` line when the search fails. Empty otherwise and without search by meaning.",
+			Reads: []string{"body", "refs", "closes", "supersedes"},
 		},
+		ServeSafe: true,
+		Bound:     engine.QueryBound{Part: serveview.PartText, Cap: serveview.Cap{MaxBytes: nearestTitlesMaxBytes}},
+		Fn:        w.nearestTitles,
 	})
 }
 
-// writtenEntry is the entry the write gate created, named by the store's
-// entryId.
-func writtenEntry(ctx *engine.Context, fn string) (*model.Entry, error) {
-	id, ok := workflowStoreString(ctx.Store, "entryId")
-	if !ok {
-		return nil, fmt.Errorf("%s: entryId is not set — the write gate has not created an entry", fn)
+// nearestTitlesMaxBytes holds model.SimilarTitleCount titles at
+// model.TitleMaxLength runes of up to four bytes, each on a `- ` line.
+const nearestTitlesMaxBytes = model.SimilarTitleCount * (model.TitleMaxLength*4 + 3)
+
+func (w *WorkflowSession) nearestTitles(ctx *engine.Context, _ map[string]any) (any, error) {
+	draft := w.draftFromStore(ctx.Store)
+	repeat := &model.EntryConstruction{Body: draft.Body}
+	if len(repeat.RepeatedTitleFindings(ctx.Graph)) == 0 {
+		return "", nil
 	}
-	entry, ok := ctx.Graph.ByID[id]
-	if !ok {
-		return nil, fmt.Errorf("%s: entry %s not found", fn, id)
+	entry := &model.Entry{Content: draft.Body, Closes: draft.Closes, Supersedes: draft.Supersedes}
+	for _, ref := range draft.Refs {
+		entry.Refs = append(entry.Refs, model.Ref{ID: ref.ID, Kind: model.RefKind(ref.Kind)})
 	}
-	return entry, nil
+	view, err := w.graphs.viewFor(ctx.Store)
+	if err != nil {
+		return nil, err
+	}
+	titles, err := view.runtime.similarTitles(w.ctx, view.snapshot, view.runtime.options.Graph, entry)
+	if err != nil {
+		return nearestTitlesUnavailable(err), nil
+	}
+	lines := make([]string, 0, len(titles))
+	for _, title := range titles {
+		lines = append(lines, "- "+title)
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
+// nearestTitlesUnavailable is the served line naming why the nearest titles
+// are missing; the check they serve runs without them.
+func nearestTitlesUnavailable(err error) string {
+	return "nearest titles unavailable: " + err.Error()
 }
 
 func (w *WorkflowSession) registerWorkflowWrites(registry *engine.Registry) error {
@@ -387,15 +411,15 @@ func (w *WorkflowSession) registerWorkflowWrites(registry *engine.Registry) erro
 	}
 	if err := registry.RegisterCommand(engine.Command{
 		Doc: engine.FuncDoc{
-			Name: "writingGuide", Doc: "Runs the writing guide against the draft in isolation (d-cpt-20r); findings are drafting input, never a gate. Runs once per capture — a recorded run is never repeated implicitly; requestGuideRecheck clears it for an explicit re-run.",
-			Reads: []string{"body", "entryKind", "layer", "refs", "intent", "attachments", "closes", "supersedes"}, Writes: []string{"guideFindings", fieldGuideBase},
+			Name: "writingGuide", Doc: "Runs the writing guide against the draft in isolation (d-cpt-20r); findings are drafting input, never a gate. Runs once per capture — a recorded run is never repeated implicitly; requestGuideRecheck clears it for an explicit re-run. guideNearestTitlesUnavailable holds the `nearest titles unavailable: <error>` line when the search for the nearest titles failed and the guide ran without them, else empty.",
+			Reads: []string{"body", "entryKind", "layer", "refs", "intent", "attachments", "closes", "supersedes"}, Writes: []string{"guideFindings", "guideNearestTitlesUnavailable", fieldGuideBase},
 		},
 		Fn: w.runWorkflowWritingGuide,
 	}); err != nil {
 		return err
 	}
 	return registry.RegisterCommand(engine.Command{
-		Doc:              engine.FuncDoc{Name: "replaceSummary", Doc: "Writes the corrected summary, title or both onto the entry named by entryId, conditioned on the document the correction was read from.", Reads: []string{"entryId", "correctedSummary", "correctedTitle"}},
+		Doc:              engine.FuncDoc{Name: "replaceSummary", Doc: "Writes the user-supplied corrected summary onto the entry named by entryId, conditioned on the document the correction was read from.", Reads: []string{"entryId", "correctedSummary"}},
 		MutatesGraph:     true,
 		GraphIndependent: true,
 		Prepare:          w.prepareWorkflowReplaceSummary,
@@ -454,17 +478,24 @@ func (w *WorkflowSession) runWorkflowWritingGuide(ctx *engine.Context) error {
 			return fmt.Errorf("writingGuide: %s is not set", field)
 		}
 	}
-	findings, err := w.app.WritingGuideCheck(w.ctx, w.identity, w.instanceProject(ctx.Instance), w.draftFromStore(ctx.Store))
+	result, err := w.app.WritingGuideCheck(w.ctx, w.identity, w.instanceProject(ctx.Instance), w.draftFromStore(ctx.Store))
 	if errors.Is(err, secrets.ErrCredential) {
-		findings = []GuideFinding{{Reasoning: err.Error(), Axis: credentialFinding, Quote: secrets.RefusedPassage(err), Repair: "remove the credential from the draft", Severity: string(query.GuideSubstantive)}}
+		result = &WritingGuideResult{Findings: []GuideFinding{{Reasoning: err.Error(), Axis: credentialFinding, Quote: secrets.RefusedPassage(err), Repair: "remove the credential from the draft", Severity: string(query.GuideSubstantive)}}}
 	} else if err != nil {
 		return fmt.Errorf("writingGuide: %w", err)
 	}
-	guideFindings := make([]query.GuideFinding, 0, len(findings))
-	for _, f := range findings {
+	guideFindings := make([]query.GuideFinding, 0, len(result.Findings))
+	for _, f := range result.Findings {
 		guideFindings = append(guideFindings, query.GuideFinding{Reasoning: f.Reasoning, Axis: f.Axis, Quote: f.Quote, Repair: f.Repair, Severity: query.GuideSeverity(f.Severity)})
 	}
 	if err := ctx.Store.WriteEngine("guideFindings", guideFindings); err != nil {
+		return fmt.Errorf("writingGuide: %w", err)
+	}
+	var unavailable string
+	if result.NearestTitlesErr != nil {
+		unavailable = nearestTitlesUnavailable(result.NearestTitlesErr)
+	}
+	if err := ctx.Store.WriteEngine("guideNearestTitlesUnavailable", unavailable); err != nil {
 		return fmt.Errorf("writingGuide: %w", err)
 	}
 	return writeGuideBase(ctx.Store)

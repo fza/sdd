@@ -100,7 +100,7 @@ func (r *ProjectRuntime) similarTitles(ctx context.Context, snapshot *Snapshot, 
 	}
 	result, err := r.vectorSearch(ctx, snapshot, attachments, request)
 	if err != nil {
-		return nil, fmt.Errorf("searching titles similar to %s: %w", entry.ID, err)
+		return nil, fmt.Errorf("searching titles similar to the draft: %w", err)
 	}
 	return result.Titles(), nil
 }

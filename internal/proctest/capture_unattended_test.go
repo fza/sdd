@@ -30,7 +30,7 @@ func blockedAutonomousCapture(t *testing.T, connID string) (*proctest.World, *pr
 // second block parks at.
 func parkAfterSecondBlock(t *testing.T, session *proctest.Session, instance string) *sdd.WorkflowServe {
 	t.Helper()
-	serve := session.Decide(t, instance, "reviseOrOverride", "revise", map[string]any{"body": "A tactical gap: the fixture observes something twice."}, "fold in the finding")
+	serve := session.Decide(t, instance, "reviseOrOverride", "revise", map[string]any{"body": titledBody("A tactical gap: the fixture observes something twice.")}, "fold in the finding")
 	proctest.RequireStep(t, serve, "playback")
 	return session.Decide(t, instance, "playback", "confirm", nil, "the revision holds")
 }

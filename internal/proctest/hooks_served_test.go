@@ -41,7 +41,7 @@ func TestHooks_AssembleMediumFindingIsServed(t *testing.T) {
 	}
 
 	scripted.Scripts["lint"] = proctest.HookScript{Output: `{"findings": [{"severity": "low", "category": "prose-lint", "observation": "another finding"}]}`}
-	serve = session.Answer(t, instance, "playback", "adjust", map[string]any{"body": "A tactical gap: the fixture observes something, adjusted."}, "adjust it")
+	serve = session.Answer(t, instance, "playback", "adjust", map[string]any{"body": titledBody("A tactical gap: the fixture observes something, adjusted.")}, "adjust it")
 	proctest.RequireStep(t, serve, "assembleHookReview")
 	if !strings.Contains(serve.Instructions, "another finding") {
 		t.Errorf("findings the agent has not weighed yet should be served again, served %q", serve.Instructions)
@@ -124,7 +124,7 @@ func TestHooks_GuideMediumFindingOnARevisedDraftIsServed(t *testing.T) {
 	session.Report(t, instance, captureDraft())
 	serve = session.Answer(t, instance, "playback", "confirm", nil, "capture it")
 	requireServedHookFinding(t, serve, "guideReview")
-	serve = session.Answer(t, instance, "guideReview", "revise", map[string]any{"body": "A tactical gap: the fixture observes something, revised."}, "")
+	serve = session.Answer(t, instance, "guideReview", "revise", map[string]any{"body": titledBody("A tactical gap: the fixture observes something, revised.")}, "")
 	proctest.RequireStep(t, serve, "assembleHookReview")
 	if !strings.Contains(serve.Instructions, "the revision repeats itself") {
 		t.Errorf("the hook's finding on the revised draft should be served, served %q", serve.Instructions)

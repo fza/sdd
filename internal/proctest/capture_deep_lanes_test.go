@@ -170,7 +170,7 @@ func TestCaptureDeep_TheReadingsScoresAreNotPaidAgain(t *testing.T) {
 		proctest.WithRelevance(laneLedger(t, true)), proctest.WithPrefilter(sdd.Prefilter{Scorer: scorer, Judge: laneJudge}))
 	serve := session.Start(t, "capture", nil)
 	instance := serve.Instance
-	session.Report(t, instance, map[string]any{"body": deepBody, "entryKind": "gap", "topics": []any{"cli/ux"}})
+	session.Report(t, instance, map[string]any{"body": titledBody(deepBody), "entryKind": "gap", "topics": []any{"cli/ux"}})
 	session.Gather(t, instance)
 	paid := len(scorer.Scored())
 	if paid == 0 {

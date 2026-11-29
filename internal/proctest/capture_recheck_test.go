@@ -57,7 +57,9 @@ func TestCaptureRecheck_StrainHoldsDraftsCitingOneSideUntilHealed(t *testing.T) 
 	serve = session.Start(t, "capture", nil)
 	instance = serve.Instance
 	session.Gather(t, instance)
-	serve = session.Report(t, instance, captureDraft())
+	later := captureDraft()
+	later["body"] = secondCaptureBody
+	serve = session.Report(t, instance, later)
 	proctest.RequireStep(t, serve, "assemble")
 	requireDiagnostics(t, serve, "cites "+captureRefID, "stays unhealed", stored[0].ID, "heal it by citing both")
 

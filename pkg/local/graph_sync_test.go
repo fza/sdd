@@ -78,13 +78,13 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 
 func summaryRunner() pkgllm.Runner {
 	return pkgllm.RunnerFunc(func(context.Context, pkgllm.Request) (pkgllm.Result, error) {
-		return pkgllm.Result{Text: "Rendered summary."}, nil
+		return pkgllm.Result{Text: `{"summary": "Rendered summary."}`}, nil
 	})
 }
 
 func captureDraft(binding sdd.SessionBinding, entryID string) sdd.EntryDraft {
 	return sdd.EntryDraft{
-		Kind: "gap", Layer: "tactical", Confidence: "high", Body: "Engine capture under sync.",
+		Kind: "gap", Layer: "tactical", Confidence: "high", Body: "# Engine capture under sync\n\nEngine capture under sync.",
 		EntryID: entryID, Publication: sdd.PublicationKey{Session: binding.SessionID, Sequence: 1, Discriminator: "new-entry"},
 	}
 }
