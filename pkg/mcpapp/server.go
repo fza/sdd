@@ -51,8 +51,9 @@ type Options struct {
 	// call fails or is refused, and the call runs under the context it
 	// returns, its own when that is nil.
 	BeforeCall func(ctx context.Context, session string) (call context.Context, notices Notices, err error)
-	// Updates, when set, supplies the notice of a newer SDD release that the
-	// framing and the info tool carry.
+	// Updates, when set, supplies the notice of a newer SDD release: the
+	// framing carries each notice once per server, the info tool on every
+	// call.
 	Updates UpdateNotifier
 }
 
@@ -74,7 +75,7 @@ type toolSet struct {
 	// mcpOutputTokens is Options.MCPOutputTokens.
 	mcpOutputTokens int
 	before          func(context.Context, string) (context.Context, Notices, error)
-	updates         UpdateNotifier
+	updates         *updateGate
 	// sessions caches loaded sessions by ID. The transport holds no state
 	// about a dialogue: nothing is keyed to a connection, and no connection
 	// event acts on a session (d-cpt-aen).
@@ -97,7 +98,7 @@ func newToolSet(opts Options) (*toolSet, error) {
 		outputSchema:    opts.OutputSchema,
 		mcpOutputTokens: opts.MCPOutputTokens,
 		before:          opts.BeforeCall,
-		updates:         opts.Updates,
+		updates:         &updateGate{notifier: opts.Updates},
 		sessions:        newSessionCache(),
 	}, nil
 }
