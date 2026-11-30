@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"time"
 
 	"github.com/networkteam/slogutils"
 
@@ -66,7 +68,9 @@ func (h *Handler) RewriteEntry(ctx context.Context, cmd *command.RewriteEntryCmd
 	// Inbound reference walk: every entry that refs/closes/supersedes the
 	// target will have that pointer rewritten to newID. Graph.Downstream
 	// provides this directly — see d-cpt-e7i plan "inbound-reference finder".
-	inbound := graph.Downstream(resolvedID)
+	// Dry run and real run report the same set: the entries whose file changes.
+	now := h.now()
+	inbound := inboundRewrites(graph.Downstream(resolvedID), resolvedID, newID, now)
 	inboundIDs := make([]string, 0, len(inbound))
 	for _, e := range inbound {
 		inboundIDs = append(inboundIDs, e.ID)
@@ -94,7 +98,6 @@ func (h *Handler) RewriteEntry(ctx context.Context, cmd *command.RewriteEntryCmd
 	rewritten.Type = cmd.NewType
 	rewritten.Kind = cmd.NewKind
 	rewritten.Summary = ""
-	now := h.now()
 	rewritten.MarkUpdated(now)
 
 	oldRelPath, err := model.IDToRelPath(resolvedID)
@@ -148,28 +151,17 @@ func (h *Handler) RewriteEntry(ctx context.Context, cmd *command.RewriteEntryCmd
 	}
 	commitPaths = append(commitPaths, newFilePath)
 
-	// Rewrite inbound references on every dependent entry.
-	var inboundUpdated []string
 	for _, e := range inbound {
-		before := model.FormatEntryFile(e)
-		rewriteRefs(e, resolvedID, newID)
-		if !e.MarkUpdatedIfChanged(before, now) {
-			continue
-		}
 		relPath, err := model.IDToRelPath(e.ID)
 		if err != nil {
 			return fmt.Errorf("computing path for inbound %s: %w", e.ID, err)
 		}
 		inboundPath := filepath.Join(h.graphDir, relPath)
-		// Invalidate the summary — the references it was computed from have changed.
-		e.Summary = ""
 		if err := os.WriteFile(inboundPath, []byte(model.FormatEntryFile(e)), 0644); err != nil {
 			return fmt.Errorf("writing inbound %s: %w", inboundPath, err)
 		}
 		commitPaths = append(commitPaths, inboundPath)
-		inboundUpdated = append(inboundUpdated, e.ID)
 	}
-	sort.Strings(inboundUpdated)
 
 	if !cmd.NoCommit && h.committer != nil {
 		msg := cmd.Message
@@ -182,9 +174,31 @@ func (h *Handler) RewriteEntry(ctx context.Context, cmd *command.RewriteEntryCmd
 	}
 
 	if cmd.OnRewritten != nil {
-		cmd.OnRewritten(resolvedID, newID, inboundUpdated)
+		cmd.OnRewritten(resolvedID, newID, inboundIDs)
 	}
 	return nil
+}
+
+// inboundRewrites returns copies of the inbound entries whose file changes
+// when their pointers to oldID move to newID, stamped at now and with the
+// summary computed from the old references cleared.
+func inboundRewrites(inbound []*model.Entry, oldID, newID string, now time.Time) []*model.Entry {
+	var changed []*model.Entry
+	for _, e := range inbound {
+		before := model.FormatEntryFile(e)
+		rewritten := *e
+		rewritten.Refs = slices.Clone(e.Refs)
+		rewritten.Closes = slices.Clone(e.Closes)
+		rewritten.Supersedes = slices.Clone(e.Supersedes)
+		rewritten.Approves = slices.Clone(e.Approves)
+		rewriteRefs(&rewritten, oldID, newID)
+		if !rewritten.MarkUpdatedIfChanged(before, now) {
+			continue
+		}
+		rewritten.Summary = ""
+		changed = append(changed, &rewritten)
+	}
+	return changed
 }
 
 // rewriteRefs replaces every occurrence of oldID with newID across the entry's
