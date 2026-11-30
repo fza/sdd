@@ -162,3 +162,17 @@ func TestPlaybackCheck_BeforeFollowsTheDialogueAndTheVerifier(t *testing.T) {
 		})
 	}
 }
+
+func TestLongestPlaybackCheckLineHoldsTheLongestServedLine(t *testing.T) {
+	longest := model.LongestPlaybackCheckLine()
+	for _, kind := range append(model.SignalKindValues(), model.DecisionKindValues()...) {
+		for _, mode := range model.VerifyMode("").AllowedValues() {
+			for _, dialogue := range model.DialogueModes() {
+				reServed := model.PlaybackCheck{Kind: kind, Mode: model.VerifyMode(mode), DeepElsewhere: true, SkipWeighed: true, Current: true, Dialogue: dialogue}
+				if got := len(reServed.Line()); got > longest {
+					t.Errorf("a re-served %s %s line under %s is %d bytes, beyond the %d-byte bound", dialogue, kind, mode, got, longest)
+				}
+			}
+		}
+	}
+}

@@ -196,23 +196,6 @@ func (w *WorkflowSession) verifierMode(ctx *engine.Context) (model.VerifierMode,
 	return policy.Mode, err
 }
 
-// longestPlaybackCheck is the byte length of the longest line playbackCheck
-// can serve.
-func longestPlaybackCheck() int {
-	longest := 0
-	for _, kind := range append(model.SignalKindValues(), model.DecisionKindValues()...) {
-		for _, mode := range model.VerifyMode("").AllowedValues() {
-			for _, dialogue := range model.DialogueModes() {
-				for flags := range 8 {
-					check := model.PlaybackCheck{Kind: kind, Mode: model.VerifyMode(mode), DeepElsewhere: flags&1 != 0, SkipWeighed: flags&2 != 0, Current: flags&4 != 0, Dialogue: dialogue}
-					longest = max(longest, len(check.Line()))
-				}
-			}
-		}
-	}
-	return longest
-}
-
 // playbackCheck is the check the capture's draft gets, as its playback names
 // it.
 func (w *WorkflowSession) playbackCheck(ctx *engine.Context) (model.PlaybackCheck, error) {
@@ -291,7 +274,7 @@ func (w *WorkflowSession) registerWorkflowTiming(registry *engine.Registry) erro
 			Reads: append(slices.Clone(captureDraftFields), fieldDeepVerdict),
 		},
 		ServeSafe: true,
-		Bound:     engine.QueryBound{Part: serveview.PartText, Cap: serveview.Cap{MaxBytes: longestPlaybackCheck()}},
+		Bound:     engine.QueryBound{Part: serveview.PartText, Cap: serveview.Cap{MaxBytes: model.LongestPlaybackCheckLine()}},
 		Fn: func(ctx *engine.Context, _ map[string]any) (any, error) {
 			check, err := w.playbackCheck(ctx)
 			if err != nil {

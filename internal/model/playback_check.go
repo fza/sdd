@@ -73,3 +73,24 @@ func (c PlaybackCheck) steps() string {
 	}
 	return "off (pre-flight against the referenced entries only)"
 }
+
+// LongestPlaybackCheckLine is the byte length of the longest line a
+// PlaybackCheck can render, over every kind, mode, dialogue mode and flag.
+func LongestPlaybackCheckLine() int {
+	longest := 0
+	for _, kind := range append(SignalKindValues(), DecisionKindValues()...) {
+		for _, mode := range VerifyMode("").AllowedValues() {
+			for _, dialogue := range DialogueModes() {
+				for _, deepElsewhere := range []bool{false, true} {
+					for _, skipWeighed := range []bool{false, true} {
+						for _, current := range []bool{false, true} {
+							check := PlaybackCheck{Kind: kind, Mode: VerifyMode(mode), DeepElsewhere: deepElsewhere, SkipWeighed: skipWeighed, Current: current, Dialogue: dialogue}
+							longest = max(longest, len(check.Line()))
+						}
+					}
+				}
+			}
+		}
+	}
+	return longest
+}
