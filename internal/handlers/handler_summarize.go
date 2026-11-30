@@ -208,32 +208,35 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) erro
 			// Apply the answer under write lock, then format and write file
 			// under read lock so FormatFrontmatter sees a consistent entry.
 			graphMu.Lock()
+			before := model.FormatEntryFile(entry)
 			if writeTitle {
 				entry.Title = result.Title
 			}
 			if writeSummary {
 				entry.Summary = result.Summary
 			}
-			entry.MarkUpdated(h.now())
+			changed := entry.MarkUpdatedIfChanged(before, h.now())
 			graphMu.Unlock()
 
-			relPath, err := model.IDToRelPath(entry.ID)
-			if err != nil {
-				return fmt.Errorf("computing path for %s: %w", entry.ID, err)
+			if changed {
+				relPath, err := model.IDToRelPath(entry.ID)
+				if err != nil {
+					return fmt.Errorf("computing path for %s: %w", entry.ID, err)
+				}
+				filePath := filepath.Join(h.graphDir, relPath)
+
+				graphMu.RLock()
+				fileContent := model.FormatEntryFile(entry)
+				graphMu.RUnlock()
+
+				if err := os.WriteFile(filePath, []byte(fileContent), 0644); err != nil {
+					return fmt.Errorf("writing %s: %w", filePath, err)
+				}
+
+				pathsMu.Lock()
+				commitPaths = append(commitPaths, filePath)
+				pathsMu.Unlock()
 			}
-			filePath := filepath.Join(h.graphDir, relPath)
-
-			graphMu.RLock()
-			fileContent := model.FormatFrontmatter(entry) + "\n" + entry.Content + "\n"
-			graphMu.RUnlock()
-
-			if err := os.WriteFile(filePath, []byte(fileContent), 0644); err != nil {
-				return fmt.Errorf("writing %s: %w", filePath, err)
-			}
-
-			pathsMu.Lock()
-			commitPaths = append(commitPaths, filePath)
-			pathsMu.Unlock()
 
 			switch {
 			case !writeSummary && cmd.OnTitled != nil:
@@ -281,6 +284,7 @@ func (h *Handler) summarizeExplicit(ctx context.Context, graph *model.Graph, idA
 		return fmt.Errorf("%s is an embedded base entry — its summary ships with the binary and cannot be replaced here", id)
 	}
 
+	before := model.FormatEntryFile(entry)
 	if cmd.ExplicitText != nil {
 		summary := strings.TrimSpace(*cmd.ExplicitText)
 		if summary == "" {
@@ -306,26 +310,25 @@ func (h *Handler) summarizeExplicit(ctx context.Context, graph *model.Graph, idA
 		}
 		entry.Title = title
 	}
-	entry.MarkUpdated(h.now())
-
-	relPath, err := model.IDToRelPath(entry.ID)
-	if err != nil {
-		return fmt.Errorf("computing path for %s: %w", entry.ID, err)
-	}
-	filePath := filepath.Join(h.graphDir, relPath)
-
-	fileContent := model.FormatFrontmatter(entry) + "\n" + entry.Content + "\n"
-	if err := os.WriteFile(filePath, []byte(fileContent), 0644); err != nil {
-		return fmt.Errorf("writing %s: %w", filePath, err)
-	}
-
-	if h.committer != nil {
-		msg := fmt.Sprintf("sdd: summarize %s (manual)", entry.ID)
-		if err := h.committer.Commit(msg, filePath); err != nil {
-			return commitFailure(err, msg, []string{filePath})
+	if entry.MarkUpdatedIfChanged(before, h.now()) {
+		relPath, err := model.IDToRelPath(entry.ID)
+		if err != nil {
+			return fmt.Errorf("computing path for %s: %w", entry.ID, err)
 		}
-		if err := h.afterGraphCommit(ctx, msg); err != nil {
-			return err
+		filePath := filepath.Join(h.graphDir, relPath)
+
+		if err := os.WriteFile(filePath, []byte(model.FormatEntryFile(entry)), 0644); err != nil {
+			return fmt.Errorf("writing %s: %w", filePath, err)
+		}
+
+		if h.committer != nil {
+			msg := fmt.Sprintf("sdd: summarize %s (manual)", entry.ID)
+			if err := h.committer.Commit(msg, filePath); err != nil {
+				return commitFailure(err, msg, []string{filePath})
+			}
+			if err := h.afterGraphCommit(ctx, msg); err != nil {
+				return err
+			}
 		}
 	}
 

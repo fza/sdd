@@ -149,9 +149,11 @@ func (h *Handler) RewriteEntry(ctx context.Context, cmd *command.RewriteEntryCmd
 	commitPaths = append(commitPaths, newFilePath)
 
 	// Rewrite inbound references on every dependent entry.
+	var inboundUpdated []string
 	for _, e := range inbound {
-		changed := rewriteRefs(e, resolvedID, newID)
-		if !changed {
+		before := model.FormatEntryFile(e)
+		rewriteRefs(e, resolvedID, newID)
+		if !e.MarkUpdatedIfChanged(before, now) {
 			continue
 		}
 		relPath, err := model.IDToRelPath(e.ID)
@@ -161,13 +163,13 @@ func (h *Handler) RewriteEntry(ctx context.Context, cmd *command.RewriteEntryCmd
 		inboundPath := filepath.Join(h.graphDir, relPath)
 		// Invalidate the summary — the references it was computed from have changed.
 		e.Summary = ""
-		e.MarkUpdated(now)
-		content := model.FormatFrontmatter(e) + "\n" + e.Content + "\n"
-		if err := os.WriteFile(inboundPath, []byte(content), 0644); err != nil {
+		if err := os.WriteFile(inboundPath, []byte(model.FormatEntryFile(e)), 0644); err != nil {
 			return fmt.Errorf("writing inbound %s: %w", inboundPath, err)
 		}
 		commitPaths = append(commitPaths, inboundPath)
+		inboundUpdated = append(inboundUpdated, e.ID)
 	}
+	sort.Strings(inboundUpdated)
 
 	if !cmd.NoCommit && h.committer != nil {
 		msg := cmd.Message
@@ -180,32 +182,27 @@ func (h *Handler) RewriteEntry(ctx context.Context, cmd *command.RewriteEntryCmd
 	}
 
 	if cmd.OnRewritten != nil {
-		cmd.OnRewritten(resolvedID, newID, inboundIDs)
+		cmd.OnRewritten(resolvedID, newID, inboundUpdated)
 	}
 	return nil
 }
 
 // rewriteRefs replaces every occurrence of oldID with newID across the entry's
-// refs, closes, and supersedes fields. Returns true if any field was mutated.
-func rewriteRefs(e *model.Entry, oldID, newID string) bool {
-	changed := false
+// refs, closes, and supersedes fields.
+func rewriteRefs(e *model.Entry, oldID, newID string) {
 	for i, ref := range e.Refs {
 		if ref.ID == oldID {
 			e.Refs[i].ID = newID
-			changed = true
 		}
 	}
 	for i, id := range e.Closes {
 		if id == oldID {
 			e.Closes[i] = newID
-			changed = true
 		}
 	}
 	for i, id := range e.Supersedes {
 		if id == oldID {
 			e.Supersedes[i] = newID
-			changed = true
 		}
 	}
-	return changed
 }
