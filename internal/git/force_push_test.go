@@ -49,7 +49,7 @@ func forcePushedClone(t *testing.T) (dir, previous, rewritten string) {
 	}
 	previous = remote.Head(t)
 
-	writeFile(t, dir, entryPath, test.MergeEntryFixture(t, "summary-b.md"))
+	writeFile(t, dir, entryPath, test.MergeEntryFixture(t, "summary-b-updated-later.md"))
 	writeFile(t, dir, goneEntry, test.MergeEntryFixture(t, "summary-b.md"))
 	err = repo.Commit("sdd: summarize", entryPath, goneEntry)
 	if err != nil {
@@ -97,6 +97,9 @@ func TestCloneFollowsAForcePush(t *testing.T) {
 	surviving := readFile(t, dir, entryPath)
 	if !strings.Contains(surviving, "summary: B summary, sorting second.\n") || !strings.Contains(surviving, "rewritten.") {
 		t.Errorf("sdd's summary change should be re-derived onto the rewritten entry:\n%s", surviving)
+	}
+	if !strings.Contains(surviving, "\nupdated: 2026-11-30T12:00:00Z\n") {
+		t.Errorf("sdd's updated stamp should carry onto the rewritten entry:\n%s", surviving)
 	}
 	for _, dropped := range []string{goneEntry, pushedEntry, test.ForcePushPlain, handEntry} {
 		_, statErr := os.Stat(filepath.Join(dir, filepath.FromSlash(dropped)))
