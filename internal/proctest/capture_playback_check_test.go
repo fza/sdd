@@ -1,0 +1,61 @@
+// A capture's playback names the draft's final check: the mode its kind is
+// checked at, and whether it ran before the playback or runs after the
+// confirm.
+package proctest_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/networkteam/sdd/internal/model"
+	"github.com/networkteam/sdd/internal/proctest"
+	sdd "github.com/networkteam/sdd/pkg/application"
+)
+
+func doneDraft() map[string]any {
+	return map[string]any{
+		"body":        "The fixture directive was carried out; this records the work as done.",
+		"entryKind":   "done",
+		"layer":       "tactical",
+		"refs":        []any{map[string]any{"id": captureRefID, "kind": "builds-on", "desc": "carries it out"}},
+		"topics":      []any{"cli/ux"},
+		"confidence":  "medium",
+		"widenReport": "searched from three angles, inspected d-tac-ref",
+		"verdicts":    []any{map[string]any{"ids": []any{captureRef2ID}, "code": model.VerdictCovered}},
+	}
+}
+
+// reportDone gathers and reports the done draft, returning the serve that
+// follows.
+func reportDone(t *testing.T, session *proctest.Session) *sdd.WorkflowServe {
+	t.Helper()
+	serve := session.Start(t, "capture", nil)
+	session.Gather(t, serve.Instance, captureRef2ID)
+	return session.Report(t, serve.Instance, doneDraft())
+}
+
+func TestCapture_AGuidedPlaybackNamesTheChecksAfterTheConfirm(t *testing.T) {
+	policy := sdd.VerifierPolicy{Mode: "deep", Kinds: map[string]string{"done": "prose", "directive": "deep"}}
+	_, session := newCaptureWorld(t, "check-line-guided", proctest.WithGroundingEnforced(), proctest.WithVerifier(policy, 200000, 4096))
+	serve := reportDone(t, session)
+	proctest.RequireStep(t, serve, "playback")
+	const line = "Check for this done: prose (grounding, then pre-flight), after the user confirms; no deep reading for this kind. Show this line to the user under the draft."
+	if !strings.Contains(serve.Instructions, line) {
+		t.Fatalf("a guided playback should name the done's prose check, after the confirm, without the deep reading:\n%s", serve.Instructions)
+	}
+}
+
+func TestCapture_AnAutonomousPlaybackNamesTheChecksThatRanBefore(t *testing.T) {
+	const connID = "check-line-auto"
+	_, session := newCaptureWorld(t, connID, proctest.WithGroundingEnforced(), proctest.WithVerifier(sdd.VerifierPolicy{Mode: "prose"}, 200000, 4096),
+		proctest.WithAutonomousDialogue(), clientActor(connID))
+	serve := reportDone(t, session)
+	proctest.RequireStep(t, serve, "playback")
+	const line = "Check for this done: prose (grounding, then pre-flight), ran before this playback."
+	if !strings.Contains(serve.Instructions, line) {
+		t.Fatalf("an autonomous playback should say the checks ran before it:\n%s", serve.Instructions)
+	}
+	if strings.Contains(serve.Instructions, "Show this line to") {
+		t.Errorf("in auto mode no person sees the line:\n%s", serve.Instructions)
+	}
+}

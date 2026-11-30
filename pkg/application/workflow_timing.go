@@ -195,6 +195,34 @@ func (w *WorkflowSession) verifierMode(ctx *engine.Context) (model.VerifierMode,
 	return policy.Mode, err
 }
 
+// longestPlaybackCheck is the byte length of the longest line playbackCheck
+// can serve.
+func longestPlaybackCheck() int {
+	longest := 0
+	for _, kind := range append(model.SignalKindValues(), model.DecisionKindValues()...) {
+		for _, mode := range model.VerifyMode("").AllowedValues() {
+			for _, dialogue := range model.DialogueModes() {
+				for _, flags := range [][2]bool{{false, false}, {true, false}, {false, true}, {true, true}} {
+					check := model.PlaybackCheck{Kind: kind, Mode: model.VerifyMode(mode), DeepElsewhere: flags[0], SkipWeighed: flags[1], Dialogue: dialogue}
+					longest = max(longest, len(check.Line()))
+				}
+			}
+		}
+	}
+	return longest
+}
+
+// playbackCheck is the check the capture's draft gets, as its playback names
+// it.
+func (w *WorkflowSession) playbackCheck(ctx *engine.Context) (model.PlaybackCheck, error) {
+	runtime, err := w.targetRuntime(w.instanceProject(ctx.Instance), AccessRead)
+	if err != nil {
+		return model.PlaybackCheck{}, err
+	}
+	kind, _ := workflowStoreString(ctx.Store, "entryKind")
+	return runtime.playbackCheck(kind, w.session.DialogueMode), nil
+}
+
 func (w *WorkflowSession) registerWorkflowTiming(registry *engine.Registry) error {
 	predicates := []engine.Predicate{
 		{
@@ -218,14 +246,8 @@ func (w *WorkflowSession) registerWorkflowTiming(registry *engine.Registry) erro
 		{
 			Doc: engine.FuncDoc{Name: "verifyBeforePlayback", Doc: "An autonomous capture with the verifier on, or any assisted one: every check runs before playback, since no dialogue edits follow, and the person approves only a checked draft."},
 			Fn: func(ctx *engine.Context) (bool, error) {
-				if !w.Autonomous() {
-					return false, nil
-				}
-				if w.assisted() {
-					return true, nil
-				}
-				mode, err := w.verifierMode(ctx)
-				return mode != model.VerifierOff, err
+				check, err := w.playbackCheck(ctx)
+				return check.Before(), err
 			},
 			Selector: true,
 		},
@@ -261,7 +283,26 @@ func (w *WorkflowSession) registerWorkflowTiming(registry *engine.Registry) erro
 			return err
 		}
 	}
-	err := registry.RegisterCommand(engine.Command{
+	err := registry.RegisterQuery(engine.Query{
+		Doc: engine.FuncDoc{
+			Name:  "playbackCheck",
+			Doc:   "The line naming the draft's final check: the mode its kind is checked at under verify.mode and verify.kinds, and whether it ran before the playback or runs after the confirm.",
+			Reads: []string{"entryKind"},
+		},
+		ServeSafe: true,
+		Bound:     engine.QueryBound{Part: serveview.PartText, Cap: serveview.Cap{MaxBytes: longestPlaybackCheck()}},
+		Fn: func(ctx *engine.Context, _ map[string]any) (any, error) {
+			check, err := w.playbackCheck(ctx)
+			if err != nil {
+				return "", err
+			}
+			return check.Line(), nil
+		},
+	})
+	if err != nil {
+		return err
+	}
+	err = registry.RegisterCommand(engine.Command{
 		Doc: engine.FuncDoc{
 			Name: "recordGuideRevision", Doc: "Records that the agent folded the guide's findings in: the guide step then passes through, and the revised draft is what the guide's judgment covers, and the sentences it added to the body and removed from it are recorded for playback.",
 			Reads: []string{"guideFindings", fieldGuideBase}, Writes: []string{"guideReviewed", fieldGuideBase, fieldGuideAdded},

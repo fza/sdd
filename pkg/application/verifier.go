@@ -52,6 +52,26 @@ func (r *ProjectRuntime) verifierFor(kind string) model.VerifierPolicy {
 	return policy
 }
 
+// playbackCheck is the check a draft of kind gets, as its playback names it.
+func (r *ProjectRuntime) playbackCheck(kind string, dialogue model.DialogueMode) model.PlaybackCheck {
+	policy := r.verifierFor(kind)
+	mode := model.VerifyMode(r.options.Verifier.Kinds[kind])
+	if _, named := r.options.Verifier.Kinds[kind]; !named {
+		mode = model.VerifyMode(policy.Mode)
+		if policy.Mode == model.VerifierOff && r.options.Grounding.resolved().Enforce {
+			mode = model.VerifyGrounding
+		}
+	}
+	deepElsewhere := r.verifierFor("").Mode == model.VerifierDeep
+	for other, otherMode := range r.options.Verifier.Kinds {
+		deepElsewhere = deepElsewhere || (other != kind && otherMode == string(model.VerifyDeep))
+	}
+	return model.PlaybackCheck{
+		Kind: model.Kind(kind), Mode: mode, DeepElsewhere: deepElsewhere,
+		SkipWeighed: policy.Skip == model.VerifierSkipWeighed, Dialogue: dialogue,
+	}
+}
+
 // enforcesGrounding reports whether a draft of kind owes a grounding reading.
 func (r *ProjectRuntime) enforcesGrounding(kind string) bool {
 	if mode, ok := r.options.Verifier.Kinds[kind]; ok {
