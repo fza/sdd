@@ -53,19 +53,23 @@ func ReaddsAfterForcePush(e *Entry, g *Graph) bool {
 	return true
 }
 
-// RederiveFields carries sdd's change of an entry's derived fields, from
+// rederivedKeys are the fields sdd's own rewrites change: the derived fields
+// and the updated stamp each rewrite sets.
+var rederivedKeys = slices.Concat(MergeResolvedKeys, []string{"updated"})
+
+// RederiveFields carries sdd's change of an entry's rederivedKeys, from
 // before to after, onto current, the entry as the rewritten upstream holds
 // it. A field sdd left alone keeps current's value.
 func RederiveFields(before, after, current string) string {
-	beforeFields, ok := FrontmatterFields(before, MergeResolvedKeys)
+	beforeFields, ok := FrontmatterFields(before, rederivedKeys)
 	if !ok {
 		return current
 	}
-	afterFields, ok := FrontmatterFields(after, MergeResolvedKeys)
+	afterFields, ok := FrontmatterFields(after, rederivedKeys)
 	if !ok {
 		return current
 	}
-	for _, key := range MergeResolvedKeys {
+	for _, key := range rederivedKeys {
 		if afterFields[key].sameValue(beforeFields[key]) {
 			continue
 		}

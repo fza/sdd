@@ -52,10 +52,16 @@ func TestRederiveFields(t *testing.T) {
 			want:    "---\ntype: signal\nsummary: Old summary.\ntitle: New title\n---\n\nBody.\n",
 		},
 		{
+			name:    "sdd's updated stamp lands on the rewritten entry",
+			after:   "---\ntype: signal\ntitle: Old title\nsummary: New summary.\nupdated: 2026-11-30T12:00:00Z\n---\n\nBody.\n",
+			current: "---\ntype: signal\ntitle: Old title\nsummary: Old summary.\nupdated: 2026-11-29T08:00:00Z\n---\n\nRewritten body.\n",
+			want:    "---\ntype: signal\ntitle: Old title\nsummary: New summary.\nupdated: 2026-11-30T12:00:00Z\n---\n\nRewritten body.\n",
+		},
+		{
 			name:    "fields sdd left alone keep the rewritten values",
 			after:   before + "More body.\n",
-			current: "---\ntype: signal\ntitle: Other title\nsummary: Other summary.\n---\n\nBody.\n",
-			want:    "---\ntype: signal\ntitle: Other title\nsummary: Other summary.\n---\n\nBody.\n",
+			current: "---\ntype: signal\ntitle: Other title\nsummary: Other summary.\nupdated: 2026-11-29T08:00:00Z\n---\n\nBody.\n",
+			want:    "---\ntype: signal\ntitle: Other title\nsummary: Other summary.\nupdated: 2026-11-29T08:00:00Z\n---\n\nBody.\n",
 		},
 	}
 	for _, tc := range cases {
