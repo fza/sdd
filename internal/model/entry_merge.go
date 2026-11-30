@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -97,6 +98,52 @@ func ResolveDerivedFields(versions [3]string) [3]string {
 	}
 	return versions
 }
+
+// MergeSide names one side of an entry merge.
+type MergeSide int
+
+const (
+	MergeSideNone MergeSide = iota
+	MergeSideOurs
+	MergeSideTheirs
+)
+
+// NewerMergeSide is the side whose version an entry merge left in conflict
+// keeps whole: the one sdd rewrote later by its updated key. MergeSideNone
+// when either side states no updated value that parses, or both state the
+// same time.
+func NewerMergeSide(ours, theirs string) MergeSide {
+	oursAt, ok := updatedAt(ours)
+	if !ok {
+		return MergeSideNone
+	}
+	theirsAt, ok := updatedAt(theirs)
+	if !ok {
+		return MergeSideNone
+	}
+	switch {
+	case oursAt.After(theirsAt):
+		return MergeSideOurs
+	case theirsAt.After(oursAt):
+		return MergeSideTheirs
+	default:
+		return MergeSideNone
+	}
+}
+
+func updatedAt(content string) (time.Time, bool) {
+	fields, ok := FrontmatterFields(content, []string{updatedKey})
+	if !ok {
+		return time.Time{}, false
+	}
+	at, err := ParseUpdated(fields[updatedKey].Value)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return at, true
+}
+
+const updatedKey = "updated"
 
 // ReplaceFrontmatterField swaps the lines stating key in content's
 // frontmatter for lines; empty lines remove the key. Content whose

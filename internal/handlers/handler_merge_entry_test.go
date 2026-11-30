@@ -203,3 +203,67 @@ func TestMergeEntryKeepsOneStatementOfAFieldBothSidesAdded(t *testing.T) {
 		}
 	}
 }
+
+// A conflicted merge of two versions both stamped by sdd keeps the version it
+// rewrote later, byte for byte, whichever side that is.
+func TestMergeEntryConflictKeepsTheNewerVersion(t *testing.T) {
+	tests := []struct {
+		name               string
+		base, ours, theirs string
+		want               string
+	}{
+		{name: "a body conflict, ours newer", base: "base.md", ours: "body-ours-updated-later.md", theirs: "body-theirs-updated-earlier.md", want: "body-ours-updated-later.md"},
+		{name: "a body conflict, theirs newer", base: "base.md", ours: "body-theirs-updated-earlier.md", theirs: "body-ours-updated-later.md", want: "body-ours-updated-later.md"},
+		{name: "both sides changed updated alone", base: "base-updated.md", ours: "summary-b-updated-later.md", theirs: "key-changed-updated-earlier.md", want: "summary-b-updated-later.md"},
+		{name: "both sides changed updated alone, reversed", base: "base-updated.md", ours: "key-changed-updated-earlier.md", theirs: "summary-b-updated-later.md", want: "summary-b-updated-later.md"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			merged, err := mergeEntryOver(t, tt.base, tt.ours, tt.theirs)
+			if err != nil {
+				t.Fatalf("a conflict between stamped versions should merge clean, got %v", err)
+			}
+			if merged != test.MergeEntryFixture(t, tt.want) {
+				t.Errorf("merged entry should be the newer version as git handed it over:\n%s", merged)
+			}
+		})
+	}
+}
+
+// Without two parseable, differing stamps a conflict stays a conflict.
+func TestMergeEntryConflictWithoutNewerVersionKeepsMarkers(t *testing.T) {
+	tests := []struct {
+		name         string
+		ours, theirs string
+	}{
+		{name: "no stamp on either side", ours: "body-ours.md", theirs: "body-theirs.md"},
+		{name: "no stamp on theirs", ours: "body-ours-updated-later.md", theirs: "body-theirs.md"},
+		{name: "no stamp on ours", ours: "body-ours.md", theirs: "body-theirs-updated-earlier.md"},
+		{name: "equal stamps", ours: "body-ours-updated-later.md", theirs: "body-theirs-updated-later.md"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			merged, err := mergeEntry(t, tt.ours, tt.theirs)
+			if !errors.Is(err, handlers.ErrEntryConflict) {
+				t.Fatalf("a conflict without a newer version should report a conflict, got %v", err)
+			}
+			for _, marker := range []string{"<<<<<<< ours", ">>>>>>> theirs", "Second line, ours.", "Second line, theirs."} {
+				if !strings.Contains(merged, marker) {
+					t.Errorf("merged entry should hold the conflict with both sides, missing %q:\n%s", marker, merged)
+				}
+			}
+		})
+	}
+}
+
+// A merge without conflict combines both sides as before, even when only one
+// of them is stamped later.
+func TestMergeEntryWithoutConflictIgnoresTheStamps(t *testing.T) {
+	merged, err := mergeEntryOver(t, "base-updated.md", "summary-b-updated-later.md", "body-theirs-updated-base.md")
+	if err != nil {
+		t.Fatalf("MergeEntry: %v", err)
+	}
+	if merged != test.MergeEntryFixture(t, "summary-b-updated-later-body-theirs.md") {
+		t.Errorf("merged entry should carry both sides' changes:\n%s", merged)
+	}
+}

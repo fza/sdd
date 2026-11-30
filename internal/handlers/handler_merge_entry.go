@@ -17,7 +17,8 @@ var ErrEntryConflict = errors.New("entry merge left conflict markers")
 // MergeEntry merges one graph entry file for git: title and summary resolve
 // on their own (model.ResolveMergedField), every other line merges as git's
 // text merge would. A version whose frontmatter cannot be read merges as
-// plain text throughout.
+// plain text throughout. A merge left in conflict yields instead the version
+// of the side sdd rewrote later (model.NewerMergeSide), as git handed it over.
 func (h *Handler) MergeEntry(ctx context.Context, cmd *command.MergeEntryCmd) error {
 	if h.fileMerger == nil {
 		return errors.New("merge-entry: no file merger configured")
@@ -57,7 +58,14 @@ func (h *Handler) MergeEntry(ctx context.Context, cmd *command.MergeEntryCmd) er
 	if err != nil {
 		return fmt.Errorf("reading the merge result: %w", err)
 	}
-	if !conflicted {
+	if conflicted {
+		switch model.NewerMergeSide(string(ours), string(theirs)) {
+		case model.MergeSideOurs:
+			merged, conflicted = ours, false
+		case model.MergeSideTheirs:
+			merged, conflicted = theirs, false
+		}
+	} else {
 		merged = []byte(model.DropRepeatedFrontmatterKeys(string(merged), model.MergeResolvedKeys))
 	}
 	staged := cmd.OursPath + ".sdd-merge"
