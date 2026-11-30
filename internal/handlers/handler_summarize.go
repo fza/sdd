@@ -202,6 +202,7 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) (err
 				if !titleOnly {
 					entry.Summary = result.Summary
 				}
+				entry.MarkUpdated(h.now())
 				graphMu.Unlock()
 
 				graphMu.RLock()
@@ -270,6 +271,7 @@ func (h *Handler) writeBackfilledTitle(ctx context.Context, id, filePath string,
 	if !titleOnly && current.Summary == "" {
 		current.Summary = result.Summary
 	}
+	current.MarkUpdated(h.now())
 	err = os.WriteFile(filePath, []byte(model.FormatFrontmatter(current)+"\n"+current.Content+"\n"), 0o644)
 	if err != nil {
 		return false, fmt.Errorf("writing %s: %w", filePath, err)
@@ -318,6 +320,7 @@ func (h *Handler) summarizeExplicit(ctx context.Context, graph *model.Graph, idA
 		}
 		entry.Title = title
 	}
+	entry.MarkUpdated(h.now())
 
 	relPath, err := model.IDToRelPath(entry.ID)
 	if err != nil {

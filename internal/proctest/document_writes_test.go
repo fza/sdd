@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/networkteam/sdd/internal/model"
 	"github.com/networkteam/sdd/internal/proctest"
@@ -231,4 +232,60 @@ func containsAll(haystack string, needles ...string) bool {
 		}
 	}
 	return true
+}
+
+// A summary correction rewrites an existing entry, so it stamps updated with
+// the application's clock; the capture that created the entry stamps nothing.
+func TestCapture_SummaryCorrectionStampsUpdated(t *testing.T) {
+	at := time.Date(2026, 11, 30, 11, 30, 15, 500, time.FixedZone("CET", 3600))
+	world, session := newCaptureWorld(t, "summary-stamp", proctest.WithClock(sdd.ClockFunc(func() time.Time { return at })))
+	before := entryIDsOnDisk(t, world.GraphDir)
+	serve := session.Start(t, "capture", nil)
+	instance := serve.Instance
+	session.Report(t, instance, captureDraft())
+	serve = session.Answer(t, instance, "playback", "confirm", nil, "publish the observation")
+	proctest.RequireStep(t, serve, "verifySummary")
+	entryID := writtenEntryID(t, world.GraphDir, before)
+	if updated := proctest.LoadEntry(t, world.GraphDir, entryID).Updated; !updated.IsZero() {
+		t.Fatalf("a new entry should carry no updated stamp, got %v", updated)
+	}
+
+	session.Answer(t, instance, "verifySummary", "drifted", map[string]any{"correctedSummary": "The corrected summary."}, "")
+	if updated := proctest.LoadEntry(t, world.GraphDir, entryID).Updated; !updated.Equal(at.Truncate(time.Second)) {
+		t.Fatalf("the corrected entry should carry the clock's time as updated, got %v", updated)
+	}
+}
+
+// A title correction alone rewrites the entry too, so it stamps updated.
+func TestApplication_TitleCorrectionStampsUpdated(t *testing.T) {
+	at := time.Date(2026, 11, 30, 11, 30, 15, 500, time.FixedZone("CET", 3600))
+	world, session := newCaptureWorld(t, "title-stamp", proctest.WithClock(sdd.ClockFunc(func() time.Time { return at })))
+	before := entryIDsOnDisk(t, world.GraphDir)
+	serve := session.Start(t, "capture", nil)
+	instance := serve.Instance
+	session.Report(t, instance, captureDraft())
+	serve = session.Answer(t, instance, "playback", "confirm", nil, "publish the observation")
+	proctest.RequireStep(t, serve, "verifySummary")
+	entryID := writtenEntryID(t, world.GraphDir, before)
+	rel, err := model.IDToRelPath(entryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(filepath.Join(world.GraphDir, rel))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = world.App.ReplaceSummary(t.Context(), world.Identity, "proctest", session.WF.Binding(), sdd.SummaryReplacement{
+		Publication:  sdd.PublicationKey{Session: session.ID, Sequence: 99, Discriminator: "replaceSummary:" + entryID},
+		EntryID:      entryID,
+		ExpectedBlob: sdd.GitBlobID(content),
+		Title:        "A corrected title",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated := proctest.LoadEntry(t, world.GraphDir, entryID).Updated; !updated.Equal(at.Truncate(time.Second)) {
+		t.Fatalf("the retitled entry should carry the clock's time as updated, got %v", updated)
+	}
 }

@@ -216,6 +216,9 @@ func (a *Application) ReplaceSummary(ctx context.Context, identity RequestIdenti
 		if title != "" {
 			entry.Title = title
 		}
+		if !summaryReplaced || !titleReplaced {
+			entry.MarkUpdated(a.now())
+		}
 		canonical = []byte(model.FormatFrontmatter(entry) + "\n" + entry.Content + "\n")
 	} else if !summaryReplaced || !titleReplaced {
 		return DocumentPublication{}, summaryConflict(replacement.EntryID, entry.Summary, entry.Title)
