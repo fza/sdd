@@ -12,9 +12,10 @@ import (
 )
 
 // fakeOpenAI is an OpenAI-compatible chat server (POST /v1/chat/completions)
-// that answers every call with no findings and records the model and the
-// messages each call carried.
+// that answers every call with reply, or with no findings when reply is empty,
+// and records the model and the messages each call carried.
 type fakeOpenAI struct {
+	reply string
 	mu    sync.Mutex
 	calls []openAICall
 }
@@ -44,9 +45,13 @@ func (f *fakeOpenAI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.calls = append(f.calls, openAICall{model: req.Model, messages: strings.Join(messages, "\n")})
 	f.mu.Unlock()
+	reply := f.reply
+	if reply == "" {
+		reply = `{"findings": []}`
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"choices": []any{map[string]any{"message": map[string]any{"content": `{"findings": []}`}}},
+		"choices": []any{map[string]any{"message": map[string]any{"content": reply}}},
 		"usage":   map[string]any{"prompt_tokens": 1, "completion_tokens": 1},
 	})
 }

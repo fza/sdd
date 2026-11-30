@@ -31,11 +31,14 @@ type SummarizeCmd struct {
 	// OnPlanned is called once, before any generation, with the number of
 	// entries the run will fill.
 	OnPlanned func(n int)
-	// OnSummarized is called for each entry that gets a new summary.
+	// OnSummarized is called for each entry whose new summary was written.
 	OnSummarized func(id, summary string)
-	// OnTitled is called for each entry that gets a new title while keeping
-	// its summary.
+	// OnTitled is called for each entry whose new title was written while it
+	// kept its summary.
 	OnTitled func(id, title string)
+	// OnUnchanged is called for each entry whose summary and title came out
+	// as they were, leaving its file untouched.
+	OnUnchanged func(id string)
 	// OnSkipped is called for each --all entry skipped because it already has
 	// a summary and a title.
 	OnSkipped func(id string)

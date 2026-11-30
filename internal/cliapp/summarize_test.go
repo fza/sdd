@@ -2,11 +2,13 @@ package cliapp_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -171,6 +173,71 @@ func TestSummarizeTitleNeedsOneEntry(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if result := f.run(t, tc.args...); result.err == nil || !strings.Contains(result.err.Error(), tc.want) {
 				t.Errorf("--title should need exactly one entry, got %v", result.err)
+			}
+		})
+	}
+}
+
+// sdd summarize names an entry whose summary and title came out as they were
+// unchanged, leaving its file and the history as they were; a changed one is
+// written, committed and named summarized or titled.
+func TestSummarizeNamesAnUnchangedEntryUnchanged(t *testing.T) {
+	const (
+		title        = "Filled fixture title"
+		otherSummary = "Another summary of the configured CLI read."
+	)
+	reply := func(title, summary string) string {
+		data, err := json.Marshal(map[string]string{"title": title, "summary": summary})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	tests := []struct {
+		name  string
+		reply string
+		args  []string
+		want  string
+	}{
+		{name: "named entry", reply: reply(title, appSummary), args: []string{appEntryID}, want: "unchanged"},
+		{name: "all forced", reply: reply(title, appSummary), args: []string{"--all", "--force"}, want: "unchanged"},
+		{name: "same text", args: []string{"--text", appSummary, appEntryID}, want: "unchanged"},
+		{name: "same title", args: []string{"--title", title, appEntryID}, want: "unchanged"},
+		{name: "same text and title", args: []string{"--text", appSummary, "--title", title, appEntryID}, want: "unchanged"},
+		{name: "named entry with a new summary", reply: reply(title, otherSummary), args: []string{appEntryID}, want: "summarized"},
+		{name: "other text", args: []string{"--text", otherSummary, appEntryID}, want: "summarized"},
+		{name: "other title", args: []string{"--title", "Another fixture title", appEntryID}, want: "titled"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newAppFixture(t)
+			server := httptest.NewServer(&fakeOpenAI{reply: tt.reply})
+			t.Cleanup(server.Close)
+			f.write(t, ".sdd/config.local.yaml", "participant: Local Author\nllm:\n  provider: openai\n  model: test-model\n  endpoint: "+server.URL+
+				"\n  api_keys:\n    openai: op-notarealkeyaaaaaaaaaa\n  retry:\n    max_attempts: 1\n")
+			f.write(t, appEntryRel, strings.Replace(f.read(t, appEntryRel), "summary: "+appSummary, "title: "+title+"\nsummary: "+appSummary, 1))
+			initRepo(t, f.root)
+			gitIn(t, f.root, "add", ".sdd", "decisions")
+			gitIn(t, f.root, "commit", "-q", "-m", "fixture")
+			before := f.read(t, appEntryRel)
+
+			result := f.run(t, append([]string{"summarize"}, tt.args...)...)
+			if result.err != nil {
+				t.Fatalf("sdd summarize: %v\n%s", result.err, result.stderr)
+			}
+
+			var reported []string
+			for _, line := range strings.Split(result.stderr, "\n") {
+				if word, id, ok := strings.Cut(strings.TrimSpace(line), " "); ok && id == appEntryID {
+					reported = append(reported, word)
+				}
+			}
+			if !slices.Equal(reported, []string{tt.want}) {
+				t.Errorf("the entry should be reported %s alone, got %v:\n%s", tt.want, reported, result.stderr)
+			}
+			written := f.read(t, appEntryRel) != before || headSubject(t, f.root) != "fixture"
+			if written != (tt.want != "unchanged") {
+				t.Errorf("only a changed entry should be written and committed, written %v", written)
 			}
 		})
 	}

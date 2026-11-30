@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -495,5 +496,52 @@ Same-suffix decision — triggers collision.
 	}
 	if !strings.Contains(err.Error(), "collide") {
 		t.Errorf("error = %v, want collision message", err)
+	}
+}
+
+// A dry run reports the inbound entries the real run rewrites: none when only
+// the kind changes, since the target's ID stays, every one when the type does.
+func TestRewriteDryRunReportsTheInboundUpdatesOfTheRealRun(t *testing.T) {
+	const target = "20260418-101837-s-tac-r8l"
+	tests := []struct {
+		name        string
+		newType     model.EntryType
+		newKind     model.Kind
+		wantInbound []string
+	}{
+		{name: "kind only", newType: model.TypeSignal, newKind: model.KindInsight},
+		{name: "type change", newType: model.TypeDecision, newKind: model.KindActivity, wantInbound: []string{"20260419-090000-d-cpt-inb", "20260419-090001-d-cpt-sup", "20260419-090002-d-cpt-cls"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			graphDir := t.TempDir()
+			writeEntryFile(t, graphDir, target, "---\ntype: signal\nlayer: tactical\nkind: gap\n---\n\nThe target.\n")
+			writeEntryFile(t, graphDir, "20260419-090000-d-cpt-inb", "---\ntype: decision\nlayer: conceptual\nkind: directive\nrefs:\n  - 20260418-101837-s-tac-r8l\n---\n\nRefs the target.\n")
+			writeEntryFile(t, graphDir, "20260419-090001-d-cpt-sup", "---\ntype: decision\nlayer: conceptual\nkind: directive\nsupersedes:\n  - 20260418-101837-s-tac-r8l\n---\n\nSupersedes the target.\n")
+			writeEntryFile(t, graphDir, "20260419-090002-d-cpt-cls", "---\ntype: decision\nlayer: conceptual\nkind: directive\ncloses:\n  - 20260418-101837-s-tac-r8l\n---\n\nCloses the target.\n")
+			h := stampingHandler(graphDir)
+
+			rewrite := func(dryRun bool) []string {
+				t.Helper()
+				var inbound []string
+				err := h.RewriteEntry(context.Background(), &command.RewriteEntryCmd{
+					EntryID: target, NewType: tt.newType, NewKind: tt.newKind, DryRun: dryRun,
+					OnRewritten: func(_, _ string, updated []string) { inbound = updated },
+				})
+				if err != nil {
+					t.Fatalf("RewriteEntry: %v", err)
+				}
+				return inbound
+			}
+			dry := rewrite(true)
+			real := rewrite(false)
+
+			if !slices.Equal(dry, real) {
+				t.Errorf("a dry run should report the inbound updates the real run makes, dry run %v, real run %v", dry, real)
+			}
+			if !slices.Equal(dry, tt.wantInbound) {
+				t.Errorf("a dry run should report exactly the inbound entries whose refs change, got %v", dry)
+			}
+		})
 	}
 }

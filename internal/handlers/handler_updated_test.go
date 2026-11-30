@@ -2,7 +2,9 @@ package handlers_test
 
 import (
 	"context"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -192,6 +194,67 @@ func TestWritersLeaveAnUnchangedEntryUntouched(t *testing.T) {
 			}
 			if committer.calls != tt.wantCommits {
 				t.Errorf("only a changed entry should be committed, got %d commits", committer.calls)
+			}
+		})
+	}
+}
+
+// Summarize reports an entry whose summary and title came out as they were as
+// unchanged, never as summarized or titled.
+func TestSummarizeReportsAnUnchangedSummaryAsUnchanged(t *testing.T) {
+	same := "Existing summary."
+	other := "Another summary."
+	sameTitle := storedTitle
+	otherTitle := "Another stored title"
+	tests := []struct {
+		name           string
+		cmd            command.SummarizeCmd
+		wantSummarized []string
+		wantTitled     []string
+		wantUnchanged  []string
+	}{
+		{name: "named entry", cmd: command.SummarizeCmd{EntryIDs: []string{summarizedEntry}}, wantUnchanged: []string{summarizedEntry}},
+		{name: "all", cmd: command.SummarizeCmd{}, wantSummarized: []string{emptyEntry}},
+		{name: "all forced", cmd: command.SummarizeCmd{Force: true}, wantSummarized: []string{emptyEntry}, wantUnchanged: []string{summarizedEntry}},
+		{name: "same text", cmd: command.SummarizeCmd{EntryIDs: []string{summarizedEntry}, ExplicitText: &same}, wantUnchanged: []string{summarizedEntry}},
+		{name: "same title", cmd: command.SummarizeCmd{EntryIDs: []string{summarizedEntry}, ExplicitTitle: &sameTitle}, wantUnchanged: []string{summarizedEntry}},
+		{name: "other text", cmd: command.SummarizeCmd{EntryIDs: []string{summarizedEntry}, ExplicitText: &other}, wantSummarized: []string{summarizedEntry}},
+		{name: "other title", cmd: command.SummarizeCmd{EntryIDs: []string{summarizedEntry}, ExplicitTitle: &otherTitle}, wantTitled: []string{summarizedEntry}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			graphDir := t.TempDir()
+			writeEntryFile(t, graphDir, summarizedEntry, "---\ntype: signal\nlayer: process\nkind: gap\ntitle: "+storedTitle+"\nsummary: Existing summary.\n---\n\nHas a summary already.\n")
+			writeEntryFile(t, graphDir, emptyEntry, "---\ntype: signal\nlayer: process\nkind: gap\n---\n\nNeeds a summary.\n")
+			h := handlers.New(handlers.Options{
+				GraphDir:  graphDir,
+				Reader:    &graphReader{},
+				Committer: &recordingCommitter{},
+				LLMRunner: &stubRunner{text: same},
+				Now:       func() time.Time { return stampTime },
+			})
+
+			var mu sync.Mutex
+			var summarized, titled, unchanged []string
+			record := func(list *[]string) func(string) {
+				return func(id string) {
+					mu.Lock()
+					defer mu.Unlock()
+					*list = append(*list, id)
+				}
+			}
+			cmd := tt.cmd
+			cmd.OnSummarized = func(id, _ string) { record(&summarized)(id) }
+			cmd.OnTitled = func(id, _ string) { record(&titled)(id) }
+			cmd.OnUnchanged = record(&unchanged)
+			if err := h.Summarize(context.Background(), &cmd); err != nil {
+				t.Fatalf("Summarize: %v", err)
+			}
+			if !slices.Equal(summarized, tt.wantSummarized) || !slices.Equal(titled, tt.wantTitled) {
+				t.Errorf("only entries whose summary or title changed should be reported summarized or titled, got %v and %v", summarized, titled)
+			}
+			if !slices.Equal(unchanged, tt.wantUnchanged) {
+				t.Errorf("entries whose summary and title came out as they were should be reported unchanged, got %v", unchanged)
 			}
 		})
 	}

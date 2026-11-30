@@ -142,7 +142,8 @@ type SummaryReplacement struct {
 // ReplaceSummary writes the corrected summary onto the entry's current
 // document, conditioned on the document the correction was read from. A
 // document that moved meanwhile is a conflict carrying the current summary, so
-// the next attempt is a deliberate one (d-tac-wgw).
+// the next attempt is a deliberate one (d-tac-wgw). A replacement that leaves
+// the entry as it was publishes nothing.
 func (a *Application) ReplaceSummary(ctx context.Context, identity RequestIdentity, project ProjectID, binding SessionBinding, replacement SummaryReplacement) (DocumentPublication, error) {
 	err := secrets.CheckText("summary", replacement.Summary)
 	if err != nil {
@@ -175,11 +176,12 @@ func (a *Application) ReplaceSummary(ctx context.Context, identity RequestIdenti
 	}
 	canonical := current.Content
 	if replacement.ExpectedBlob == "" || GitBlobID(current.Content) == replacement.ExpectedBlob {
-		if entry.Summary != replacement.Summary {
-			entry.MarkUpdated(a.now())
-		}
+		before := model.FormatEntryFile(entry)
 		entry.Summary = replacement.Summary
-		canonical = []byte(model.FormatFrontmatter(entry) + "\n" + entry.Content + "\n")
+		if !entry.MarkUpdatedIfChanged(before, a.now()) {
+			return DocumentPublication{}, nil
+		}
+		canonical = []byte(model.FormatEntryFile(entry))
 	} else if entry.Summary != replacement.Summary {
 		return DocumentPublication{}, summaryConflict(replacement.EntryID, entry.Summary)
 	}

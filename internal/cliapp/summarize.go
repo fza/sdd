@@ -58,6 +58,7 @@ func newFillProgress(fill *command.SummarizeCmd) *cliout.Reporter {
 	}
 	fill.OnSummarized = advance
 	fill.OnTitled = advance
+	fill.OnUnchanged = func(id string) { advance(id, "") }
 	fill.OnSkipped = nil
 	return reporter
 }
