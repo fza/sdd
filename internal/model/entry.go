@@ -322,7 +322,7 @@ type Entry struct {
 	Grounding    string    // GroundingSkipped when the capture bypassed the grounding gate; empty otherwise
 	Verification string    // VerificationSkipped when the user skipped a verifier; empty otherwise
 	Attachments  []string  // filenames: discovered from the co-located attachment directory on read, declared from staged handles at the write gate
-	Title        string    // optional headline naming the entry's subject, generated with the summary
+	Title        string    // headline naming the entry's subject: its body heading, or a generated title for an entry written without one
 	Summary      string    // LLM-generated summary: this entry + direct relationships
 	Updated      time.Time // when sdd last rewrote the entry's file, to the second in UTC; zero when never, the ID holding the creation time
 	Warnings     []Warning // validation issues found during graph construction
