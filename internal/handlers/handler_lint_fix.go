@@ -27,20 +27,19 @@ func (h *Handler) LintFix(ctx context.Context, cmd *command.LintFixCmd) error {
 		if e.Embedded {
 			continue
 		}
+		before := model.FormatEntryFile(e)
 		fixes := applyFixes(e)
-		if len(fixes) == 0 {
+		if !e.MarkUpdatedIfChanged(before, h.now()) {
 			continue
 		}
-		e.MarkUpdated(h.now())
 
 		relPath, err := model.IDToRelPath(e.ID)
 		if err != nil {
 			return fmt.Errorf("computing path for %s: %w", e.ID, err)
 		}
 		filePath := filepath.Join(h.graphDir, relPath)
-		fileContent := model.FormatFrontmatter(e) + "\n" + e.Content + "\n"
 
-		if err := os.WriteFile(filePath, []byte(fileContent), 0644); err != nil {
+		if err := os.WriteFile(filePath, []byte(model.FormatEntryFile(e)), 0644); err != nil {
 			return fmt.Errorf("writing %s: %w", filePath, err)
 		}
 

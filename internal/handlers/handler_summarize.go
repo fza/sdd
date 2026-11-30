@@ -189,8 +189,9 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) (err
 			}
 			filePath := filepath.Join(h.graphDir, relPath)
 
+			var written bool
 			if cmd.Backfill {
-				written, err := h.writeBackfilledTitle(ctx, entry.ID, filePath, result, titleOnly)
+				written, err = h.writeBackfilledTitle(ctx, entry.ID, filePath, result, titleOnly)
 				if err != nil || !written {
 					return err
 				}
@@ -198,25 +199,30 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) (err
 				// Apply the answer under write lock, then format and write file
 				// under read lock so FormatFrontmatter sees a consistent entry.
 				graphMu.Lock()
+				before := model.FormatEntryFile(entry)
 				entry.Title = result.Title
 				if !titleOnly {
 					entry.Summary = result.Summary
 				}
-				entry.MarkUpdated(h.now())
+				written = entry.MarkUpdatedIfChanged(before, h.now())
 				graphMu.Unlock()
 
-				graphMu.RLock()
-				fileContent := model.FormatFrontmatter(entry) + "\n" + entry.Content + "\n"
-				graphMu.RUnlock()
+				if written {
+					graphMu.RLock()
+					fileContent := model.FormatEntryFile(entry)
+					graphMu.RUnlock()
 
-				if err := os.WriteFile(filePath, []byte(fileContent), 0644); err != nil {
-					return fmt.Errorf("writing %s: %w", filePath, err)
+					if err := os.WriteFile(filePath, []byte(fileContent), 0644); err != nil {
+						return fmt.Errorf("writing %s: %w", filePath, err)
+					}
 				}
 			}
 
-			pathsMu.Lock()
-			commitPaths = append(commitPaths, filePath)
-			pathsMu.Unlock()
+			if written {
+				pathsMu.Lock()
+				commitPaths = append(commitPaths, filePath)
+				pathsMu.Unlock()
+			}
 
 			switch {
 			case titleOnly && cmd.OnTitled != nil:
@@ -267,12 +273,15 @@ func (h *Handler) writeBackfilledTitle(ctx context.Context, id, filePath string,
 	if current.Title != "" {
 		return false, nil
 	}
+	before := model.FormatEntryFile(current)
 	current.Title = result.Title
 	if !titleOnly && current.Summary == "" {
 		current.Summary = result.Summary
 	}
-	current.MarkUpdated(h.now())
-	err = os.WriteFile(filePath, []byte(model.FormatFrontmatter(current)+"\n"+current.Content+"\n"), 0o644)
+	if !current.MarkUpdatedIfChanged(before, h.now()) {
+		return false, nil
+	}
+	err = os.WriteFile(filePath, []byte(model.FormatEntryFile(current)), 0o644)
 	if err != nil {
 		return false, fmt.Errorf("writing %s: %w", filePath, err)
 	}
@@ -295,6 +304,7 @@ func (h *Handler) summarizeExplicit(ctx context.Context, graph *model.Graph, idA
 		return fmt.Errorf("%s is an embedded base entry — its summary ships with the binary and cannot be replaced here", id)
 	}
 
+	before := model.FormatEntryFile(entry)
 	if cmd.ExplicitText != nil {
 		summary := strings.TrimSpace(*cmd.ExplicitText)
 		if summary == "" {
@@ -320,23 +330,22 @@ func (h *Handler) summarizeExplicit(ctx context.Context, graph *model.Graph, idA
 		}
 		entry.Title = title
 	}
-	entry.MarkUpdated(h.now())
+	if entry.MarkUpdatedIfChanged(before, h.now()) {
+		relPath, err := model.IDToRelPath(entry.ID)
+		if err != nil {
+			return fmt.Errorf("computing path for %s: %w", entry.ID, err)
+		}
+		filePath := filepath.Join(h.graphDir, relPath)
 
-	relPath, err := model.IDToRelPath(entry.ID)
-	if err != nil {
-		return fmt.Errorf("computing path for %s: %w", entry.ID, err)
-	}
-	filePath := filepath.Join(h.graphDir, relPath)
+		if err := os.WriteFile(filePath, []byte(model.FormatEntryFile(entry)), 0644); err != nil {
+			return fmt.Errorf("writing %s: %w", filePath, err)
+		}
 
-	fileContent := model.FormatFrontmatter(entry) + "\n" + entry.Content + "\n"
-	if err := os.WriteFile(filePath, []byte(fileContent), 0644); err != nil {
-		return fmt.Errorf("writing %s: %w", filePath, err)
-	}
-
-	if h.committer != nil {
-		msg := fmt.Sprintf("sdd: summarize %s (manual)", entry.ID)
-		if err := h.commitGraphOrFail(ctx, msg, filePath); err != nil {
-			return err
+		if h.committer != nil {
+			msg := fmt.Sprintf("sdd: summarize %s (manual)", entry.ID)
+			if err := h.commitGraphOrFail(ctx, msg, filePath); err != nil {
+				return err
+			}
 		}
 	}
 

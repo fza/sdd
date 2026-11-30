@@ -111,3 +111,97 @@ func TestLintFixStampsUpdated(t *testing.T) {
 	assertStamped(t, graphDir, "20260414-120000-d-tac-abc")
 	assertUnstamped(t, graphDir, "20260414-120001-d-tac-def")
 }
+
+// A writer whose change leaves an entry as it was neither rewrites the file
+// nor stamps it. Each file is laid out unlike sdd would write it, so a rewrite
+// shows even where every value stays.
+func TestWritersLeaveAnUnchangedEntryUntouched(t *testing.T) {
+	const (
+		summarized = "20260101-120000-s-prc-aaa"
+		target     = "20260418-101837-s-tac-r8l"
+		inbound    = "20260419-090000-d-cpt-inb"
+	)
+	same, sameTitle := "An existing summary sentence.", storedTitle
+	summarizedFile := "---\nkind: gap\ntype: signal\nlayer: process\ntitle: " + storedTitle + "\nsummary: " + same + "\nupdated: 2026-11-29T08:00:00Z\n---\n\nHas a summary already.\n"
+	tests := []struct {
+		name        string
+		entries     map[string]string
+		run         func(*handlers.Handler) error
+		untouched   string
+		wantCommits int
+	}{
+		{
+			name:    "summarize regenerating the same summary",
+			entries: map[string]string{summarized: summarizedFile},
+			run: func(h *handlers.Handler) error {
+				return h.Summarize(context.Background(), &command.SummarizeCmd{EntryIDs: []string{summarized}})
+			},
+			untouched: summarized,
+		},
+		{
+			name:    "summarize with the same text",
+			entries: map[string]string{summarized: summarizedFile},
+			run: func(h *handlers.Handler) error {
+				return h.Summarize(context.Background(), &command.SummarizeCmd{EntryIDs: []string{summarized}, ExplicitText: &same})
+			},
+			untouched: summarized,
+		},
+		{
+			name:    "summarize with the same title",
+			entries: map[string]string{summarized: summarizedFile},
+			run: func(h *handlers.Handler) error {
+				return h.Summarize(context.Background(), &command.SummarizeCmd{EntryIDs: []string{summarized}, ExplicitTitle: &sameTitle})
+			},
+			untouched: summarized,
+		},
+		{
+			name: "rewrite of a kind leaving inbound refs as they were",
+			entries: map[string]string{
+				target:  "---\ntype: signal\nlayer: tactical\nkind: gap\n---\n\nThe target.\n",
+				inbound: "---\nkind: directive\ntype: decision\nlayer: conceptual\nrefs:\n  - 20260418-101837-s-tac-r8l\nsummary: Refs the target.\n---\n\nRefs the target.\n",
+			},
+			run: func(h *handlers.Handler) error {
+				return h.RewriteEntry(context.Background(), &command.RewriteEntryCmd{EntryID: target, NewType: model.TypeSignal, NewKind: model.KindInsight})
+			},
+			untouched:   inbound,
+			wantCommits: 1,
+		},
+		{
+			name: "lint fix with nothing to fix",
+			entries: map[string]string{
+				"20260414-120001-d-tac-def": "---\nkind: directive\ntype: decision\nlayer: tactical\nconfidence: high\nupdated: yesterday\n---\n\nA decision with kind.\n",
+			},
+			run: func(h *handlers.Handler) error {
+				return h.LintFix(context.Background(), &command.LintFixCmd{})
+			},
+			untouched: "20260414-120001-d-tac-def",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			graphDir := t.TempDir()
+			for id, content := range tt.entries {
+				writeEntryFile(t, graphDir, id, content)
+			}
+			committer := &recordingCommitter{}
+			h := handlers.New(handlers.Options{
+				GraphDir:  graphDir,
+				Reader:    &graphReader{},
+				Committer: committer,
+				Mover:     &recordingMover{},
+				LLMRunner: &stubRunner{text: same},
+				Now:       func() time.Time { return stampTime },
+			})
+
+			if err := tt.run(h); err != nil {
+				t.Fatal(err)
+			}
+			if got := readEntryFile(t, graphDir, tt.untouched); got != tt.entries[tt.untouched] {
+				t.Errorf("an entry the change leaves as it was should keep its file byte for byte, got:\n%s", got)
+			}
+			if committer.calls != tt.wantCommits {
+				t.Errorf("only a changed entry should be committed, got %d commits", committer.calls)
+			}
+		})
+	}
+}
