@@ -2,7 +2,9 @@ package handlers_test
 
 import (
 	"context"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -189,6 +191,61 @@ func TestWritersLeaveAnUnchangedEntryUntouched(t *testing.T) {
 			}
 			if committer.calls != tt.wantCommits {
 				t.Errorf("only a changed entry should be committed, got %d commits", committer.calls)
+			}
+		})
+	}
+}
+
+// Summarize reports an entry whose summary came out as it was as unchanged,
+// never as summarized.
+func TestSummarizeReportsAnUnchangedSummaryAsUnchanged(t *testing.T) {
+	same := "Existing summary."
+	other := "Another summary."
+	tests := []struct {
+		name           string
+		cmd            command.SummarizeCmd
+		wantSummarized []string
+		wantUnchanged  []string
+	}{
+		{name: "named entry", cmd: command.SummarizeCmd{EntryIDs: []string{summarizedEntry}}, wantUnchanged: []string{summarizedEntry}},
+		{name: "all", cmd: command.SummarizeCmd{}, wantSummarized: []string{emptyEntry}},
+		{name: "all forced", cmd: command.SummarizeCmd{Force: true}, wantSummarized: []string{emptyEntry}, wantUnchanged: []string{summarizedEntry}},
+		{name: "same text", cmd: command.SummarizeCmd{EntryIDs: []string{summarizedEntry}, ExplicitText: &same}, wantUnchanged: []string{summarizedEntry}},
+		{name: "other text", cmd: command.SummarizeCmd{EntryIDs: []string{summarizedEntry}, ExplicitText: &other}, wantSummarized: []string{summarizedEntry}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			graphDir := t.TempDir()
+			writeSummarizePair(t, graphDir)
+			h := handlers.New(handlers.Options{
+				GraphDir:  graphDir,
+				Reader:    &graphReader{},
+				Committer: &recordingCommitter{},
+				LLMRunner: &stubRunner{text: same},
+				Now:       func() time.Time { return stampTime },
+			})
+
+			var mu sync.Mutex
+			var summarized, unchanged []string
+			cmd := tt.cmd
+			cmd.OnSummarized = func(id, _ string) {
+				mu.Lock()
+				defer mu.Unlock()
+				summarized = append(summarized, id)
+			}
+			cmd.OnUnchanged = func(id string) {
+				mu.Lock()
+				defer mu.Unlock()
+				unchanged = append(unchanged, id)
+			}
+			if err := h.Summarize(context.Background(), &cmd); err != nil {
+				t.Fatalf("Summarize: %v", err)
+			}
+			if !slices.Equal(summarized, tt.wantSummarized) {
+				t.Errorf("only entries whose summary changed should be reported summarized, got %v", summarized)
+			}
+			if !slices.Equal(unchanged, tt.wantUnchanged) {
+				t.Errorf("entries whose summary came out as it was should be reported unchanged, got %v", unchanged)
 			}
 		})
 	}

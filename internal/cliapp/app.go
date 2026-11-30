@@ -1322,6 +1322,9 @@ func summarizeCmd() *cli.Command {
 				OnSummarized: func(id, summary string) {
 					fmt.Fprintf(cmd.ErrWriter, "  summarized %s\n", id)
 				},
+				OnUnchanged: func(id string) {
+					fmt.Fprintf(cmd.ErrWriter, "  unchanged %s\n", id)
+				},
 				OnSkipped: func(id string) {
 					fmt.Fprintf(cmd.ErrWriter, "  skipped %s (already has a summary)\n", id)
 				},

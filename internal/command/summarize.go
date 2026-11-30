@@ -17,8 +17,11 @@ type SummarizeCmd struct {
 	// without invoking the LLM. Single entry only — handler rejects when set
 	// alongside multiple EntryIDs or empty EntryIDs (--all).
 	ExplicitText *string
-	// OnSummarized is called for each entry that gets a new summary.
+	// OnSummarized is called for each entry whose new summary was written.
 	OnSummarized func(id, summary string)
+	// OnUnchanged is called for each entry whose summary came out as it was,
+	// leaving its file untouched.
+	OnUnchanged func(id string)
 	// OnSkipped is called for each --all entry skipped because it already has
 	// a summary.
 	OnSkipped func(id string)

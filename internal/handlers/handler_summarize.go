@@ -41,7 +41,7 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) erro
 		if len(cmd.EntryIDs) != 1 {
 			return fmt.Errorf("--text requires exactly one entry ID (no --all, no multi-entry batches)")
 		}
-		return h.summarizeExplicit(ctx, graph, cmd.EntryIDs[0], *cmd.ExplicitText, cmd.OnSummarized)
+		return h.summarizeExplicit(ctx, graph, cmd)
 	}
 
 	// Determine which entries to process.
@@ -131,25 +131,30 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) erro
 			changed := entry.MarkUpdatedIfChanged(before, h.now())
 			graphMu.Unlock()
 
-			if changed {
-				relPath, err := model.IDToRelPath(entry.ID)
-				if err != nil {
-					return fmt.Errorf("computing path for %s: %w", entry.ID, err)
+			if !changed {
+				if cmd.OnUnchanged != nil {
+					cmd.OnUnchanged(entry.ID)
 				}
-				filePath := filepath.Join(h.graphDir, relPath)
-
-				graphMu.RLock()
-				fileContent := model.FormatEntryFile(entry)
-				graphMu.RUnlock()
-
-				if err := os.WriteFile(filePath, []byte(fileContent), 0644); err != nil {
-					return fmt.Errorf("writing %s: %w", filePath, err)
-				}
-
-				pathsMu.Lock()
-				commitPaths = append(commitPaths, filePath)
-				pathsMu.Unlock()
+				return nil
 			}
+
+			relPath, err := model.IDToRelPath(entry.ID)
+			if err != nil {
+				return fmt.Errorf("computing path for %s: %w", entry.ID, err)
+			}
+			filePath := filepath.Join(h.graphDir, relPath)
+
+			graphMu.RLock()
+			fileContent := model.FormatEntryFile(entry)
+			graphMu.RUnlock()
+
+			if err := os.WriteFile(filePath, []byte(fileContent), 0644); err != nil {
+				return fmt.Errorf("writing %s: %w", filePath, err)
+			}
+
+			pathsMu.Lock()
+			commitPaths = append(commitPaths, filePath)
+			pathsMu.Unlock()
 
 			if cmd.OnSummarized != nil {
 				cmd.OnSummarized(entry.ID, summary)
@@ -176,10 +181,10 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) erro
 	return nil
 }
 
-// summarizeExplicit writes user-supplied summary text on a single entry,
-// bypassing the LLM.
-func (h *Handler) summarizeExplicit(ctx context.Context, graph *model.Graph, idArg, text string, onSummarized func(id, summary string)) error {
-	resolved, err := graph.ResolveIDs([]string{idArg})
+// summarizeExplicit writes the command's text as the summary of its single
+// entry, bypassing the LLM.
+func (h *Handler) summarizeExplicit(ctx context.Context, graph *model.Graph, cmd *command.SummarizeCmd) error {
+	resolved, err := graph.ResolveIDs(cmd.EntryIDs)
 	if err != nil {
 		return err
 	}
@@ -192,34 +197,39 @@ func (h *Handler) summarizeExplicit(ctx context.Context, graph *model.Graph, idA
 		return fmt.Errorf("%s is an embedded base entry — its summary ships with the binary and cannot be replaced here", id)
 	}
 
-	summary := strings.TrimSpace(text)
+	summary := strings.TrimSpace(*cmd.ExplicitText)
 	if summary == "" {
 		return fmt.Errorf("--text value is empty after trimming whitespace")
 	}
 
 	before := model.FormatEntryFile(entry)
 	entry.Summary = summary
-	if entry.MarkUpdatedIfChanged(before, h.now()) {
-		relPath, err := model.IDToRelPath(entry.ID)
-		if err != nil {
-			return fmt.Errorf("computing path for %s: %w", entry.ID, err)
+	if !entry.MarkUpdatedIfChanged(before, h.now()) {
+		if cmd.OnUnchanged != nil {
+			cmd.OnUnchanged(entry.ID)
 		}
-		filePath := filepath.Join(h.graphDir, relPath)
+		return nil
+	}
 
-		if err := os.WriteFile(filePath, []byte(model.FormatEntryFile(entry)), 0644); err != nil {
-			return fmt.Errorf("writing %s: %w", filePath, err)
-		}
+	relPath, err := model.IDToRelPath(entry.ID)
+	if err != nil {
+		return fmt.Errorf("computing path for %s: %w", entry.ID, err)
+	}
+	filePath := filepath.Join(h.graphDir, relPath)
 
-		if h.committer != nil {
-			msg := fmt.Sprintf("sdd: summarize %s (manual)", entry.ID)
-			if err := h.commitGraphOrFail(ctx, msg, filePath); err != nil {
-				return err
-			}
+	if err := os.WriteFile(filePath, []byte(model.FormatEntryFile(entry)), 0644); err != nil {
+		return fmt.Errorf("writing %s: %w", filePath, err)
+	}
+
+	if h.committer != nil {
+		msg := fmt.Sprintf("sdd: summarize %s (manual)", entry.ID)
+		if err := h.commitGraphOrFail(ctx, msg, filePath); err != nil {
+			return err
 		}
 	}
 
-	if onSummarized != nil {
-		onSummarized(entry.ID, summary)
+	if cmd.OnSummarized != nil {
+		cmd.OnSummarized(entry.ID, summary)
 	}
 	return nil
 }
