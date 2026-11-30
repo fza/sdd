@@ -473,6 +473,18 @@ func (e *Entry) MarkUpdated(at time.Time) {
 	e.Updated = at.UTC().Truncate(time.Second)
 }
 
+// MarkUpdatedIfChanged records at as the time sdd rewrote e's file when
+// FormatEntryFile(e) differs from before, its result ahead of sdd's change,
+// and reports whether it did. A change that leaves the file as it was is no
+// rewrite.
+func (e *Entry) MarkUpdatedIfChanged(before string, at time.Time) bool {
+	if FormatEntryFile(e) == before {
+		return false
+	}
+	e.MarkUpdated(at)
+	return true
+}
+
 // UnmarshalYAML distinguishes an absent index from an explicit null.
 func (f *frontmatter) UnmarshalYAML(node *yaml.Node) error {
 	if node.Kind == yaml.MappingNode {
@@ -777,6 +789,11 @@ func parseFrontmatter(content string) (*frontmatter, string, error) {
 	}
 
 	return &fm, body, nil
+}
+
+// FormatEntryFile is the file sdd writes for e: its frontmatter, then its body.
+func FormatEntryFile(e *Entry) string {
+	return FormatFrontmatter(e) + "\n" + e.Content + "\n"
 }
 
 // FormatFrontmatter creates the YAML frontmatter string for an entry.
