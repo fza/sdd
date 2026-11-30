@@ -1567,6 +1567,9 @@ func summarizeCmd() *cli.Command {
 				OnTitled: func(id, title string) {
 					fmt.Fprintf(cmd.ErrWriter, "  titled %s\n", id)
 				},
+				OnUnchanged: func(id string) {
+					fmt.Fprintf(cmd.ErrWriter, "  unchanged %s\n", id)
+				},
 				OnSkipped: func(id string) {
 					fmt.Fprintf(cmd.ErrWriter, "  skipped %s (already has a summary and a title)\n", id)
 				},
@@ -1626,6 +1629,7 @@ func newBackfillProgress(backfill *command.SummarizeCmd) *cliout.Reporter {
 	}
 	backfill.OnSummarized = advance
 	backfill.OnTitled = advance
+	backfill.OnUnchanged = func(id string) { advance(id, "") }
 	backfill.OnSkipped = nil
 	return reporter
 }

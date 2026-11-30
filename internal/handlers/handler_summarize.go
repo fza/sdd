@@ -207,22 +207,25 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) (err
 				written = entry.MarkUpdatedIfChanged(before, h.now())
 				graphMu.Unlock()
 
-				if written {
-					graphMu.RLock()
-					fileContent := model.FormatEntryFile(entry)
-					graphMu.RUnlock()
-
-					if err := os.WriteFile(filePath, []byte(fileContent), 0644); err != nil {
-						return fmt.Errorf("writing %s: %w", filePath, err)
+				if !written {
+					if cmd.OnUnchanged != nil {
+						cmd.OnUnchanged(entry.ID)
 					}
+					return nil
+				}
+
+				graphMu.RLock()
+				fileContent := model.FormatEntryFile(entry)
+				graphMu.RUnlock()
+
+				if err := os.WriteFile(filePath, []byte(fileContent), 0644); err != nil {
+					return fmt.Errorf("writing %s: %w", filePath, err)
 				}
 			}
 
-			if written {
-				pathsMu.Lock()
-				commitPaths = append(commitPaths, filePath)
-				pathsMu.Unlock()
-			}
+			pathsMu.Lock()
+			commitPaths = append(commitPaths, filePath)
+			pathsMu.Unlock()
 
 			switch {
 			case titleOnly && cmd.OnTitled != nil:
@@ -330,22 +333,27 @@ func (h *Handler) summarizeExplicit(ctx context.Context, graph *model.Graph, idA
 		}
 		entry.Title = title
 	}
-	if entry.MarkUpdatedIfChanged(before, h.now()) {
-		relPath, err := model.IDToRelPath(entry.ID)
-		if err != nil {
-			return fmt.Errorf("computing path for %s: %w", entry.ID, err)
+	if !entry.MarkUpdatedIfChanged(before, h.now()) {
+		if cmd.OnUnchanged != nil {
+			cmd.OnUnchanged(entry.ID)
 		}
-		filePath := filepath.Join(h.graphDir, relPath)
+		return nil
+	}
 
-		if err := os.WriteFile(filePath, []byte(model.FormatEntryFile(entry)), 0644); err != nil {
-			return fmt.Errorf("writing %s: %w", filePath, err)
-		}
+	relPath, err := model.IDToRelPath(entry.ID)
+	if err != nil {
+		return fmt.Errorf("computing path for %s: %w", entry.ID, err)
+	}
+	filePath := filepath.Join(h.graphDir, relPath)
 
-		if h.committer != nil {
-			msg := fmt.Sprintf("sdd: summarize %s (manual)", entry.ID)
-			if err := h.commitGraphOrFail(ctx, msg, filePath); err != nil {
-				return err
-			}
+	if err := os.WriteFile(filePath, []byte(model.FormatEntryFile(entry)), 0644); err != nil {
+		return fmt.Errorf("writing %s: %w", filePath, err)
+	}
+
+	if h.committer != nil {
+		msg := fmt.Sprintf("sdd: summarize %s (manual)", entry.ID)
+		if err := h.commitGraphOrFail(ctx, msg, filePath); err != nil {
+			return err
 		}
 	}
 

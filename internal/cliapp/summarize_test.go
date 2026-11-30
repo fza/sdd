@@ -2,13 +2,16 @@ package cliapp_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/networkteam/sdd/internal/cliapp"
+	"github.com/networkteam/sdd/test"
 )
 
 const (
@@ -108,5 +111,74 @@ func TestSummarizeAllCommitsTitlesAFailedCommitLeftBehind(t *testing.T) {
 	}
 	if entry := readFile(t, entryPath); !strings.Contains(entry, "title: stranded title") {
 		t.Errorf("the stranded title should be kept as written:\n%s", entry)
+	}
+}
+
+// sdd summarize names an entry whose summary and title came out as they were
+// unchanged, leaving its file and the history as they were; a changed one is
+// written, committed and named summarized or titled.
+func TestSummarizeNamesAnUnchangedEntryUnchanged(t *testing.T) {
+	const (
+		entryID      = "20260914-020000-s-tac-mig"
+		title        = "Filled title"
+		summary      = "A stored summary that stays."
+		otherSummary = "Another stored summary that stays."
+	)
+	reply := func(title, summary string) string {
+		data, err := json.Marshal(map[string]string{"title": title, "summary": summary})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	tests := []struct {
+		name  string
+		reply string
+		args  []string
+		want  string
+	}{
+		{name: "named entry", reply: reply(title, summary), args: []string{entryID}, want: "unchanged"},
+		{name: "all forced", reply: reply(title, summary), args: []string{"--all", "--force"}, want: "unchanged"},
+		{name: "same text", args: []string{"--text", summary, entryID}, want: "unchanged"},
+		{name: "same title", args: []string{"--title", title, entryID}, want: "unchanged"},
+		{name: "same text and title", args: []string{"--text", summary, "--title", title, entryID}, want: "unchanged"},
+		{name: "named entry with a new summary", reply: reply(title, otherSummary), args: []string{entryID}, want: "summarized"},
+		{name: "other text", args: []string{"--text", otherSummary, entryID}, want: "summarized"},
+		{name: "other title", args: []string{"--title", "Another filled title", entryID}, want: "titled"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			llm := test.NewOpenAIServer(t, test.OpenAIBehaviour{Answer: tt.reply})
+			project := canonicalTemp(t)
+			initRepo(t, project)
+			entryPath := filepath.Join(project, ".sdd", "graph", filepath.FromSlash(untitledEntryRel))
+			writeFile(t, filepath.Join(project, ".sdd", "meta.json"), "{\n  \"graph_schema_version\": 1\n}\n")
+			writeFile(t, filepath.Join(project, ".sdd", "config.yaml"), "graph_dir: .sdd/graph\nverify:\n  mode: off\n")
+			writeFile(t, filepath.Join(project, ".sdd", "config.local.yaml"), "participant: Ada\nllm:\n  provider: openai\n  model: test-model\n  endpoint: "+llm.URL+
+				"\n  api_keys:\n    openai: op-notarealkeyaaaaaaaaaa\n  retry:\n    max_attempts: 1\n")
+			writeFile(t, entryPath, "---\ntype: signal\nkind: gap\nlayer: tactical\nconfidence: high\ntitle: "+title+"\nsummary: "+summary+"\n---\n\nThe body.\n")
+			gitIn(t, project, "add", ".sdd")
+			gitIn(t, project, "commit", "-q", "-m", "graph")
+			before := readFile(t, entryPath)
+
+			output, err := runReleased(t, project, append([]string{"summarize"}, tt.args...)...)
+			if err != nil {
+				t.Fatalf("sdd summarize: %v\n%s", err, output)
+			}
+
+			var reported []string
+			for _, line := range strings.Split(output, "\n") {
+				if word, id, ok := strings.Cut(strings.TrimSpace(line), " "); ok && id == entryID {
+					reported = append(reported, word)
+				}
+			}
+			if !slices.Equal(reported, []string{tt.want}) {
+				t.Errorf("the entry should be reported %s alone, got %v:\n%s", tt.want, reported, output)
+			}
+			written := readFile(t, entryPath) != before || headSubject(t, project) != "graph"
+			if written != (tt.want != "unchanged") {
+				t.Errorf("only a changed entry should be written and committed, written %v", written)
+			}
+		})
 	}
 }
