@@ -214,6 +214,7 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) erro
 			if writeSummary {
 				entry.Summary = result.Summary
 			}
+			entry.MarkUpdated(h.now())
 			graphMu.Unlock()
 
 			relPath, err := model.IDToRelPath(entry.ID)
@@ -305,6 +306,7 @@ func (h *Handler) summarizeExplicit(ctx context.Context, graph *model.Graph, idA
 		}
 		entry.Title = title
 	}
+	entry.MarkUpdated(h.now())
 
 	relPath, err := model.IDToRelPath(entry.ID)
 	if err != nil {

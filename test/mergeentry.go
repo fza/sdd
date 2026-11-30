@@ -6,8 +6,8 @@ import (
 )
 
 // mergeEntryFixtures are versions of one graph entry for merge driver tests:
-// base.md and variants changing its summary, title, body or an unknown
-// frontmatter key.
+// base.md and variants changing its summary, title, body, updated stamp or an
+// unknown frontmatter key.
 //
 //go:embed fixtures/mergeentry
 var mergeEntryFixtures embed.FS
