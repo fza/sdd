@@ -3,6 +3,7 @@ package application
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/networkteam/sdd/internal/engine"
@@ -202,8 +203,8 @@ func longestPlaybackCheck() int {
 	for _, kind := range append(model.SignalKindValues(), model.DecisionKindValues()...) {
 		for _, mode := range model.VerifyMode("").AllowedValues() {
 			for _, dialogue := range model.DialogueModes() {
-				for _, flags := range [][2]bool{{false, false}, {true, false}, {false, true}, {true, true}} {
-					check := model.PlaybackCheck{Kind: kind, Mode: model.VerifyMode(mode), DeepElsewhere: flags[0], SkipWeighed: flags[1], Dialogue: dialogue}
+				for flags := range 8 {
+					check := model.PlaybackCheck{Kind: kind, Mode: model.VerifyMode(mode), DeepElsewhere: flags&1 != 0, SkipWeighed: flags&2 != 0, Current: flags&4 != 0, Dialogue: dialogue}
 					longest = max(longest, len(check.Line()))
 				}
 			}
@@ -286,8 +287,8 @@ func (w *WorkflowSession) registerWorkflowTiming(registry *engine.Registry) erro
 	err := registry.RegisterQuery(engine.Query{
 		Doc: engine.FuncDoc{
 			Name:  "playbackCheck",
-			Doc:   "The line naming the draft's final check: the mode its kind is checked at under verify.mode and verify.kinds, and whether it ran before the playback or runs after the confirm.",
-			Reads: []string{"entryKind"},
+			Doc:   "The line naming the draft's final check: the mode its kind is checked at under verify.mode and verify.kinds, and whether it ran before the playback, ran after the last confirm or runs after the next one.",
+			Reads: append(slices.Clone(captureDraftFields), fieldDeepVerdict),
 		},
 		ServeSafe: true,
 		Bound:     engine.QueryBound{Part: serveview.PartText, Cap: serveview.Cap{MaxBytes: longestPlaybackCheck()}},
@@ -295,6 +296,16 @@ func (w *WorkflowSession) registerWorkflowTiming(registry *engine.Registry) erro
 			check, err := w.playbackCheck(ctx)
 			if err != nil {
 				return "", err
+			}
+			check.Current, err = w.capturePreflightCurrent(ctx)
+			if err != nil {
+				return "", err
+			}
+			if check.Current {
+				check.Current, err = w.deepVerdictCurrent(ctx)
+				if err != nil {
+					return "", err
+				}
 			}
 			return check.Line(), nil
 		},

@@ -59,3 +59,42 @@ func TestCapture_AnAutonomousPlaybackNamesTheChecksThatRanBefore(t *testing.T) {
 		t.Errorf("in auto mode no person sees the line:\n%s", serve.Instructions)
 	}
 }
+
+func TestCapture_AGuidedPlaybackServedAgainNamesTheChecksThatRanAfterTheConfirm(t *testing.T) {
+	_, session := heldPreflightWorld(t, "check-line-again")
+	instance, serve := personModes[0].heldPreflight(t, session)
+	requireOpenPoint(t, serve, heldLine)
+	const ran = "Check for this gap: off (pre-flight against the referenced entries only), ran after the last confirm. Show this line to the user under the draft."
+	if !strings.Contains(serve.Instructions, ran) {
+		t.Fatalf("a playback served again over the checked draft should say the checks ran after the last confirm:\n%s", serve.Instructions)
+	}
+	serve = session.Answer(t, instance, "playback", "adjust", map[string]any{"body": heldBody}, "say it is in scope")
+	proctest.RequireStep(t, serve, "playback")
+	const next = "Check for this gap: off (pre-flight against the referenced entries only), after the user confirms. Show this line to the user under the draft."
+	if !strings.Contains(serve.Instructions, next) {
+		t.Fatalf("an adjusted draft's playback should say the checks run after the next confirm:\n%s", serve.Instructions)
+	}
+}
+
+// A deep verifier turned on after the checks ran has not read the draft, so
+// its checks run after the next confirm.
+func TestCapture_AGuidedPlaybackServedAgainUnderANewDeepVerifierNamesTheChecksAfterTheConfirm(t *testing.T) {
+	const connID = "check-line-deep-later"
+	world, session := heldPreflightWorld(t, connID, proctest.WithVerifier(sdd.VerifierPolicy{}, 200000, 4096))
+	instance, serve := personModes[0].heldPreflight(t, session)
+	requireOpenPoint(t, serve, heldLine)
+	world.SetVerifier(t, sdd.VerifierPolicy{Mode: "deep"})
+	_, resumed := world.Resume(t, session.ID, connID)
+	for _, open := range resumed.Open {
+		if open.Instance != instance {
+			continue
+		}
+		proctest.RequireStep(t, &open, "playback")
+		const next = "Check for this gap: deep (grounding, then pre-flight's mechanical checks and the deep verifier), after the user confirms. Show this line to the user under the draft."
+		if !strings.Contains(open.Instructions, next) {
+			t.Fatalf("a playback whose draft the deep verifier has not read should say the checks run after the next confirm:\n%s", open.Instructions)
+		}
+		return
+	}
+	t.Fatalf("the resumed session should serve the capture's playback, got %+v", resumed.Open)
+}

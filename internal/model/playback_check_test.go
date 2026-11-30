@@ -49,6 +49,26 @@ func TestPlaybackCheck_LineNamesTheCheckAndWhenItRuns(t *testing.T) {
 			"Check for this gap: grounding (the grounding reading, then pre-flight against the referenced entries only), after the user confirms; no deep reading for this kind.",
 		},
 		{
+			"guided served again after the checks ran over the current draft",
+			model.PlaybackCheck{Kind: "gap", Mode: model.VerifyProse, Current: true, Dialogue: model.DialogueGuided},
+			"Check for this gap: prose (grounding, then pre-flight), ran after the last confirm.",
+		},
+		{
+			"guided deep weighed served again",
+			model.PlaybackCheck{Kind: "directive", Mode: model.VerifyDeep, SkipWeighed: true, Current: true, Dialogue: model.DialogueGuided},
+			"Check for this directive: deep (grounding, then pre-flight's mechanical checks and the deep verifier, unless the user skips it when asked), ran after the last confirm.",
+		},
+		{
+			"auto off with the checks current",
+			model.PlaybackCheck{Kind: "gap", Mode: model.VerifyOff, Current: true, Dialogue: model.DialogueAuto},
+			"Check for this gap: off (pre-flight against the referenced entries only), after you confirm.",
+		},
+		{
+			"assisted with the checks current",
+			model.PlaybackCheck{Kind: "gap", Mode: model.VerifyProse, Current: true, Dialogue: model.DialogueAssisted},
+			"Check for this gap: prose (grounding, then pre-flight), ran before this playback.",
+		},
+		{
 			"auto off",
 			model.PlaybackCheck{Kind: "gap", Mode: model.VerifyOff, Dialogue: model.DialogueAuto},
 			"Check for this gap: off (pre-flight against the referenced entries only), after you confirm.",

@@ -446,6 +446,14 @@ func (w *World) SetDialogue(mode string) {
 	w.options.Access.(*accessResolver).dialogue = sdd.Dialogue{Mode: mode, Source: "config.local.yaml"}
 }
 
+// SetVerifier restarts the world with policy as the project's verify config,
+// as a server started anew after the config changed.
+func (w *World) SetVerifier(t *testing.T, policy sdd.VerifierPolicy) {
+	t.Helper()
+	w.runtimeOptions.Verifier = policy
+	w.Restart(t)
+}
+
 // SetParticipant changes the participant the person's config resolves to,
 // which a session follows from its next call; "" unsets it.
 func (w *World) SetParticipant(name string) {

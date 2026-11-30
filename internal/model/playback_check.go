@@ -4,7 +4,7 @@ import "strings"
 
 // PlaybackCheck is what a capture's playback names as the draft's final
 // check: the mode its kind is checked at, and whether the check ran before
-// the playback or runs after the confirm.
+// the playback, ran after the last confirm or runs after the next one.
 type PlaybackCheck struct {
 	Kind Kind
 	// Mode is the mode the draft's kind is checked at (VerifyConfig.ModeFor).
@@ -14,7 +14,10 @@ type PlaybackCheck struct {
 	// SkipWeighed is verify.skip: weighed, under which a person weighs the
 	// deep verifier before it runs.
 	SkipWeighed bool
-	Dialogue    DialogueMode
+	// Current is whether the checks already ran over the current draft, as
+	// when they left a point open and the playback is served again.
+	Current  bool
+	Dialogue DialogueMode
 }
 
 // Before reports whether the checks run before the playback: in an
@@ -44,6 +47,8 @@ func (c PlaybackCheck) Line() string {
 		b.WriteString("ran before this playback")
 	case c.Dialogue.AgentAnswers():
 		b.WriteString("after you confirm")
+	case c.Current:
+		b.WriteString("ran after the last confirm")
 	default:
 		b.WriteString("after the user confirms")
 	}
