@@ -31,7 +31,7 @@ sdd show d-tac-ims
 
 The short form drops the date and time. When it matches more than one entry, sdd lists the candidates. You can pass several IDs at once.
 
-`sdd show` prints the entry's frontmatter with its current `status`, the entry text, and two lists:
+`sdd show` prints a frontmatter block of its own, not the file's: the ID, the time the ID holds, the current `status`, and keys from the file such as type, kind, layer, confidence, participants, topics and references. It leaves out `updated`, and the summary unless you add `--with-summary`. The entry text and two lists follow:
 
 - `upstream`: the entries it references, and the entries those reference, two levels deep
 - `downstream`: the entries that reference it, one level deep
