@@ -42,7 +42,7 @@ func (g *Gate) Demand(ctx context.Context, target Target) (Demand, error) {
 		demand.Fetched = repo.Fetch.LastSuccess
 	}
 	if started {
-		demand.Sync = target.Protocol == Local || evaluate(l, target, Fetch, limits, now, false).due
+		demand.Sync = target.Protocol == Local || evaluate(l, target, Fetch, limits, now, payment{}).due
 	}
 	err = g.store.write(l, now)
 	if err != nil {

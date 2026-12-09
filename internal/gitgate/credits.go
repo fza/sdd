@@ -24,12 +24,22 @@ func WithCredits(ctx context.Context, kinds ...Kind) context.Context {
 	return context.WithValue(ctx, creditsKey{}, merged)
 }
 
-func creditsFor(ctx context.Context, kind Kind) bool {
+type commandKey struct{}
+
+// WithCommand marks ctx as a sync the user commands: the credits WithCredits
+// grants it also pay past the back-off of a failed operation, so a fix can be
+// checked at once. A failure the host rate-limited still holds it.
+func WithCommand(ctx context.Context) context.Context {
+	return context.WithValue(ctx, commandKey{}, true)
+}
+
+func paymentFor(ctx context.Context, kind Kind) payment {
 	if kind == Clone {
 		kind = Fetch
 	}
 	kinds, _ := ctx.Value(creditsKey{}).([]Kind)
-	return slices.Contains(kinds, kind)
+	commanded, _ := ctx.Value(commandKey{}).(bool)
+	return payment{credit: slices.Contains(kinds, kind), pastFailure: commanded}
 }
 
 // creditFloor is the least time between two operations of kind on one

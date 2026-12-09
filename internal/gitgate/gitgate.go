@@ -63,6 +63,8 @@ const (
 	ReasonMinute    Reason = "minute"
 	ReasonBusy      Reason = "busy"
 	ReasonRetryWait Reason = "retry_wait"
+	// ReasonFailed holds an operation in the back-off its last failure set.
+	ReasonFailed Reason = "failed"
 )
 
 // DeferredError reports an operation the gate did not run.
@@ -72,6 +74,8 @@ type DeferredError struct {
 	Reason Reason
 	// Next is the earliest time the operation may run.
 	Next time.Time
+	// FailedAt is when the failure holding it back happened, zero for none.
+	FailedAt time.Time
 }
 
 func (e *DeferredError) Error() string {

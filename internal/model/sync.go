@@ -4,7 +4,17 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 )
+
+// GitDeferral is a fetch or push the git gate held back: when it may run,
+// and when the failure holding it back happened, zero when only a cooldown
+// does.
+type GitDeferral struct {
+	Operation string
+	Next      time.Time
+	FailedAt  time.Time
+}
 
 // GraphCommitSubjectPattern matches the subject every SDD-written commit
 // starts with; sync counts commits matching it on either side of the

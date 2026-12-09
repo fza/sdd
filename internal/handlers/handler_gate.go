@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/networkteam/sdd/internal/gitgate"
+	"github.com/networkteam/sdd/internal/model"
 	"github.com/networkteam/sdd/internal/repos"
 )
 
@@ -37,4 +38,8 @@ func deferral(err error) (*gitgate.DeferredError, bool) {
 	var deferred *gitgate.DeferredError
 	ok := errors.As(err, &deferred)
 	return deferred, ok
+}
+
+func gitDeferral(deferred *gitgate.DeferredError) model.GitDeferral {
+	return model.GitDeferral{Operation: string(deferred.Kind), Next: deferred.Next, FailedAt: deferred.FailedAt}
 }

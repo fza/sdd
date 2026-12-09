@@ -61,7 +61,7 @@ func syncCmd() *cli.Command {
 							fmt.Fprintln(cmd.Writer, output)
 						}
 					},
-					OnDeferred: func(next time.Time) { printDeferred(cmd.Writer, "fetch", next) },
+					OnDeferred: func(deferral model.GitDeferral) { printDeferred(cmd.Writer, deferral) },
 				})
 			}
 			syncMode, err := graphSyncMode(dir)
@@ -75,8 +75,8 @@ func syncCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			return handlers.New(opts).SyncRound(ctx, &command.SyncRoundCmd{Explicit: true, OnDeferred: func(operation string, next time.Time) {
-				printDeferred(cmd.Writer, operation, next)
+			return handlers.New(opts).SyncRound(ctx, &command.SyncRoundCmd{Explicit: true, OnDeferred: func(deferral model.GitDeferral) {
+				printDeferred(cmd.Writer, deferral)
 			}})
 		}),
 	}
@@ -99,7 +99,7 @@ func fetchAndReport(ctx context.Context, cmd *cli.Command, graphDir string) erro
 	var reason string
 	err = handlers.New(handlers.Options{GraphFetcher: graphRepo, Gate: gate}).FetchGraph(ctx, &command.FetchGraphCmd{
 		OnFetched:  func(fetched model.SyncState, why string) { state, reason = fetched, why },
-		OnDeferred: func(operation string, next time.Time) { printDeferred(cmd.Writer, operation, next) },
+		OnDeferred: func(deferral model.GitDeferral) { printDeferred(cmd.Writer, deferral) },
 	})
 	if err != nil {
 		return err
@@ -124,9 +124,16 @@ func fetchAndReport(ctx context.Context, cmd *cli.Command, graphDir string) erro
 }
 
 // printDeferred tells the user a commanded sync skipped an operation the git
-// gate deferred, and when it may run.
-func printDeferred(w io.Writer, operation string, next time.Time) {
-	fmt.Fprintf(w, "sync: %s skipped, next allowed at %s\n", operation, next.Local().Format("15:04"))
+// gate deferred, the failure holding it back if one does, and when it may
+// run.
+func printDeferred(w io.Writer, deferral model.GitDeferral) {
+	next := deferral.Next.Local().Format("15:04")
+	if deferral.FailedAt.IsZero() {
+		fmt.Fprintf(w, "sync: %s skipped, next allowed at %s\n", deferral.Operation, next)
+		return
+	}
+	fmt.Fprintf(w, "sync: %s skipped: the last %s failed at %s, next allowed at %s\n",
+		deferral.Operation, deferral.Operation, deferral.FailedAt.Local().Format("15:04"), next)
 }
 
 // graphSyncOptions adds the git surfaces and sync state of graphDir's

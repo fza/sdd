@@ -118,7 +118,7 @@ func TestAFailedCloneWaitsLikeAFetch(t *testing.T) {
 		next   time.Time
 	}{
 		{"retry wait", "fatal: the remote end hung up unexpectedly", gitgate.ReasonRetryWait, t0.Add(90 * time.Second)},
-		{"cooldown", "fatal: repository not found", gitgate.ReasonCooldown, t0.Add(5 * time.Minute)},
+		{"back-off", "fatal: repository not found", gitgate.ReasonFailed, t0.Add(5 * time.Minute)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -306,7 +306,7 @@ func TestTransportRetries(t *testing.T) {
 
 	setup.clock.Set(secondRetry.Add(time.Second))
 	skip = deferred(t, gate.Run(t.Context(), target, gitgate.Fetch, fail))
-	if skip.Reason != gitgate.ReasonCooldown || !skip.Next.Equal(t0.Add(5*time.Minute)) {
+	if skip.Reason != gitgate.ReasonFailed || !skip.Next.Equal(t0.Add(5*time.Minute)) {
 		t.Errorf("used-up retries should wait for the cooldown of the first failure, got %v", skip)
 	}
 	if runs != 3 {
@@ -378,7 +378,7 @@ func TestNoRetryBeforeNext(t *testing.T) {
 			}
 			setup.clock.Set(t0.Add(4 * time.Minute))
 			skip := deferred(t, gate.Run(t.Context(), target, gitgate.Fetch, failingOp(t, &runs, tt.output)))
-			if skip.Reason != gitgate.ReasonCooldown || !skip.Next.Equal(t0.Add(5*time.Minute)) {
+			if skip.Reason != gitgate.ReasonFailed || !skip.Next.Equal(t0.Add(5*time.Minute)) {
 				t.Errorf("failure should not be retried before next, got %v", skip)
 			}
 		})

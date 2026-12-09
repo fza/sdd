@@ -10,6 +10,7 @@ import (
 	"github.com/networkteam/sdd/internal/command"
 	"github.com/networkteam/sdd/internal/handlers"
 	"github.com/networkteam/sdd/internal/handlers/synctest"
+	"github.com/networkteam/sdd/internal/model"
 	"github.com/networkteam/sdd/internal/repos"
 )
 
@@ -123,7 +124,7 @@ func TestSyncPull_DeferredWithinTheCooldown(t *testing.T) {
 	var pulled string
 	err = h.SyncPull(context.Background(), &command.SyncPullCmd{
 		OnPulled:   func(out string) { pulled = out },
-		OnDeferred: func(at time.Time) { next = at },
+		OnDeferred: func(deferral model.GitDeferral) { next = deferral.Next },
 	})
 	if err != nil {
 		t.Fatalf("a pull within the fetch cooldown should still merge: %v", err)

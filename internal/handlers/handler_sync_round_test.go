@@ -93,7 +93,7 @@ func TestFetchGraph(t *testing.T) {
 			var deferredUntil time.Time
 			err := f.handler.FetchGraph(context.Background(), &command.FetchGraphCmd{
 				OnFetched:  func(state model.SyncState, why string) { got, reason = state, why },
-				OnDeferred: func(_ string, next time.Time) { deferredUntil = next },
+				OnDeferred: func(deferral model.GitDeferral) { deferredUntil = deferral.Next },
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -472,7 +472,7 @@ func TestSyncRoundWithTheFetchDeferred(t *testing.T) {
 	f.fetchedJustNow(t)
 	var deferred []string
 	ctx, reported := collect(context.Background())
-	f.round(t, ctx, command.SyncRoundCmd{OnDeferred: func(operation string, _ time.Time) { deferred = append(deferred, operation) }})
+	f.round(t, ctx, command.SyncRoundCmd{OnDeferred: func(deferral model.GitDeferral) { deferred = append(deferred, deferral.Operation) }})
 	if repo.Called("fetch") || repo.Called("merge") {
 		t.Error("a round within the fetch cooldown should neither fetch nor merge")
 	}
@@ -598,7 +598,7 @@ func TestTwoHandlersOnOneStateDirFetchOnce(t *testing.T) {
 			GraphFetcher: repo, GraphPuller: repo, Pusher: repo, SyncMode: model.SyncModeAuto, Now: clock,
 			Gate: synctest.Gate(stateDir, clock), SyncLock: &synctest.Lock{}, SyncRecord: &synctest.Record{},
 		})
-		err := handler.SyncRound(context.Background(), &command.SyncRoundCmd{OnDeferred: func(_ string, next time.Time) { deferred = append(deferred, next) }})
+		err := handler.SyncRound(context.Background(), &command.SyncRoundCmd{OnDeferred: func(deferral model.GitDeferral) { deferred = append(deferred, deferral.Next) }})
 		if err != nil {
 			t.Fatal(err)
 		}
