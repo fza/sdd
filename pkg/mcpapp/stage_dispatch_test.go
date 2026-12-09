@@ -26,7 +26,7 @@ func TestStageAttachmentAnswersTheDispatchItOwes(t *testing.T) {
 	cs := connect(t, srv)
 	session := openSession(t, cs).Session
 	call(t, cs, "stage_attachment", map[string]any{"session": session, "files": []any{map[string]any{
-		"name": "draft.md", "content": "---\nentryKind: gap\nlayer: tac\n---\nA tactical gap: the fixture observes something.\n",
+		"name": "draft.md", "content": "---\nentryKind: gap\nlayer: tac\n---\n# Staged dispatch fixture gap\n\nA tactical gap: the fixture observes something.\n",
 	}}}, &mcpserver.StageAttachmentResult{})
 	var serve mcpserver.ServeResult
 	call(t, cs, "start_procedure", map[string]any{"session": session, "canonical": "capture"}, &serve)

@@ -36,6 +36,8 @@ type InfoResult struct {
 	SyncBlocked *SyncBlocked
 	// SecretRules names the credential rule file this process scans with.
 	SecretRules SecretRules
+	// Notices are what the host tells every session of the project now.
+	Notices []string
 }
 
 // SecretRules is the gitleaks rule file credential scans use: the built-in

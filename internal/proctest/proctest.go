@@ -116,6 +116,37 @@ func (s *LLMScript) Run(_ context.Context, request llm.Request) (llm.Result, err
 	}
 }
 
+// Embedder is a fake embedder answering each text with the same unit vector
+// and recording it, or failing with Err.
+type Embedder struct {
+	Err   error
+	mu    sync.Mutex
+	texts []string
+}
+
+func (e *Embedder) Embed(_ context.Context, req embed.Request) (embed.Result, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.Err != nil {
+		return embed.Result{}, e.Err
+	}
+	e.texts = append(e.texts, req.Texts...)
+	vectors := make([][]float32, len(req.Texts))
+	for i := range vectors {
+		vectors[i] = []float32{1, 0, 0, 0}
+	}
+	return embed.Result{Vectors: vectors}, nil
+}
+
+func (e *Embedder) Fingerprint() string { return "fake/v1/4" }
+
+// Texts returns the texts embedded so far, in order.
+func (e *Embedder) Texts() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]string(nil), e.texts...)
+}
+
 func marshalAnswer(answer map[string]string) (llm.Result, error) {
 	data, err := json.Marshal(answer)
 	if err != nil {
@@ -206,6 +237,7 @@ type config struct {
 	ranking     sdd.Ranking
 	events      sdd.EventStore
 	embedder    embed.Embedder
+	searchIndex sdd.SearchIndexStore
 	noEmbedder  bool
 	staged      func(sdd.StagedBlobStore) sdd.StagedBlobStore
 }
@@ -326,6 +358,11 @@ func WithRanking(ranking sdd.Ranking) Option {
 // staged store; World.Staged stays the store itself.
 func WithStagedStore(view func(sdd.StagedBlobStore) sdd.StagedBlobStore) Option {
 	return func(c *config) { c.staged = view }
+}
+
+// WithSearch sets up search by meaning over the embedder and index.
+func WithSearch(embedder embed.Embedder, index sdd.SearchIndexStore) Option {
+	return func(c *config) { c.embedder, c.searchIndex = embedder, index }
 }
 
 // WithFinalizers configures required completion after publication.
@@ -525,7 +562,7 @@ func NewWorld(t *testing.T, opts ...Option) *World {
 	if err != nil {
 		t.Fatal(err)
 	}
-	script := &LLMScript{Title: "generated title", Summary: "A generated summary."}
+	script := &LLMScript{Title: "generated fixture title", Summary: "A generated summary."}
 	options := sdd.ProjectRuntimeOptions{
 		Project: sdd.ProjectRef{ID: "proctest"}, DefaultBranch: "main",
 		Graph: graph, LLM: script, Finalizers: cfg.finalizers, Grounding: cfg.grounding, Verifier: cfg.verifier, Checkout: cfg.checkout,
@@ -540,6 +577,9 @@ func NewWorld(t *testing.T, opts ...Option) *World {
 			cfg.embedder = flatEmbedder
 		}
 		options.Embedder, options.SearchIndex = cfg.embedder, localadapter.NewMemorySearchIndexStore()
+		if cfg.searchIndex != nil {
+			options.SearchIndex = cfg.searchIndex
+		}
 		options.RuneCap = func(context.Context) (int, error) { return 512, nil }
 	}
 	var dropped map[string]bool

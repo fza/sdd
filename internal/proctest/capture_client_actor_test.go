@@ -19,7 +19,7 @@ const unknownClientFix = `capture an actor signal for the MCP client "cursor-vsc
 
 func clientActorDraft() map[string]any {
 	return map[string]any{
-		"body":        "Cursor, the coding agent this project runs through the cursor-vscode MCP client.",
+		"body":        "# Cursor coding agent this n9d41\n\nCursor, the coding agent this project runs through the cursor-vscode MCP client.",
 		"entryKind":   "actor",
 		"layer":       "process",
 		"canonical":   "Cursor",

@@ -21,23 +21,6 @@ type DocumentWrite struct {
 	Mutation    DocumentMutation
 }
 
-func (a *Application) checkTargetGraphSchema(ctx context.Context, identity RequestIdentity, target MutationTarget) (err error) {
-	_, runtime, err := a.resolve(ctx, identity, target.Project, AccessRead)
-	if err != nil {
-		return err
-	}
-	target, err = resolveMutationTarget(ctx, runtime, target)
-	if err != nil {
-		return err
-	}
-	acquired, err := runtime.acquire(ctx, target)
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, acquired.Release()) }()
-	return checkGraphSchema(ctx, acquired.Graph)
-}
-
 // readDocument returns a document's current bytes on the target, or Absent.
 func (a *Application) readDocument(ctx context.Context, identity RequestIdentity, target MutationTarget, logicalPath string) (_ DocumentPublication, err error) {
 	_, runtime, err := a.resolve(ctx, identity, target.Project, AccessRead)
@@ -147,15 +130,13 @@ func (a *Application) PublishDocument(ctx context.Context, identity RequestIdent
 }
 
 // SummaryReplacement is the recorded input of a summary correction: the entry,
-// the bytes it was read as (the write's precondition) and the new summary,
-// title or both — an empty one leaves its field as stored.
+// the bytes it was read as (the write's precondition) and the new summary.
 type SummaryReplacement struct {
 	Target       MutationTarget
 	Publication  PublicationKey
 	EntryID      string
 	ExpectedBlob string
 	Summary      string
-	Title        string
 }
 
 // ReplaceSummary writes the corrected summary onto the entry's current
@@ -165,10 +146,6 @@ type SummaryReplacement struct {
 // the entry as it was publishes nothing.
 func (a *Application) ReplaceSummary(ctx context.Context, identity RequestIdentity, project ProjectID, binding SessionBinding, replacement SummaryReplacement) (DocumentPublication, error) {
 	err := secrets.CheckText("summary", replacement.Summary)
-	if err != nil {
-		return DocumentPublication{}, err
-	}
-	err = secrets.CheckText("title", replacement.Title)
 	if err != nil {
 		return DocumentPublication{}, err
 	}
@@ -186,12 +163,6 @@ func (a *Application) ReplaceSummary(ctx context.Context, identity RequestIdenti
 	} else if exists {
 		return published, nil
 	}
-	if replacement.Title != "" {
-		err := a.checkTargetGraphSchema(ctx, identity, target)
-		if err != nil {
-			return DocumentPublication{}, err
-		}
-	}
 	current, err := a.readDocument(ctx, identity, target, logicalPath)
 	if err != nil {
 		return DocumentPublication{}, err
@@ -204,26 +175,15 @@ func (a *Application) ReplaceSummary(ctx context.Context, identity RequestIdenti
 		return DocumentPublication{}, err
 	}
 	canonical := current.Content
-	title := model.NormalizeTitle(replacement.Title)
-	if title == "" && replacement.Title != "" {
-		return DocumentPublication{}, &ApplicationError{Code: ErrorInvalidArgument, Message: "the title is empty once its quotes and trailing punctuation are removed"}
-	}
-	summaryReplaced := replacement.Summary == "" || entry.Summary == replacement.Summary
-	titleReplaced := title == "" || entry.Title == title
 	if replacement.ExpectedBlob == "" || GitBlobID(current.Content) == replacement.ExpectedBlob {
 		before := model.FormatEntryFile(entry)
-		if replacement.Summary != "" {
-			entry.Summary = replacement.Summary
-		}
-		if title != "" {
-			entry.Title = title
-		}
+		entry.Summary = replacement.Summary
 		if !entry.MarkUpdatedIfChanged(before, a.now()) {
 			return DocumentPublication{}, nil
 		}
 		canonical = []byte(model.FormatEntryFile(entry))
-	} else if !summaryReplaced || !titleReplaced {
-		return DocumentPublication{}, summaryConflict(replacement.EntryID, entry.Summary, entry.Title)
+	} else if entry.Summary != replacement.Summary {
+		return DocumentPublication{}, summaryConflict(replacement.EntryID, entry.Summary)
 	}
 	// Otherwise an earlier attempt wrote the replacement and its completion did
 	// not finish: publishing the same bytes is recognized, not repeated.
@@ -235,8 +195,8 @@ func (a *Application) ReplaceSummary(ctx context.Context, identity RequestIdenti
 
 // summaryConflict is the answer to a replacement whose document moved: the
 // current summary and what a deliberate next attempt needs.
-func summaryConflict(entryID, currentSummary, currentTitle string) error {
-	return &ApplicationError{Code: ErrorGraphConflict, Message: fmt.Sprintf("the summary of %s changed since it was read and was not replaced; its current title is %q and its current summary is %q. Read the entry again before correcting it.", entryID, currentTitle, strings.TrimSpace(currentSummary))}
+func summaryConflict(entryID, current string) error {
+	return &ApplicationError{Code: ErrorGraphConflict, Message: fmt.Sprintf("the summary of %s changed since it was read and was not replaced; its current summary is %q. Read the entry again before correcting it.", entryID, strings.TrimSpace(current))}
 }
 
 // WIPMarkerWrite is the recorded input of a WIP marker creation.

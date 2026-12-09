@@ -99,7 +99,7 @@ func callTool(t *testing.T, client *mcp.ClientSession, tool string, args map[str
 
 func captureReport() map[string]any {
 	return map[string]any{
-		"body":        "The platform graph lacks a record of how the home project consumes its API, so platform changes break the home project unnoticed.",
+		"body":        "# Platform graph lacks record n9bf0\n\nThe platform graph lacks a record of how the home project consumes its API, so platform changes break the home project unnoticed.",
 		"entryKind":   "gap",
 		"layer":       "tactical",
 		"topics":      []string{"testing/connected"},

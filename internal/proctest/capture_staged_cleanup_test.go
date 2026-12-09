@@ -92,7 +92,7 @@ func TestCapture_PublicationAndSessionEndFreeStagedAttachments(t *testing.T) {
 			serve := session.Start(t, "capture", nil)
 			draft := captureDraft()
 			draft["attachments"] = []any{handle}
-			draft["body"] = "The observation has a [full record]({{attachments}}/record.md)."
+			draft["body"] = "# Observation has full record n0e60\n\nThe observation has a [full record]({{attachments}}/record.md)."
 			session.Report(t, serve.Instance, draft)
 			serve = session.Answer(t, serve.Instance, "playback", "confirm", nil, "capture it")
 			proctest.RequireStep(t, serve, "verifySummary")
@@ -193,6 +193,8 @@ func TestCapture_ACaptureNamingAReleasedAttachmentRefusesIt(t *testing.T) {
 		t.Fatalf("the publication should release the attachment it used, %d staged", got)
 	}
 
+	draft = secondCaptureDraft()
+	draft["attachments"] = []any{handle}
 	other.Report(t, second.Instance, draft)
 	_, err := other.AnswerErr(t, second.Instance, "playback", "confirm", nil, "capture it")
 	if err == nil || !strings.Contains(err.Error(), `attachment "record.md" has not been staged`) {
@@ -273,6 +275,8 @@ func TestCapture_PublicationKeepsAnAttachmentAReportNamedMeanwhile(t *testing.T)
 	}
 
 	other, _ := world.Resume(t, session.ID, "staged-race-other")
+	draft = secondCaptureDraft()
+	draft["attachments"] = []any{handle}
 	other.Report(t, second.Instance, draft)
 	serve = other.Answer(t, second.Instance, "playback", "confirm", nil, "capture it")
 	proctest.RequireStep(t, serve, "verifySummary")
@@ -291,8 +295,11 @@ func TestCapture_AnAttachmentAnotherCaptureNamesStaysStaged(t *testing.T) {
 	handle := session.Stage(t, "record.md", []byte("The record."))
 	first := session.Start(t, "capture", nil)
 	second := session.Start(t, "capture", nil)
-	for _, serve := range []*sdd.WorkflowServe{first, second} {
+	for i, serve := range []*sdd.WorkflowServe{first, second} {
 		draft := captureDraft()
+		if i > 0 {
+			draft = secondCaptureDraft()
+		}
 		draft["attachments"] = []any{handle}
 		session.Report(t, serve.Instance, draft)
 	}

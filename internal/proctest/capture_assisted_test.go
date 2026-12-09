@@ -185,7 +185,7 @@ func TestAssisted_TheCatchUpNamesTheApproval(t *testing.T) {
 func TestAssisted_AnAdjustPlaysTheRevisionBackAgain(t *testing.T) {
 	world, session := authorshipWorld(t, proctest.WithAssistedDialogue())
 	instance := sealedCapture(t, session, assistedDirective())
-	serve := session.Answer(t, instance, "playback", "adjust", map[string]any{"body": "Guiding directive: the fixture retries the flaky step once, never twice."}, "say it is never twice")
+	serve := session.Answer(t, instance, "playback", "adjust", map[string]any{"body": "# " + captureTitle + "\n\nGuiding directive: the fixture retries the flaky step once, never twice."}, "say it is never twice")
 	proctest.RequireStep(t, serve, "playback")
 	if world.LLM.Calls("preflight") != 2 {
 		t.Errorf("the revision should be checked again before its playback, got %d pre-flight calls", world.LLM.Calls("preflight"))

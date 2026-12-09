@@ -3,7 +3,6 @@ package local_test
 import (
 	"context"
 	"fmt"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -51,7 +50,7 @@ const cloneRepoID = model.RepoID("example.test/acme/example-sdd")
 // syncedClone is the sdd-owned clone of a graph repository whose remote the
 // test stands in for, made the way sdd makes it: the one place sync runs
 // automatically. It returns the clone and the bare remote.
-func syncedClone(t *testing.T, files map[string]string) (*gitRepository, string) {
+func syncedClone(t *testing.T) (*gitRepository, string) {
 	t.Helper()
 	remote := test.NewGraphRemote(t, cloneRepoID)
 	seed := map[string]string{
@@ -59,7 +58,6 @@ func syncedClone(t *testing.T, files map[string]string) (*gitRepository, string)
 		".sdd/graph/.keep": "",
 		".gitignore":       ".sdd/tmp/\n.sdd/config.local.yaml\n.sdd/graph/.sdd-runtime/\n",
 	}
-	maps.Copy(seed, files)
 	remote.Commit(t, "sdd: init", seed)
 	gate := gitgate.New(gitgate.Options{StateDir: t.TempDir(), Limits: func(string) gitgate.Limits { return model.DefaultGitLimits() }})
 	dir, _, err := repos.NewGraphClones(repos.Locations{DataRoot: canonicalTempDir(t)}, git.GraphClones{}, gate, syncstate.CloneLocks{}).Ensure(t.Context(), cloneRepoID, "")
@@ -88,7 +86,7 @@ func summaryRunner() pkgllm.Runner {
 
 func captureDraft(binding sdd.SessionBinding, entryID string) sdd.EntryDraft {
 	return sdd.EntryDraft{
-		Kind: "gap", Layer: "tactical", Confidence: "high", Body: "Engine capture under sync.",
+		Kind: "gap", Layer: "tactical", Confidence: "high", Body: "# Engine capture under automatic sync\n\nEngine capture under sync.",
 		EntryID: entryID, Publication: sdd.PublicationKey{Session: binding.SessionID, Sequence: 1, Discriminator: "new-entry"},
 	}
 }
@@ -113,7 +111,7 @@ func TestEngineCapturePublishesOnlyFromAGraphClone(t *testing.T) {
 		checkout  func(t *testing.T) (*gitRepository, string)
 		published bool
 	}{
-		{name: "graph clone", checkout: func(t *testing.T) (*gitRepository, string) { return syncedClone(t, nil) }, published: true},
+		{name: "graph clone", checkout: func(t *testing.T) (*gitRepository, string) { return syncedClone(t) }, published: true},
 		{name: "code repository set to auto", checkout: func(t *testing.T) (*gitRepository, string) { return syncedRepository(t, "auto") }},
 		{name: "code repository set to manual", checkout: func(t *testing.T) (*gitRepository, string) { return syncedRepository(t, "manual") }},
 	} {
@@ -136,7 +134,7 @@ func TestEngineCapturePublishesOnlyFromAGraphClone(t *testing.T) {
 }
 
 func TestEngineCaptureRecordsARejectedPush(t *testing.T) {
-	repo, remote := syncedClone(t, nil)
+	repo, remote := syncedClone(t)
 	application, identity, binding := repo.captureApplication(t, summaryRunner())
 
 	allowPushes := rejectPushes(t, remote)
@@ -198,7 +196,7 @@ func TestALeaseStartPullsOnlyIntoAGraphClone(t *testing.T) {
 		checkout func(t *testing.T) (*gitRepository, string)
 		pulled   bool
 	}{
-		{name: "graph clone", checkout: func(t *testing.T) (*gitRepository, string) { return syncedClone(t, nil) }, pulled: true},
+		{name: "graph clone", checkout: func(t *testing.T) (*gitRepository, string) { return syncedClone(t) }, pulled: true},
 		{name: "code repository set to auto", checkout: func(t *testing.T) (*gitRepository, string) { return syncedRepository(t, "auto") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -219,7 +217,7 @@ func TestALeaseStartPullsOnlyIntoAGraphClone(t *testing.T) {
 func TestTheTimerRoundFetchesOnlyWhileTheLeaseHolds(t *testing.T) {
 	for _, leased := range []bool{true, false} {
 		t.Run(fmt.Sprintf("leased %v", leased), func(t *testing.T) {
-			repo, remote := syncedClone(t, nil)
+			repo, remote := syncedClone(t)
 			if leased {
 				lease(t, repo)
 			}
@@ -236,7 +234,7 @@ func TestTheTimerRoundFetchesOnlyWhileTheLeaseHolds(t *testing.T) {
 }
 
 func TestSyncDue(t *testing.T) {
-	repo, _ := syncedClone(t, nil)
+	repo, _ := syncedClone(t)
 	due, err := repo.targets().SyncDue(t.Context(), "main")
 	if err != nil {
 		t.Fatal(err)
@@ -282,7 +280,7 @@ func pauseOnConflict(t *testing.T, repo *gitRepository, source string) {
 }
 
 func TestSyncGraphPausesOnAConflictUntilMerged(t *testing.T) {
-	repo, remote := syncedClone(t, nil)
+	repo, remote := syncedClone(t)
 	lease(t, repo)
 	source := pushUpstream(t, remote, ".sdd/graph/shared.md", "theirs\n", "sdd: edit elsewhere")
 	pauseOnConflict(t, repo, source)
@@ -327,7 +325,7 @@ func TestSyncGraphPausesOnAConflictUntilMerged(t *testing.T) {
 }
 
 func TestEngineCaptureCommitsLocallyWhilePaused(t *testing.T) {
-	repo, remote := syncedClone(t, nil)
+	repo, remote := syncedClone(t)
 	pauseOnConflict(t, repo, pushUpstream(t, remote, ".sdd/graph/shared.md", "theirs\n", "sdd: edit elsewhere"))
 	published := gitIn(t, "", "-C", remote, "rev-parse", "main")
 
@@ -344,7 +342,7 @@ func TestEngineCaptureCommitsLocallyWhilePaused(t *testing.T) {
 }
 
 func TestConcurrentSyncRoundsNeverOverlap(t *testing.T) {
-	repo, remote := syncedClone(t, nil)
+	repo, remote := syncedClone(t)
 	lease(t, repo)
 	for i := range 3 {
 		pushUpstream(t, remote, fmt.Sprintf(".sdd/graph/upstream-%d.md", i), "upstream\n", "sdd: capture upstream")
@@ -375,7 +373,7 @@ func TestConcurrentSyncRoundsNeverOverlap(t *testing.T) {
 }
 
 func TestHeldSyncLockKeepsARoundOut(t *testing.T) {
-	repo, remote := syncedClone(t, nil)
+	repo, remote := syncedClone(t)
 	lease(t, repo)
 	upstream := pushUpstream(t, remote, ".sdd/graph/upstream.md", "upstream\n", "sdd: capture upstream")
 	_, state, err := syncstate.Open(t.Context(), filepath.Join(repo.root, ".sdd", "graph"))
@@ -402,7 +400,7 @@ func TestHeldSyncLockKeepsARoundOut(t *testing.T) {
 }
 
 func TestPublishWaitsForTheSyncLock(t *testing.T) {
-	repo, remote := syncedClone(t, nil)
+	repo, remote := syncedClone(t)
 	before := gitIn(t, "", "-C", remote, "rev-parse", "main")
 	// The sync lock alone, as another process's round holds it, never this
 	// graph directory's own lock.

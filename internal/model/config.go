@@ -258,17 +258,6 @@ func (SyncMode) AllowedValues() []string {
 	return closedValues(SyncModeManual, SyncModeAuto)
 }
 
-type TitlesConfig struct {
-	// Backfill lets session starts, engine calls, the serve timer and
-	// `sdd sync` title untitled entries, each with model calls and a commit;
-	// off unless a layer switches it on.
-	Backfill *bool `yaml:"backfill,omitempty"`
-}
-
-func (c TitlesConfig) Backfills() bool {
-	return c.Backfill != nil && *c.Backfill
-}
-
 // DialogueConfig holds how engine sessions treat the choices procedures put
 // to the user.
 type DialogueConfig struct {
@@ -453,6 +442,17 @@ func ResolveSecretRulesUpdate(cfg SecretsConfig) SecretRulesUpdate {
 		return DefaultSecretRulesUpdate
 	}
 	return cfg.RulesUpdate
+}
+
+type TitlesConfig struct {
+	// Backfill lets each `sdd serve` start title a batch of untitled entries
+	// in the background, with model calls and a commit; off unless a layer
+	// switches it on.
+	Backfill *bool `yaml:"backfill,omitempty"`
+}
+
+func (c TitlesConfig) Backfills() bool {
+	return c.Backfill != nil && *c.Backfill
 }
 
 // EmbeddingConfig holds settings for the search index's embedding provider.

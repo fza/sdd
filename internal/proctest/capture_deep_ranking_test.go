@@ -40,7 +40,7 @@ func kappaEntries() []*model.Entry {
 
 func kappaDraft() map[string]any {
 	draft := captureDraft()
-	draft["body"] = "A tactical gap: the fixture observes kappa."
+	draft["body"] = "# Tactical gap fixture observes nbed1\n\nA tactical gap: the fixture observes kappa."
 	return draft
 }
 

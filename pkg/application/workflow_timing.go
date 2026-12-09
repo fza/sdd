@@ -359,12 +359,16 @@ func (w *WorkflowSession) runWorkflowWritingGuideDelta(ctx *engine.Context) erro
 	changed := textdiff.ChangedPassages(base.Text, text)
 	guideFindings := []query.GuideFinding{}
 	if len(changed) > 0 {
-		findings, err := w.app.writingGuideCheck(w.ctx, w.identity, w.instanceProject(ctx.Instance), w.draftFromStore(ctx.Store), changed)
+		result, err := w.app.writingGuideCheck(w.ctx, w.identity, w.instanceProject(ctx.Instance), w.draftFromStore(ctx.Store), changed)
 		refused, credential := credentialGuideFinding(err)
 		if credential {
 			guideFindings = append(guideFindings, refused)
 		} else if err != nil {
 			return fmt.Errorf("writingGuideDelta: %w", err)
+		}
+		var findings []GuideFinding
+		if result != nil {
+			findings = result.Findings
 		}
 		for _, f := range findings {
 			// The model sees the whole draft as context; what it judges is the change.

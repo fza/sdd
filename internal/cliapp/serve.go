@@ -97,6 +97,11 @@ func serveCmd(launchCachePrune func(dir, logPath string) error, updates updateSo
 			if err != nil {
 				return err
 			}
+			waitBackfill, err := startServeBackfill(ctx, cmd)
+			if err != nil {
+				return err
+			}
+			defer waitBackfill()
 			timerCtx, stopTimer := context.WithCancel(ctx)
 			timerDone := make(chan struct{})
 			go func() {
@@ -811,6 +816,9 @@ func buildServedProject(ctx context.Context, cmd *cli.Command, timeoutFlag strin
 		Relevance: verdicts, Proofs: proofs, CalibrationRuns: calibrationRuns,
 		Prefilter: prefilter,
 		Ranking:   ranking,
+		Notices: func(context.Context) ([]string, error) {
+			return meta.TitleBackfillNotices(sddDir, cfg.Titles.Backfills())
+		},
 	})
 	if err != nil {
 		return nil, err

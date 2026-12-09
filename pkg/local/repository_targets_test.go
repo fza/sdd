@@ -28,11 +28,11 @@ func TestRepositoryTargetPublishesCaptureThroughOneCommit(t *testing.T) {
 	summaries := 0
 	application, identity, binding := repo.captureApplication(t, pkgllm.RunnerFunc(func(context.Context, pkgllm.Request) (pkgllm.Result, error) {
 		summaries++
-		return pkgllm.Result{Text: fmt.Sprintf(`{"title": "Committed capture", "summary": "Rendered summary %d."}`, summaries)}, nil
+		return pkgllm.Result{Text: fmt.Sprintf(`{"title": "Rendered title %d", "summary": "Rendered summary %d."}`, summaries, summaries)}, nil
 	}))
 	const entryID = "20260914-020000-s-tac-cap"
 	draft := sdd.EntryDraft{
-		Kind: "gap", Layer: "tactical", Confidence: "high", Body: "Local capture is committed once.",
+		Kind: "gap", Layer: "tactical", Confidence: "high", Body: "# Local capture commit\n\nLocal capture is committed once.",
 		EntryID: entryID, Publication: sdd.PublicationKey{Session: binding.SessionID, Sequence: 1, Discriminator: "new-entry"},
 	}
 
@@ -53,8 +53,8 @@ func TestRepositoryTargetPublishesCaptureThroughOneCommit(t *testing.T) {
 	if !strings.Contains(message, "SDD-Mutation: "+draft.Publication.String()) || strings.Contains(message, string(binding.SessionID)) {
 		t.Fatalf("publication commit = %q; want the opaque publication ID without the session handle", message)
 	}
-	if subject := repo.git("log", "-1", "--format=%s"); subject != "sdd: signal tactical Committed capture" {
-		t.Errorf("a capture committed on retry should name what was captured, got %q", subject)
+	if subject := repo.git("log", "-1", "--format=%s"); subject != "sdd: signal tactical Local capture commit" {
+		t.Errorf("a capture committed on retry should name the published title, got %q", subject)
 	}
 	if !strings.Contains(message, "\nEntry: "+entryID+"\n") {
 		t.Errorf("a capture committed on retry should name its entry ID, got %q", message)
@@ -84,11 +84,11 @@ func TestRepositoryTargetCommitNamesTheCapture(t *testing.T) {
 	repo.write(".sdd/config.yaml", "repo_id: example\ngraph_dir: .sdd/graph\ndefault_branch: main\n")
 	repo.write("global-config.yaml", "")
 	application, identity, binding := repo.captureApplication(t, pkgllm.RunnerFunc(func(context.Context, pkgllm.Request) (pkgllm.Result, error) {
-		return pkgllm.Result{Text: `{"title": "Capture commit subjects", "summary": "A rendered summary text."}`}, nil
+		return pkgllm.Result{Text: `{"summary": "A rendered summary text."}`}, nil
 	}))
 	draft := sdd.EntryDraft{
 		Kind: "directive", Layer: "process", Confidence: "high", Intent: "pending",
-		Body:    "Every capture commit names its entry.",
+		Body:    "# Capture commit subjects\n\nEvery capture commit names its entry.",
 		EntryID: "20260914-020001-d-prc-cap", Publication: sdd.PublicationKey{Session: binding.SessionID, Sequence: 1, Discriminator: "new-entry"},
 	}
 	if _, err := application.CreateEntry(t.Context(), identity, "example", binding, draft); err != nil {
@@ -252,7 +252,7 @@ func TestRepositoryTargetsWriteAndReadAtTheCheckoutSchema(t *testing.T) {
 	}))
 	const entryID = "20260914-020000-s-tac-old"
 	draft := sdd.EntryDraft{
-		Kind: "gap", Layer: "tactical", Confidence: "high", Body: "A checkout on an older schema keeps it.",
+		Kind: "gap", Layer: "tactical", Confidence: "high", Body: "# Capture on an older schema checkout\n\nA checkout on an older schema keeps it.",
 		EntryID: entryID, Publication: sdd.PublicationKey{Session: binding.SessionID, Sequence: 1, Discriminator: "new-entry"},
 	}
 	if _, err := application.CreateEntry(t.Context(), identity, "example", binding, draft); err != nil {
@@ -262,7 +262,7 @@ func TestRepositoryTargetsWriteAndReadAtTheCheckoutSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if committed := repo.git("show", "HEAD:.sdd/graph/"+relPath); !strings.Contains(committed, "\ntitle: Test title") {
+	if committed := repo.git("show", "HEAD:.sdd/graph/"+relPath); !strings.Contains(committed, "\ntitle: Capture on an older schema checkout") {
 		t.Errorf("a capture into a schema-1 checkout should carry its title:\n%s", committed)
 	}
 	info, err := application.Info(t.Context(), identity, "example", sdd.InfoRequest{Branch: "main"})
@@ -284,7 +284,7 @@ func TestRepositoryTargetSetsUpTheMergeDriver(t *testing.T) {
 		return pkgllm.Result{Text: `{"title": "test title", "summary": "A rendered summary text."}`}, nil
 	}))
 	draft := sdd.EntryDraft{
-		Kind: "gap", Layer: "tactical", Confidence: "high", Body: "Local capture sets up the merge driver.",
+		Kind: "gap", Layer: "tactical", Confidence: "high", Body: "# Local capture with the merge driver\n\nLocal capture sets up the merge driver.",
 		EntryID: "20260914-020000-s-tac-mdr", Publication: sdd.PublicationKey{Session: binding.SessionID, Sequence: 1, Discriminator: "new-entry"},
 	}
 	driver := func() string {

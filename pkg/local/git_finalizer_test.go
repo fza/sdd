@@ -155,7 +155,7 @@ func TestGitFinalizerFailsAtOnceOnOtherErrors(t *testing.T) {
 // A retry whose commit landed in a graph clone without being recorded
 // records it, so the clone upkeep keeps the capture.
 func TestGitFinalizerRecordsALandedCommitOnRetry(t *testing.T) {
-	clone, _ := syncedClone(t, nil)
+	clone, _ := syncedClone(t)
 	const entryPath = "2026/11/07-120000-s-tac-api.md"
 	clone.write(".sdd/graph/"+entryPath, "entry\n")
 	clone.git("add", ".sdd/graph/"+entryPath)

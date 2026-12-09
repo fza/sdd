@@ -11,7 +11,7 @@ func TestCLINewIsRefusedUnderGroundingEnforcement(t *testing.T) {
 	f := newAppFixture(t)
 	f.write(t, ".sdd/config.yaml", "repo_id: example.test/cli\ngraph_dir: decisions\ndefault_branch: main\nlanguage: de\nverify:\n  mode: grounding\n")
 
-	result := f.run(t, "new", "--confidence", "high", "--skip-preflight", "s", "tac", "An ungrounded signal.")
+	result := f.run(t, "new", "--confidence", "high", "--skip-preflight", "s", "tac", "# Ungrounded signal for the test\n\nAn ungrounded signal.")
 	if result.err == nil {
 		t.Fatal("sdd new should be refused where verify.mode enforces grounding")
 	}
@@ -21,7 +21,7 @@ func TestCLINewIsRefusedUnderGroundingEnforcement(t *testing.T) {
 		}
 	}
 
-	result = f.run(t, "new", "--confidence", "high", "--skip-preflight", "--skip-grounding", "--dry-run", "s", "tac", "A bypassed signal.")
+	result = f.run(t, "new", "--confidence", "high", "--skip-preflight", "--skip-grounding", "--dry-run", "s", "tac", "# Signal bypassing the grounding gate\n\nA bypassed signal.")
 	if result.err != nil {
 		t.Fatalf("--skip-grounding should pass the refusal: %v\n%s", result.err, result.stderr)
 	}

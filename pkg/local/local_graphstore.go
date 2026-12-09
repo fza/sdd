@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/gofrs/flock"
 	"github.com/networkteam/sdd/internal/meta"
@@ -149,6 +150,31 @@ func (s *FilesystemGraphStore) ReadAttachmentPage(_ context.Context, entryID, fi
 func (s *FilesystemGraphStore) lock() (*flock.Flock, error) { return lockGraph(s.dir) }
 
 func lockGraph(dir string) (*flock.Flock, error) { return syncstate.LockGraph(dir) }
+
+// graphLockFile is the lock file lockGraph takes, unlocked.
+func graphLockFile(dir string) (*flock.Flock, error) {
+	runtimeDir, err := meta.EnsureRuntimeDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	return flock.New(filepath.Join(runtimeDir, "graph.lock")), nil
+}
+
+// GraphLock is the lock of graph directory Dir that the store and the Git
+// finalizer take, for a writer outside them.
+type GraphLock struct{ Dir string }
+
+// LockGraph waits for the graph lock until ctx ends.
+func (l GraphLock) LockGraph(ctx context.Context) (release func() error, err error) {
+	lock, err := graphLockFile(l.Dir)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := lock.TryLockContext(ctx, 50*time.Millisecond); err != nil {
+		return nil, err
+	}
+	return lock.Unlock, nil
+}
 
 func graphDirectoryRevision(dir string) (string, error) {
 	var files []string

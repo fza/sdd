@@ -46,7 +46,7 @@ func TestHooks_VerifyEventsFireAroundTheDeepExchange(t *testing.T) {
 
 	serve = session.Answer(t, x.instance, "deepAnswer", "accept", nil, "")
 	proctest.RequireStep(t, serve, "deepProposal")
-	session.Answer(t, x.instance, "deepProposal", "accept", map[string]any{"body": "A tactical gap: the fixture observes the attachment writer dropping a file."}, "")
+	session.Answer(t, x.instance, "deepProposal", "accept", map[string]any{"body": deepHeading + "A tactical gap: the fixture observes the attachment writer dropping a file."}, "")
 	left := scripted.RunsAt("capture.verify")
 	if len(left) != 1 || left[0].Payload["transition"] != "assemble" {
 		t.Fatalf("accepting a changed draft should leave the verify step once, back to assemble, got %+v", left)

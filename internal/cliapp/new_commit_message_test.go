@@ -22,10 +22,9 @@ func TestNewCommitNamesTheEntryInSubjectAndBody(t *testing.T) {
 
 	runApp(t, project,
 		"new", "signal", "tactical",
-		"A capture commit that names its entry can be found in the history by the entry's ID.",
+		"# Entry ID in the commit\n\nA capture commit that names its entry can be found in the history by the entry's ID.",
 		"--confidence", "high", "--skip-preflight",
 		"--summary", "The capture commit names its entry.",
-		"--title", "Entry ID in the commit",
 	)
 
 	entries := graphEntries(t, graphDir)

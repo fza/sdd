@@ -16,6 +16,7 @@ import (
 // stagedBody is a staged capture body of lines that tag says apart.
 func stagedBody(tag string, repeat int) string {
 	var body strings.Builder
+	body.WriteString("# Large playback fixture draft\n\n")
 	for i := range 9 {
 		fmt.Fprintf(&body, "Paragraph %d %s: %s\n", i, tag, strings.Repeat("the playback fixture observes one more thing about the draft under load. ", repeat))
 	}
@@ -96,7 +97,7 @@ func requireDraftWholeAndFirst(t *testing.T, serve mcpserver.ServeResult) {
 // it applies.
 func TestAPlaybackServesItsDraftWholeAndFirst(t *testing.T) {
 	t.Run("served by next", func(t *testing.T) {
-		cs, session, capture := largePlayback(t, stagedBody("as revised", 8), true)
+		cs, session, capture := largePlayback(t, stagedBody("as revised", 10), true)
 		var serve mcpserver.ServeResult
 		call(t, cs, "next", map[string]any{"session": session, "instance": capture}, &serve)
 		requireDraftWholeAndFirst(t, serve)
