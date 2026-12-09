@@ -335,9 +335,9 @@ sdd counts every git network operation it starts in a bucket per host: SSH, HTTP
 Once a clone may fetch again, each span of one cooldown that passes without a fetch earns its host and protocol one credit. The credit expires one hour after its span began. A credit lets one operation run inside its cooldown:
 
 - The push of commits sdd just wrote, such as a capture into a connected repository right after its last push.
-- A sync you command with `sdd repo sync` or the `sync_repos` tool, its fetch or its push.
+- A sync you command with `sdd sync`, `sdd repo sync` or the `sync_repos` tool, its fetch or its push.
 
-Other reads and the rounds `sdd serve` runs on its own never spend a credit. Even with one, fetches of one repository stay at least 1 minute apart and its pushes at least 10 seconds apart, the hourly and per-minute limits and `concurrency` still apply, and the cooldown after a failed operation holds. Without a credit the operation waits for its cooldown.
+A sync you command also spends its credit past the wait a failed fetch or push set, so you can check a fix at once; a failure the host answered with a rate limit still holds it. An operation a failure holds back is named that way, such as `sync: push skipped: the last push failed at 14:02, next allowed at 14:07`. The push after a capture and the rounds `sdd serve` runs keep that wait. Other reads and the rounds `sdd serve` runs on its own never spend a credit. Even with one, fetches of one repository stay at least 1 minute apart and its pushes at least 10 seconds apart, and the hourly and per-minute limits and `concurrency` still apply. Without a credit the operation waits for its cooldown.
 
 ### Credential scan
 

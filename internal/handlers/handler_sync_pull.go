@@ -24,6 +24,7 @@ func (h *Handler) SyncPull(ctx context.Context, cmd *command.SyncPullCmd) error 
 		return err
 	}
 	defer release()
+	ctx = gitgate.WithCommand(gitgate.WithCredits(ctx, gitgate.Fetch))
 
 	clean, err := h.puller.IsClean(ctx)
 	if err != nil {
@@ -42,7 +43,7 @@ func (h *Handler) SyncPull(ctx context.Context, cmd *command.SyncPullCmd) error 
 	deferred, isDeferred := deferral(err)
 	if isDeferred {
 		if cmd.OnDeferred != nil {
-			cmd.OnDeferred(deferred.Next)
+			cmd.OnDeferred(gitDeferral(deferred))
 		}
 		out, err = h.puller.MergeFetched(ctx)
 	}

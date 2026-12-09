@@ -508,3 +508,34 @@ func TestKeepGraphCloneRemovesAPlantedLocalConfig(t *testing.T) {
 		t.Error("a local config in the clone should be removed")
 	}
 }
+
+// A push the server refuses ends the round on the protocol that reached it:
+// the other protocol meets the same rule, and its own failure would hide the
+// refusal.
+func TestCloneStopsAtARefusedPush(t *testing.T) {
+	remote := seededRemote(t)
+	dir := sddClone(t, model.ProtocolHTTPS)
+	hook := filepath.Join(remote.Bare, "hooks", "pre-receive")
+	err := os.WriteFile(hook, []byte("#!/bin/sh\necho 'GitLab: You are not allowed to push code to protected branches on this project.' >&2\nexit 1\n"), 0o755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sddEntry := ".sdd/graph/2026/11/07-150000-s-tac-sdd.md"
+	writeFile(t, dir, sddEntry, "by sdd\n")
+	test.Git(t, dir, "add", sddEntry)
+	test.Git(t, dir, "commit", "-q", "-m", "sdd: signal tactical refused")
+
+	err = git.CLI{Dir: dir}.Push(admitted(t, context.Background()))
+	if err == nil {
+		t.Fatal("the refused push should fail")
+	}
+	if !model.PushRefused(err) {
+		t.Errorf("the failure should be the server's refusal, got %v", err)
+	}
+	if strings.Contains(err.Error(), model.ProtocolSSH+":") {
+		t.Errorf("a refusal over https should not try ssh, got %v", err)
+	}
+	if detail := model.GitFailureDetail(err); !strings.HasPrefix(detail, "over https, the remote refuses pushes to this branch") {
+		t.Errorf("the detail should name the protocol and the protected branch, got %q", detail)
+	}
+}

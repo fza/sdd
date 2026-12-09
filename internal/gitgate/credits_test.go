@@ -281,8 +281,49 @@ func TestNoCreditAfterAFailure(t *testing.T) {
 	}
 
 	skip := deferred(t, runAt(t, setup, gitgate.WithCredits(t.Context(), gitgate.Push), target, gitgate.Push, failedAt.Add(15*time.Second)))
-	if skip.Reason != gitgate.ReasonCooldown || !skip.Next.Equal(failedAt.Add(30*time.Second)) {
-		t.Errorf("a failed push should keep its cooldown, got %v", skip)
+	if skip.Reason != gitgate.ReasonFailed || !skip.Next.Equal(failedAt.Add(30*time.Second)) || !skip.FailedAt.Equal(failedAt) {
+		t.Errorf("a failed push should keep its back-off and name the failure, got %v", skip)
+	}
+}
+
+// A sync the user commands spends its credit past a failure's back-off, once
+// the floor has passed, so a fix can be checked at once; a failure the host
+// rate-limited still holds it.
+func TestCommandedCreditAfterAFailure(t *testing.T) {
+	cases := []struct {
+		name    string
+		failure string
+		paid    bool
+	}{
+		{name: "refused push", failure: "! [remote rejected] main -> main (pre-receive hook declined)", paid: true},
+		{name: "rate-limited push", failure: "error: RPC failed; HTTP 429"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			setup := newSetup(t)
+			target := setup.clone(t, "git@gitlab.com:group/project.git")
+			mustRun(t, setup, t.Context(), target, gitgate.Fetch, t0)
+			failedAt := t0.Add(20*time.Minute + time.Second)
+			setup.clock.Set(failedAt)
+			runs := 0
+			err := setup.gate().Run(t.Context(), target, gitgate.Push, failingOp(t, &runs, tc.failure))
+			if err == nil {
+				t.Fatal("the push should fail")
+			}
+			commanded := gitgate.WithCommand(gitgate.WithCredits(t.Context(), gitgate.Push))
+
+			skip := deferred(t, runAt(t, setup, commanded, target, gitgate.Push, failedAt.Add(5*time.Second)))
+			if skip.Reason != gitgate.ReasonFailed || tc.paid && !skip.Next.Equal(failedAt.Add(10*time.Second)) {
+				t.Errorf("a commanded push should wait out the floor after a failure, got %v", skip)
+			}
+			err = runAt(t, setup, commanded, target, gitgate.Push, failedAt.Add(10*time.Second))
+			if tc.paid && err != nil {
+				t.Errorf("a commanded push should run past the failure's back-off, got %v", err)
+			}
+			if !tc.paid && deferred(t, err).Reason != gitgate.ReasonFailed {
+				t.Errorf("a rate-limited failure should hold a commanded push, got %v", err)
+			}
+		})
 	}
 }
 

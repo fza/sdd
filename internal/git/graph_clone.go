@@ -200,7 +200,7 @@ func buildGraphClone(ctx context.Context, dir string, remotes []cloneRemote, con
 			working = remote.name
 			break
 		}
-		failures = append(failures, fmt.Errorf("%s: %w", remote.name, fetchErr))
+		failures = append(failures, &model.RemoteFailure{Protocol: remote.name, Err: fetchErr})
 	}
 	if working == "" {
 		return errors.Join(append([]error{ErrGraphUnreachable}, failures...)...)
@@ -327,7 +327,8 @@ func (c CLI) runRemote(ctx context.Context, args ...string) (string, error) {
 // withRemote runs operation against the clone's remotes in protocol order,
 // switching the recorded protocol when another one worked. A failed ssh retry
 // after a day on https renews the https record, so the retry costs one
-// timeout a day.
+// timeout a day. A push the server refused ends the round: the other protocol
+// reaches the same server and its rule.
 func (c CLI) withRemote(ctx context.Context, operation func(remote string) error) error {
 	branch, err := c.CurrentBranch(ctx)
 	if err != nil {
@@ -349,8 +350,11 @@ func (c CLI) withRemote(ctx context.Context, operation func(remote string) error
 	var failures []error
 	for _, protocol := range model.ProtocolOrder(recorded, since, now) {
 		opErr := operation(protocol)
+		if opErr != nil && model.PushRefused(opErr) {
+			return errors.Join(append(failures, &model.RemoteFailure{Protocol: protocol, Err: opErr})...)
+		}
 		if opErr != nil {
-			failures = append(failures, fmt.Errorf("%s: %w", protocol, opErr))
+			failures = append(failures, &model.RemoteFailure{Protocol: protocol, Err: opErr})
 			continue
 		}
 		if protocol == recorded && len(failures) > 0 {

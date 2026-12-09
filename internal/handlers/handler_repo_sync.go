@@ -63,7 +63,7 @@ func (h *Handler) RepoSync(ctx context.Context, cmd *command.RepoSyncCmd) error 
 	targets := cmd.RepoIDs
 	mode := connectedSync{clone: true, explicit: true}
 	if !cmd.Due {
-		ctx = gitgate.WithCredits(ctx, gitgate.Fetch, gitgate.Push)
+		ctx = gitgate.WithCommand(gitgate.WithCredits(ctx, gitgate.Fetch, gitgate.Push))
 	}
 	switch {
 	case cmd.Due:
@@ -229,9 +229,9 @@ func (h *Handler) syncConnected(ctx context.Context, repo repos.ConnectedRepo, m
 		Explicit:  mode.explicit,
 		PushOnly:  pushOnly,
 		OnSkipped: func() { skipped = true },
-		OnDeferred: func(_ string, at time.Time) {
-			if next.IsZero() || at.Before(next) {
-				next = at
+		OnDeferred: func(deferral model.GitDeferral) {
+			if next.IsZero() || deferral.Next.Before(next) {
+				next = deferral.Next
 			}
 		},
 		OnPushed: func(int) { pushed = true },
