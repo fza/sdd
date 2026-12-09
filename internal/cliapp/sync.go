@@ -13,6 +13,7 @@ import (
 	"github.com/networkteam/sdd/internal/command"
 	"github.com/networkteam/sdd/internal/finders"
 	"github.com/networkteam/sdd/internal/git"
+	"github.com/networkteam/sdd/internal/gitgate"
 	"github.com/networkteam/sdd/internal/handlers"
 	"github.com/networkteam/sdd/internal/meta"
 	"github.com/networkteam/sdd/internal/model"
@@ -103,6 +104,7 @@ func fetchAndReport(ctx context.Context, cmd *cli.Command, graphDir string) erro
 	}
 	var state model.SyncState
 	var reason string
+	ctx = gitgate.WithCommand(gitgate.WithCredits(ctx, gitgate.Fetch))
 	err = handlers.New(handlers.Options{GraphFetcher: graphRepo, Gate: gate}).FetchGraph(ctx, &command.FetchGraphCmd{
 		OnFetched:  func(fetched model.SyncState, why string) { state, reason = fetched, why },
 		OnDeferred: func(deferral model.GitDeferral) { printDeferred(cmd.Writer, deferral) },
