@@ -78,7 +78,16 @@ type verdict struct {
 	viaCredit bool
 	reason    Reason
 	next      time.Time
+	failedAt  time.Time
 	buckets   []string
+}
+
+// payment is what may run an operation inside its cooldown: a credit, past a
+// success's cooldown, and for a sync the user commands also past a failure's
+// back-off.
+type payment struct {
+	credit      bool
+	pastFailure bool
 }
 
 type reservation struct {
@@ -98,7 +107,7 @@ func (g *Gate) Due(target Target, kind Kind) (due bool, next time.Time, err erro
 	if err != nil {
 		return false, time.Time{}, err
 	}
-	v, err := g.check(context.Background(), target, kind, limits, now, false)
+	v, err := g.check(context.Background(), target, kind, limits, now, payment{})
 	if err != nil {
 		return false, time.Time{}, err
 	}
@@ -125,8 +134,8 @@ func (g *Gate) Run(ctx context.Context, target Target, kind Kind, op func(ctx co
 
 	// Checked before waiting for a slot, so an operation in cooldown is not
 	// held up to SlotWait only to be refused.
-	spend := creditsFor(ctx, kind)
-	precheck, err := g.check(ctx, target, kind, limits, g.now(), spend)
+	pay := paymentFor(ctx, kind)
+	precheck, err := g.check(ctx, target, kind, limits, g.now(), pay)
 	if err != nil {
 		return err
 	}
@@ -144,7 +153,7 @@ func (g *Gate) Run(ctx context.Context, target Target, kind Kind, op func(ctx co
 	if err != nil {
 		return err
 	}
-	res, v, err := g.admit(ctx, target, kind, limits, spend)
+	res, v, err := g.admit(ctx, target, kind, limits, pay)
 	if err != nil || !v.due {
 		removeErr := os.Remove(traceFile)
 		if err != nil {
@@ -237,10 +246,10 @@ func (g *Gate) limitsFor(target Target) (Limits, error) {
 }
 
 func (g *Gate) deferred(target Target, kind Kind, v verdict) error {
-	return &DeferredError{Target: target, Kind: kind, Reason: v.reason, Next: v.next}
+	return &DeferredError{Target: target, Kind: kind, Reason: v.reason, Next: v.next, FailedAt: v.failedAt}
 }
 
-func (g *Gate) check(ctx context.Context, target Target, kind Kind, limits Limits, now time.Time, spend bool) (verdict, error) {
+func (g *Gate) check(ctx context.Context, target Target, kind Kind, limits Limits, now time.Time, pay payment) (verdict, error) {
 	unlock, err := g.store.lock(ctx, true)
 	if err != nil {
 		return verdict{}, err
@@ -250,10 +259,10 @@ func (g *Gate) check(ctx context.Context, target Target, kind Kind, limits Limit
 	if err != nil {
 		return verdict{}, err
 	}
-	return evaluate(l, target, kind, limits, now, spend), nil
+	return evaluate(l, target, kind, limits, now, pay), nil
 }
 
-func (g *Gate) admit(ctx context.Context, target Target, kind Kind, limits Limits, spend bool) (reservation, verdict, error) {
+func (g *Gate) admit(ctx context.Context, target Target, kind Kind, limits Limits, pay payment) (reservation, verdict, error) {
 	unlock, err := g.store.lock(ctx, false)
 	if err != nil {
 		return reservation{}, verdict{}, err
@@ -264,7 +273,7 @@ func (g *Gate) admit(ctx context.Context, target Target, kind Kind, limits Limit
 		return reservation{}, verdict{}, err
 	}
 	now := g.now()
-	v := evaluate(l, target, kind, limits, now, spend)
+	v := evaluate(l, target, kind, limits, now, pay)
 	if !v.due {
 		return reservation{}, v, nil
 	}
@@ -292,10 +301,11 @@ func (g *Gate) admit(ctx context.Context, target Target, kind Kind, limits Limit
 	return res, v, nil
 }
 
-// evaluate decides whether kind is due for target at now. With spend, a
+// evaluate decides whether kind is due for target at now. With pay.credit, a
 // credit in each of target's buckets pays past a cooldown a success started,
-// never past the floor.
-func evaluate(l *ledger, target Target, kind Kind, limits Limits, now time.Time, spend bool) verdict {
+// and with pay.pastFailure also past the back-off of a failure the host did
+// not rate-limit; never past the floor.
+func evaluate(l *ledger, target Target, kind Kind, limits Limits, now time.Time, pay payment) verdict {
 	l.accrue(target.Host, limits, now)
 	repo := l.Repos[target.Repo]
 	if repo == nil {
@@ -310,15 +320,27 @@ func evaluate(l *ledger, target Target, kind Kind, limits Limits, now time.Time,
 		record = repo.Fetch
 	}
 	if record != nil && (kind != Clone || record.CloneFailed) && now.Before(record.Next) {
+		failed := record.Outcome != "" && record.Outcome != outcomeOK
+		held := verdict{reason: ReasonCooldown, next: record.Next}
+		if failed {
+			held = verdict{reason: ReasonFailed, next: record.Next, failedAt: record.FailedAt}
+		}
+		floor := record.LastAttempt.Add(creditFloor(kind))
+		pastFailure := pay.credit && pay.pastFailure && failed && record.Outcome != outcomeRateLimited
 		switch {
+		case pastFailure && now.Before(floor):
+			held.next = floor
+			return held
+		case pastFailure && l.hasCredit(repo, target, limits, now):
+			v.viaCredit = true
 		case !record.RetryAt.IsZero() && !now.Before(record.RetryAt):
 			v.viaRetry = true
 		case !record.RetryAt.IsZero():
-			return verdict{reason: ReasonRetryWait, next: record.RetryAt}
-		case !spend || record.Outcome != outcomeOK || !l.hasCredit(repo, target, limits, now):
-			return verdict{reason: ReasonCooldown, next: record.Next}
-		case now.Before(record.LastAttempt.Add(creditFloor(kind))):
-			return verdict{reason: ReasonCooldown, next: record.LastAttempt.Add(creditFloor(kind))}
+			return verdict{reason: ReasonRetryWait, next: record.RetryAt, failedAt: record.FailedAt}
+		case !pay.credit || record.Outcome != outcomeOK || !l.hasCredit(repo, target, limits, now):
+			return held
+		case now.Before(floor):
+			return verdict{reason: ReasonCooldown, next: floor}
 		default:
 			v.viaCredit = true
 		}
@@ -326,7 +348,7 @@ func evaluate(l *ledger, target Target, kind Kind, limits Limits, now time.Time,
 
 	// Automatic fetches leave the rest of each hourly limit to pushes and
 	// commanded syncs.
-	reserve := kind == Push || spend
+	reserve := kind == Push || pay.credit
 	for _, b := range bucketsFor(repo, target, limits) {
 		limit := b.limit
 		if !reserve {

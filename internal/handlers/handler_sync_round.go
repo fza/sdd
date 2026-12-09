@@ -83,9 +83,9 @@ func (h *Handler) fetchUpstream(ctx context.Context, cmd *command.FetchGraphCmd)
 	deferred, isDeferred := deferral(err)
 	switch {
 	case isDeferred:
-		slogutils.FromContext(ctx).Debug("sync: fetch deferred", "repo", deferred.Target.Repo, "reason", deferred.Reason, "next", deferred.Next)
+		slogutils.FromContext(ctx).Debug("sync: fetch deferred", "repo", deferred.Target.Repo, "reason", deferred.Reason, "next", deferred.Next.Local())
 		if cmd.OnDeferred != nil {
-			cmd.OnDeferred(string(gitgate.Fetch), deferred.Next)
+			cmd.OnDeferred(gitDeferral(deferred))
 		}
 		return model.SyncStateSkipped, "", nil
 	case err != nil && err != fetchErr:
@@ -107,6 +107,9 @@ func (h *Handler) SyncRound(ctx context.Context, cmd *command.SyncRoundCmd) erro
 	if h.fetcher == nil {
 		h.reportBlocked(ctx, model.SyncBlocked{Kind: model.SyncBlockedGraphMissing, Since: h.now(), Detail: h.graphDir})
 		return nil
+	}
+	if cmd.Explicit {
+		ctx = gitgate.WithCommand(gitgate.WithCredits(ctx, gitgate.Fetch, gitgate.Push))
 	}
 	release, err := h.takeSyncLock(ctx, cmd.Explicit)
 	if err != nil {
@@ -271,9 +274,9 @@ func (h *Handler) publish(ctx context.Context, round *command.SyncRoundCmd) (boo
 	deferred, isDeferred := deferral(err)
 	switch {
 	case isDeferred:
-		slogutils.FromContext(ctx).Debug("sync: push deferred", "repo", deferred.Target.Repo, "reason", deferred.Reason, "next", deferred.Next)
+		slogutils.FromContext(ctx).Debug("sync: push deferred", "repo", deferred.Target.Repo, "reason", deferred.Reason, "next", deferred.Next.Local())
 		if round != nil && round.OnDeferred != nil {
-			round.OnDeferred(string(gitgate.Push), deferred.Next)
+			round.OnDeferred(gitDeferral(deferred))
 		}
 		return true, nil
 	case blocked && err == pushErr:
@@ -290,7 +293,11 @@ func (h *Handler) publish(ctx context.Context, round *command.SyncRoundCmd) (boo
 
 func (h *Handler) retryPush(ctx context.Context, push *command.PushGraphCmd, pushErr error) (bool, error) {
 	failed := func(cause error) (bool, error) {
-		return true, h.recordBlocked(ctx, model.SyncBlocked{Kind: model.SyncBlockedPushFailed, Detail: model.GitFailureDetail(cause)})
+		upstream, err := h.pusher.UpstreamRef(ctx)
+		if err != nil {
+			return false, errors.Join(cause, fmt.Errorf("resolving upstream: %w", err))
+		}
+		return true, h.recordBlocked(ctx, model.SyncBlocked{Kind: model.SyncBlockedPushFailed, Upstream: upstream, Detail: model.GitFailureDetail(cause)})
 	}
 	if h.graphPuller == nil {
 		return failed(pushErr)

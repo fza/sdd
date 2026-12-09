@@ -13,8 +13,8 @@ type FetchGraphCmd struct {
 	// that kept the fetch from running or succeeding, with its reason; a fetch
 	// the gate deferred is SyncStateSkipped.
 	OnFetched func(state model.SyncState, reason string)
-	// OnDeferred is invoked with the time a fetch the gate deferred may run.
-	OnDeferred func(operation string, next time.Time)
+	// OnDeferred is invoked for a fetch the gate deferred.
+	OnDeferred func(deferral model.GitDeferral)
 }
 
 // SyncRoundCmd captures intent to run one automatic sync round of the graph
@@ -30,9 +30,8 @@ type SyncRoundCmd struct {
 	// OnSkipped is invoked when another process holds the sync lock and the
 	// round did not run.
 	OnSkipped func()
-	// OnDeferred is invoked per operation the git gate deferred, with the
-	// time it may run.
-	OnDeferred func(operation string, next time.Time)
+	// OnDeferred is invoked per operation the git gate deferred.
+	OnDeferred func(deferral model.GitDeferral)
 	// OnPushed is invoked after a push with the number of commits it
 	// published.
 	OnPushed func(commits int)
