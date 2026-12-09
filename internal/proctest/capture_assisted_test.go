@@ -91,11 +91,14 @@ func TestAssisted_ThePlaybackShowsTheDraftedReason(t *testing.T) {
 	for _, want := range []string{
 		"Show a directive's intent in the person's terms (does it apply from now on, or is it work still to be done?), and never name the posture.",
 		"For a draft that supersedes a directive, propose that directive's intent as your inference.",
-		"through the AskUserQuestion tool", "reason: " + assistedReason, "the drafted reason and a directive's intent with it",
+		"reason: " + assistedReason, "the drafted reason and a directive's intent with it",
 	} {
 		if !strings.Contains(serve.Instructions, want) {
 			t.Errorf("the playback should say %q, got:\n%s", want, serve.Instructions)
 		}
+	}
+	if !strings.Contains(serve.Goal, "through the AskUserQuestion tool") {
+		t.Errorf("the playback goal should name the question tool, got: %s", serve.Goal)
 	}
 	for _, posture := range []string{"`pending`: needs follow-up", "`guiding`: a standing guideline", "`settled`: closed when written"} {
 		if strings.Contains(serve.Instructions, posture) {

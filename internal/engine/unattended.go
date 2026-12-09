@@ -78,7 +78,7 @@ func (s *Session) checkUnattended(inst *Instance, step *Step, choice, userWords 
 	case u == nil:
 		return nil
 	case s.personAnswersAt(inst, step) && userWords == "":
-		return fmt.Errorf("%s is the person's now that the agent's unattended answers are spent: put it to them through %s and relay their answer verbatim as userWords; end your turn until they give one", step.ID, s.HowToAsk())
+		return fmt.Errorf("%s is the person's now that the agent's unattended answers are spent: put it to them as your own question rules say, else through %s, and relay their answer verbatim as userWords; end your turn until they give one", step.ID, s.HowToAsk())
 	case s.personAnswersAt(inst, step):
 		return nil
 	case inst.unattendedSpent(step):
@@ -171,7 +171,7 @@ func (inst *Instance) unpark(to string) {
 // heldForPersonLane tells the agent how the person answers a step an
 // assisted session holds for them.
 func (s *Session) heldForPersonLane(inst *Instance, step *Step) ServeLane {
-	return ServeLane{Name: "parked", Authored: true, Text: fmt.Sprintf("Held at %s for the person: %s. Put this choice to them through %s and relay their answer verbatim as `userWords`; your own reason no longer passes here. No answer yet? End your turn: the move stays parked, and resume_session %s serves it again.", step.ID, inst.parking.Reason, s.HowToAsk(), s.ID)}
+	return ServeLane{Name: "parked", Authored: true, Text: fmt.Sprintf("Held at %s for the person: %s. Put this choice to them as your own question rules say, else through %s, and relay their answer verbatim as `userWords`; your own reason no longer passes here. No answer yet? End your turn: the move stays parked, and resume_session %s serves it again.", step.ID, inst.parking.Reason, s.HowToAsk(), s.ID)}
 }
 
 // park parks inst at step for a person, serving the agent nothing to answer.
