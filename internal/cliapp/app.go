@@ -728,16 +728,6 @@ func infoCmd(updates updateSource) *cli.Command {
 			if err != nil {
 				return err
 			}
-			if sddDir != "" {
-				cfg, err := loadConfig()
-				if err != nil {
-					return err
-				}
-				result.Notices, err = meta.TitleBackfillNotices(sddDir, cfg != nil && cfg.Titles.Backfills())
-				if err != nil {
-					return err
-				}
-			}
 			block, err := syncBlocked(ctx)
 			if err != nil {
 				return err

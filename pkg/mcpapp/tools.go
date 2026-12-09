@@ -551,7 +551,6 @@ type InfoResult struct {
 	GraphSchema  int                `json:"graphSchema,omitempty" jsonschema:"schema version the graph records; entries are written at it"`
 	BinarySchema int                `json:"binarySchema,omitempty" jsonschema:"schema version this build writes by default"`
 	SecretRules  SecretRulesResult  `json:"secretRules" jsonschema:"the gitleaks rule file credential scans use"`
-	Notices      []string           `json:"notices,omitempty" jsonschema:"what the host tells every session of the project now, such as a failed background title backfill; tell the user"`
 }
 
 type SecretRulesResult struct {
@@ -1560,7 +1559,6 @@ func (s *toolSet) info(ctx context.Context, req *mcp.CallToolRequest, args InfoA
 		Project: string(info.Project.ID), Participant: info.Participant, Language: info.Language, Search: info.Search,
 		Version: s.version, Update: s.updates.notice(), GraphSchema: info.GraphSchema, BinarySchema: info.BinarySchema,
 		SyncBlocked: syncBlockedResult(info.SyncBlocked), SecretRules: secretRulesResult(info.SecretRules),
-		Notices: info.Notices,
 	}, nil
 
 }

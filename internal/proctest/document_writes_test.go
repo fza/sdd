@@ -256,41 +256,7 @@ func TestCapture_SummaryCorrectionStampsUpdated(t *testing.T) {
 	}
 }
 
-// A title correction alone rewrites the entry too, so it stamps updated.
-func TestApplication_TitleCorrectionStampsUpdated(t *testing.T) {
-	at := time.Date(2026, 11, 30, 11, 30, 15, 500, time.FixedZone("CET", 3600))
-	world, session := newCaptureWorld(t, "title-stamp", proctest.WithClock(sdd.ClockFunc(func() time.Time { return at })))
-	before := entryIDsOnDisk(t, world.GraphDir)
-	serve := session.Start(t, "capture", nil)
-	instance := serve.Instance
-	session.Report(t, instance, captureDraft())
-	serve = session.Answer(t, instance, "playback", "confirm", nil, "publish the observation")
-	proctest.RequireStep(t, serve, "verifySummary")
-	entryID := writtenEntryID(t, world.GraphDir, before)
-	rel, err := model.IDToRelPath(entryID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	content, err := os.ReadFile(filepath.Join(world.GraphDir, rel))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	_, err = world.App.ReplaceSummary(t.Context(), world.Identity, "proctest", session.WF.Binding(), sdd.SummaryReplacement{
-		Publication:  sdd.PublicationKey{Session: session.ID, Sequence: 99, Discriminator: "replaceSummary:" + entryID},
-		EntryID:      entryID,
-		ExpectedBlob: sdd.GitBlobID(content),
-		Title:        "A corrected title",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if updated := proctest.LoadEntry(t, world.GraphDir, entryID).Updated; !updated.Equal(at.Truncate(time.Second)) {
-		t.Fatalf("the retitled entry should carry the clock's time as updated, got %v", updated)
-	}
-}
-
-// A summary correction naming the summary and title the entry already carries
+// A summary correction naming the summary the entry already carries
 // publishes nothing: the file keeps its bytes, nothing is completed, and its
 // key stays free, so a later real correction under it still writes and stamps
 // updated.
@@ -315,31 +281,28 @@ func TestApplication_SummaryCorrectionWithTheSameSummaryWritesNothing(t *testing
 	}
 	stored := proctest.LoadEntry(t, world.GraphDir, entryID)
 	completions := finalizer.calls
-	replace := func(summary, title string) {
+	replace := func(summary string) {
 		t.Helper()
 		_, err := world.App.ReplaceSummary(t.Context(), world.Identity, "proctest", session.WF.Binding(), sdd.SummaryReplacement{
 			Publication:  sdd.PublicationKey{Session: session.ID, Sequence: 99, Discriminator: "replaceSummary:" + entryID},
 			EntryID:      entryID,
 			ExpectedBlob: sdd.GitBlobID(captured),
 			Summary:      summary,
-			Title:        title,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	for _, same := range []struct{ summary, title string }{{stored.Summary, ""}, {"", stored.Title}, {stored.Summary, stored.Title}} {
-		replace(same.summary, same.title)
-		if got, err := os.ReadFile(path); err != nil || string(got) != string(captured) {
-			t.Fatalf("a correction leaving the summary and title as they were should keep the file byte for byte (err %v):\n%s", err, got)
-		}
-		if finalizer.calls != completions {
-			t.Fatalf("a correction leaving the summary and title as they were should complete nothing, got %d completions", finalizer.calls-completions)
-		}
+	replace(stored.Summary)
+	if got, err := os.ReadFile(path); err != nil || string(got) != string(captured) {
+		t.Fatalf("a correction leaving the summary as it was should keep the file byte for byte (err %v):\n%s", err, got)
+	}
+	if finalizer.calls != completions {
+		t.Fatalf("a correction leaving the summary as it was should complete nothing, got %d completions", finalizer.calls-completions)
 	}
 
-	replace("The corrected summary.", "")
+	replace("The corrected summary.")
 	entry := proctest.LoadEntry(t, world.GraphDir, entryID)
 	if entry.Summary != "The corrected summary." || !entry.Updated.Equal(at.Truncate(time.Second)) {
 		t.Fatalf("a real correction should write the summary and stamp updated, got summary %q updated %v", entry.Summary, entry.Updated)

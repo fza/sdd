@@ -230,7 +230,7 @@ func TestSummarizeTitleNeedsOneEntry(t *testing.T) {
 func TestSummarizeNamesAnUnchangedEntryUnchanged(t *testing.T) {
 	const (
 		entryID      = "20260914-020000-s-tac-mig"
-		title        = "Filled title"
+		title        = "A filled fixture title"
 		summary      = "A stored summary that stays."
 		otherSummary = "Another stored summary that stays."
 	)

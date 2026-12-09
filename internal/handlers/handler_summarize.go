@@ -65,9 +65,7 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) (err
 
 	// Determine which entries to process.
 	var entries []*model.Entry
-	if cmd.Backfill {
-		entries = model.UntitledNewestFirst(graph.Entries, model.TitleBackfillBatch)
-	} else if len(cmd.EntryIDs) > 0 {
+	if len(cmd.EntryIDs) > 0 {
 		resolvedIDs, err := graph.ResolveIDs(cmd.EntryIDs)
 		if err != nil {
 			return err
@@ -221,40 +219,38 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) (err
 				return fmt.Errorf("summarizing %s: %w", entry.ID, err)
 			}
 
+			// Apply the answer under write lock, then format and write file
+			// under read lock so FormatFrontmatter sees a consistent entry.
+			graphMu.Lock()
+			before := model.FormatEntryFile(entry)
+			if writeTitle {
+				entry.Title = result.Title
+			}
+			if writeSummary {
+				entry.Summary = result.Summary
+			}
+			written := entry.MarkUpdatedIfChanged(before, h.now())
+			graphMu.Unlock()
+
+			if !written {
+				if cmd.OnUnchanged != nil {
+					cmd.OnUnchanged(entry.ID)
+				}
+				return nil
+			}
+
 			relPath, err := model.IDToRelPath(entry.ID)
 			if err != nil {
 				return fmt.Errorf("computing path for %s: %w", entry.ID, err)
 			}
 			filePath := filepath.Join(h.graphDir, relPath)
 
-			if cmd.Backfill {
-				written, err := h.writeBackfilledTitle(ctx, entry.ID, filePath, result, !writeSummary)
-				if err != nil || !written {
-					return err
-				}
-				graphMu.Lock()
-				entry.Title = result.Title
-				graphMu.Unlock()
-			} else {
-				// Apply the answer under write lock, then format and write
-				// file under read lock so FormatFrontmatter sees a consistent
-				// entry.
-				graphMu.Lock()
-				if writeTitle {
-					entry.Title = result.Title
-				}
-				if writeSummary {
-					entry.Summary = result.Summary
-				}
-				graphMu.Unlock()
+			graphMu.RLock()
+			fileContent := model.FormatEntryFile(entry)
+			graphMu.RUnlock()
 
-				graphMu.RLock()
-				fileContent := model.FormatFrontmatter(entry) + "\n" + entry.Content + "\n"
-				graphMu.RUnlock()
-
-				if err := os.WriteFile(filePath, []byte(fileContent), 0644); err != nil {
-					return fmt.Errorf("writing %s: %w", filePath, err)
-				}
+			if err := os.WriteFile(filePath, []byte(fileContent), 0644); err != nil {
+				return fmt.Errorf("writing %s: %w", filePath, err)
 			}
 
 			pathsMu.Lock()
@@ -281,7 +277,7 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) (err
 			msg = fmt.Sprintf("sdd: summarize %s", cmd.EntryIDs[0])
 		}
 		slices.Sort(commitPaths)
-		if err := h.commitSummarized(ctx, cmd.Backfill, msg, commitPaths); err != nil {
+		if err := h.committer.Commit(msg, commitPaths...); err != nil {
 			return errors.Join(runErr, commitFailure(err, msg, commitPaths))
 		}
 		if err := h.afterGraphCommit(ctx, msg); err != nil {
@@ -289,25 +285,6 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) (err
 		}
 	}
 	return runErr
-}
-
-// commitSummarized commits the written entry files, a backfill's under the
-// graph lock beside the other writers of the graph. A stopped backfill still
-// commits what it wrote: its written files would otherwise stay uncommitted.
-func (h *Handler) commitSummarized(ctx context.Context, backfill bool, msg string, paths []string) (err error) {
-	if !backfill {
-		return h.committer.Commit(msg, paths...)
-	}
-	release, err := h.graphLock.LockGraph(context.WithoutCancel(ctx))
-	if err != nil {
-		return fmt.Errorf("taking the graph lock: %w", err)
-	}
-	defer func() {
-		if releaseErr := release(); releaseErr != nil {
-			err = errors.Join(err, fmt.Errorf("releasing the graph lock: %w", releaseErr))
-		}
-	}()
-	return h.committer.Commit(msg, paths...)
 }
 
 // summarizeExplicit writes a user-supplied summary, title or both on a single
@@ -326,6 +303,7 @@ func (h *Handler) summarizeExplicit(ctx context.Context, graph *model.Graph, idA
 		return fmt.Errorf("%s is an embedded base entry — its summary ships with the binary and cannot be replaced here", id)
 	}
 
+	before := model.FormatEntryFile(entry)
 	if cmd.ExplicitText != nil {
 		summary := strings.TrimSpace(*cmd.ExplicitText)
 		if summary == "" {
@@ -350,6 +328,12 @@ func (h *Handler) summarizeExplicit(ctx context.Context, graph *model.Graph, idA
 		}
 		entry.Title = title
 	}
+	if !entry.MarkUpdatedIfChanged(before, h.now()) {
+		if cmd.OnUnchanged != nil {
+			cmd.OnUnchanged(entry.ID)
+		}
+		return nil
+	}
 
 	relPath, err := model.IDToRelPath(entry.ID)
 	if err != nil {
@@ -357,8 +341,7 @@ func (h *Handler) summarizeExplicit(ctx context.Context, graph *model.Graph, idA
 	}
 	filePath := filepath.Join(h.graphDir, relPath)
 
-	fileContent := model.FormatFrontmatter(entry) + "\n" + entry.Content + "\n"
-	if err := os.WriteFile(filePath, []byte(fileContent), 0644); err != nil {
+	if err := os.WriteFile(filePath, []byte(model.FormatEntryFile(entry)), 0644); err != nil {
 		return fmt.Errorf("writing %s: %w", filePath, err)
 	}
 

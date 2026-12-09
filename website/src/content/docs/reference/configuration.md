@@ -30,7 +30,6 @@ sdd --local-config ~/ci-local.yaml config get participant
 | `sync.default.*`, `sync.hosts.*` | User-global | The git limits. sdd reads them from the user-global file only. |
 | `secrets.rules_update` | User-global | Every scan on the machine shares one rule file. sdd reads it from the user-global file only. |
 | `dialogue.mode` | User-global or local | Set per person. sdd ignores it in the project file. |
-| `titles.backfill` | Any file | The project file switches it on for everyone on the project. The local file overrides that for one checkout. |
 | `graph_dir`, `default_branch`, `repo_id`, `language`, `skill_scope`, `supported_agents`, `dependencies` | Project | These describe the repository. sdd ignores them in the user-global file. |
 | `repos` | User-global | sdd ignores it in the project files. |
 | `events.channels.*` | Project | How each [event channel](#event-store) is shared is the team's choice. sdd ignores the key in the other files. |
@@ -347,12 +346,6 @@ Other reads and the rounds `sdd serve` runs on its own never spend a credit. Eve
 | `secrets.rules_update` | `daily` | `daily`: the [daily sweep](#the-daily-sweep) fetches the rule file of gitleaks' latest release when it is newer than the one in use. `off`: sdd asks GitHub nothing and [scans for credentials](/sdd/working-modes/#capture) with the rule file built into sdd only, also when it fetched a newer one before. Read from the user-global file only. |
 
 `sdd config set` refuses any other value. In the user-global file, another value fails every command but `sdd config set` and `unset`, and every call to a running `sdd serve`, with an error naming the file, the key, the value and the valid values. In a project or local file the key is ignored with a warning, whatever its value.
-
-### Titles
-
-| Key | Default | Meaning |
-| --- | --- | --- |
-| `titles.backfill` | `false` | `true` lets each start of `sdd serve` fill the [missing titles](/sdd/guides/browsing-the-graph/) of the 10 newest untitled entries in the background, at most once every 15 minutes per checkout, with one model call per entry, and commit them as `sdd: summarize N entries`. A failed run is logged by `sdd serve` and served to every session as a notice in its opening, in the `info` tool and in `sdd info`, until a later run succeeds. `false` makes `sdd serve` call no model and commit nothing for titles. `sdd summarize` still fills titles on request. |
 
 ### Connected repositories
 

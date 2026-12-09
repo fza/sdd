@@ -14,7 +14,7 @@ import (
 
 func doneDraft() map[string]any {
 	return map[string]any{
-		"body":        "The fixture directive was carried out; this records the work as done.",
+		"body":        "# Fixture directive carried out as done\n\nThe fixture directive was carried out; this records the work as done.",
 		"entryKind":   "done",
 		"layer":       "tactical",
 		"refs":        []any{map[string]any{"id": captureRefID, "kind": "builds-on", "desc": "carries it out"}},

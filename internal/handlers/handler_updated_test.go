@@ -56,7 +56,6 @@ func TestSummarizeStampsUpdated(t *testing.T) {
 		{name: "named entries", cmd: command.SummarizeCmd{EntryIDs: []string{summarizedEntry}}, stamped: []string{summarizedEntry}, notStamped: []string{emptyEntry, titledEntry}},
 		{name: "all", cmd: command.SummarizeCmd{}, stamped: []string{summarizedEntry, emptyEntry}, notStamped: []string{titledEntry}},
 		{name: "all forced", cmd: command.SummarizeCmd{Force: true}, stamped: []string{summarizedEntry, emptyEntry, titledEntry}},
-		{name: "title backfill", cmd: command.SummarizeCmd{Backfill: true}, stamped: []string{summarizedEntry, emptyEntry}, notStamped: []string{titledEntry}},
 		{name: "explicit text", cmd: command.SummarizeCmd{EntryIDs: []string{emptyEntry}, ExplicitText: &text}, stamped: []string{emptyEntry}, notStamped: []string{summarizedEntry, titledEntry}},
 		{name: "explicit title", cmd: command.SummarizeCmd{EntryIDs: []string{emptyEntry}, ExplicitTitle: &title}, stamped: []string{emptyEntry}, notStamped: []string{summarizedEntry, titledEntry}},
 	}
