@@ -97,7 +97,7 @@ func TestServeSearchDuringReembedUnderChangedCapFindsEveryEntry(t *testing.T) {
 
 func TestServeSearchDuringReembedCitesOnlyTheReembeddedVersion(t *testing.T) {
 	graphDir, cacheRoot := fillThenInterruptServeReembed(t)
-	results := readerSearch(t, graphDir, cacheRoot).Results
+	results := searchText(readerSearch(t, graphDir, cacheRoot))
 	if !strings.Contains(results, reembedSecondParagraphEnd) {
 		t.Errorf("the re-embedded entry should be cited from its version under the new cap:\n%s", results)
 	}
