@@ -28,23 +28,26 @@ type ShowOptions struct {
 	// (terminal columns). Zero falls back to a sensible default. Ignored by
 	// the plain renderer, which never reflows the body.
 	Width int
+	// AttachmentPaths renders attachments as paths below the graph directory
+	// instead of names, for a reader that opens the files itself (the CLI).
+	AttachmentPaths bool
 }
 
-// RenderShow writes the plain-markdown show output for the shown entries
-// (query.ShowResult.ShownEntries). Each entry renders as a YAML frontmatter
-// envelope + raw markdown body, followed by compact markdown trees for the
-// upstream and downstream neighborhoods (each present to the depth the query
-// set; an empty direction is omitted). Entries are separated by a blank line —
-// each is a self-contained frontmatter+body markdown document.
+// RenderShow writes the plain-markdown show output for shown entries. Each
+// renders as a YAML frontmatter envelope + raw markdown body, followed by
+// compact markdown trees for the upstream and downstream neighborhoods (each
+// present to the depth the query set; an empty direction is omitted). Entries
+// are separated by a blank line — each is a self-contained frontmatter+body
+// markdown document.
 //
 // This is the agent / pipe / `--format text` renderer; the styled terminal
 // renderer (RenderShowStyled) reads the same data.
 func RenderShow(w io.Writer, entries []types.ShownEntry, opts ShowOptions) error {
-	for i, entry := range entries {
+	for i, shown := range entries {
 		if i > 0 {
 			fmt.Fprintln(w)
 		}
-		if err := renderShowEntry(w, entry, opts); err != nil {
+		if err := renderShown(w, shown, opts); err != nil {
 			return err
 		}
 	}
@@ -63,13 +66,13 @@ func ShowText(entries []types.ShownEntry, r *Repeats) (string, error) {
 	return strings.TrimRight(rendered.String(), "\n"), nil
 }
 
-func renderShowEntry(w io.Writer, entry types.ShownEntry, opts ShowOptions) error {
-	if pointer, held := opts.Repeats.pointer(entry.ID, entry.Brief); held {
+func renderShown(w io.Writer, g types.ShownEntry, opts ShowOptions) error {
+	if pointer, held := opts.Repeats.pointer(g.Entry.DisplayID, g.Entry.Brief); held {
 		fmt.Fprintln(w, pointer)
-		renderShowChains(w, entry, opts)
+		renderShowChains(w, g, opts)
 		return nil
 	}
-	if err := writeEnvelope(w, entry, opts); err != nil {
+	if err := writeEnvelope(w, g.Entry, opts); err != nil {
 		return err
 	}
 	fmt.Fprintln(w)
@@ -78,40 +81,40 @@ func renderShowEntry(w io.Writer, entry types.ShownEntry, opts ShowOptions) erro
 	// (d-cpt-5wv).
 	fmt.Fprintln(w, "# body")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, opts.Repeats.serve(entry.ID, mdcompose.DemoteTo(entry.Body, bodyHeadingLevel)))
-	renderShowChains(w, entry, opts)
+	fmt.Fprintln(w, opts.Repeats.serve(g.Entry.DisplayID, mdcompose.DemoteTo(g.Entry.Body, bodyHeadingLevel)))
+	renderShowChains(w, g, opts)
 	return nil
 }
 
-func renderShowChains(w io.Writer, entry types.ShownEntry, opts ShowOptions) {
-	if len(entry.Upstream) > 0 || len(entry.UpstreamTruncated) > 0 {
+func renderShowChains(w io.Writer, g types.ShownEntry, opts ShowOptions) {
+	if len(g.Upstream) > 0 || len(g.UpstreamTruncated) > 0 {
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "# upstream")
 		fmt.Fprintln(w)
-		for _, item := range entry.Upstream {
-			renderTreeItem(w, item, entry.ID, opts.Repeats)
+		for _, item := range g.Upstream {
+			renderTreeItem(w, item, g.Entry.DisplayID, opts.Repeats)
 		}
-		renderDirectionCut(w, entry.UpstreamTruncated)
+		renderDirectionCut(w, g.UpstreamTruncated)
 	}
 
-	if len(entry.Downstream) > 0 || len(entry.DownstreamTruncated) > 0 {
+	if len(g.Downstream) > 0 || len(g.DownstreamTruncated) > 0 {
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "# downstream")
 		fmt.Fprintln(w)
-		for _, item := range entry.Downstream {
-			renderTreeItem(w, item, entry.ID, opts.Repeats)
+		for _, item := range g.Downstream {
+			renderTreeItem(w, item, g.Entry.DisplayID, opts.Repeats)
 		}
-		renderDirectionCut(w, entry.DownstreamTruncated)
+		renderDirectionCut(w, g.DownstreamTruncated)
 	}
 }
 
 // renderDirectionCut names the primary's own children a chain budget kept out
 // of the direction entirely — the direction-level honest frontier.
-func renderDirectionCut(w io.Writer, ids []string) {
-	if len(ids) == 0 {
+func renderDirectionCut(w io.Writer, refs []types.TruncatedRef) {
+	if len(refs) == 0 {
 		return
 	}
-	fmt.Fprintf(w, "+%d more entries truncated (chain budget): %s\n", len(ids), strings.Join(ids, ", "))
+	fmt.Fprintf(w, "+%d more entries truncated (chain budget): %s\n", len(refs), truncatedIDs(refs))
 }
 
 // showEnvelope is the YAML frontmatter envelope for the primary entry. It
@@ -122,142 +125,110 @@ func renderDirectionCut(w io.Writer, ids []string) {
 // renders after the scannable tail, and Summary last (and only with
 // --with-summary), so neither pushes the scannable fields down.
 type showEnvelope struct {
-	ID           string             `yaml:"id"`
-	Type         string             `yaml:"type"`
-	Kind         string             `yaml:"kind,omitempty"`
-	Layer        string             `yaml:"layer"`
-	Title        string             `yaml:"title,omitempty"`
-	Confidence   string             `yaml:"confidence,omitempty"`
-	Intent       string             `yaml:"intent,omitempty"`
-	Participants []string           `yaml:"participants,omitempty"`
-	Canonical    string             `yaml:"canonical,omitempty"`
-	Aliases      []string           `yaml:"aliases,omitempty"`
-	ActorKind    string             `yaml:"actor_kind,omitempty"`
-	Class        string             `yaml:"class,omitempty"`
-	Actor        string             `yaml:"actor,omitempty"`
-	Topics       []string           `yaml:"topics,omitempty"`
-	Index        *envelopeFactIndex `yaml:"index,omitempty"`
-	Refs         []model.Ref        `yaml:"refs,omitempty"`
-	Closes       []string           `yaml:"closes,omitempty"`
-	Supersedes   []string           `yaml:"supersedes,omitempty"`
-	Approves     []string           `yaml:"approves,omitempty"`
-	DecidedBy    string             `yaml:"decided-by,omitempty"`
-	RunBy        string             `yaml:"run-by,omitempty"`
-	ApprovedBy   string             `yaml:"approved-by,omitempty"`
-	ReasonBy     string             `yaml:"reason-by,omitempty"`
-	IntentBy     string             `yaml:"intent-by,omitempty"`
-	AgentMark    string             `yaml:"agent-mark,omitempty"`
-	Reason       string             `yaml:"reason,omitempty"`
-	Attachments  []string           `yaml:"attachments,omitempty"`
-	Preflight    string             `yaml:"preflight,omitempty"`
-	Grounding    string             `yaml:"grounding,omitempty"`
-	Verification string             `yaml:"verification,omitempty"`
-	Status       string             `yaml:"status,omitempty"`
-	Time         string             `yaml:"time"`
-	Params       yaml.Node          `yaml:"params,omitempty"`
-	State        yaml.Node          `yaml:"state,omitempty"`
-	Steps        yaml.Node          `yaml:"steps,omitempty"`
-	Framing      yaml.Node          `yaml:"framing,omitempty"`
-	Summary      string             `yaml:"summary,omitempty"`
+	ID           string               `yaml:"id"`
+	Type         types.EntryType      `yaml:"type"`
+	Kind         types.Kind           `yaml:"kind,omitempty"`
+	Layer        types.Layer          `yaml:"layer"`
+	Title        string               `yaml:"title,omitempty"`
+	Confidence   types.Confidence     `yaml:"confidence,omitempty"`
+	Intent       types.Intent         `yaml:"intent,omitempty"`
+	Participants []string             `yaml:"participants,omitempty"`
+	Canonical    string               `yaml:"canonical,omitempty"`
+	Aliases      []string             `yaml:"aliases,omitempty"`
+	ActorKind    string               `yaml:"actor_kind,omitempty"`
+	Class        types.ProcedureClass `yaml:"class,omitempty"`
+	Actor        string               `yaml:"actor,omitempty"`
+	Topics       []string             `yaml:"topics,omitempty"`
+	Index        *model.FactIndex     `yaml:"index,omitempty"`
+	Refs         []model.Ref          `yaml:"refs,omitempty"`
+	Closes       []string             `yaml:"closes,omitempty"`
+	Supersedes   []string             `yaml:"supersedes,omitempty"`
+	Approves     []string             `yaml:"approves,omitempty"`
+	DecidedBy    string               `yaml:"decided-by,omitempty"`
+	RunBy        string               `yaml:"run-by,omitempty"`
+	ApprovedBy   string               `yaml:"approved-by,omitempty"`
+	ReasonBy     string               `yaml:"reason-by,omitempty"`
+	IntentBy     string               `yaml:"intent-by,omitempty"`
+	AgentMark    string               `yaml:"agent-mark,omitempty"`
+	Reason       string               `yaml:"reason,omitempty"`
+	Attachments  []string             `yaml:"attachments,omitempty"`
+	Preflight    string               `yaml:"preflight,omitempty"`
+	Grounding    string               `yaml:"grounding,omitempty"`
+	Verification string               `yaml:"verification,omitempty"`
+	Status       string               `yaml:"status,omitempty"`
+	Time         string               `yaml:"time"`
+	Params       yaml.Node            `yaml:"params,omitempty"`
+	State        yaml.Node            `yaml:"state,omitempty"`
+	Steps        yaml.Node            `yaml:"steps,omitempty"`
+	Framing      yaml.Node            `yaml:"framing,omitempty"`
+	Summary      string               `yaml:"summary,omitempty"`
 }
 
-// envelopeFactIndex is the fact index in model.FactIndex's frontmatter shape.
-type envelopeFactIndex struct {
-	Title string `yaml:"title"`
-	Topic string `yaml:"topic"`
+func envelopeAttachments(e types.GraphEntry, opts ShowOptions) []string {
+	dir, err := model.AttachDirRelPath(e.ID)
+	if !opts.AttachmentPaths || err != nil {
+		return e.Attachments
+	}
+	out := make([]string, len(e.Attachments))
+	for i, name := range e.Attachments {
+		out[i] = dir + "/" + name
+	}
+	return out
 }
 
-func writeEnvelope(w io.Writer, entry types.ShownEntry, opts ShowOptions) error {
+func writeEnvelope(w io.Writer, e types.GraphEntry, opts ShowOptions) error {
 	env := showEnvelope{
-		ID:           entry.ID,
-		Type:         entry.Type,
-		Layer:        entry.Layer,
-		Kind:         entry.Kind,
-		Title:        entry.Title,
-		Confidence:   entry.Confidence,
-		Intent:       entry.Intent,
-		Participants: entry.Participants,
-		Canonical:    entry.Canonical,
-		Aliases:      entry.Aliases,
-		ActorKind:    entry.ActorKind,
-		Class:        entry.Class,
-		Actor:        entry.Actor,
-		Topics:       entry.Topics,
-		Refs:         envelopeRefs(entry.Refs),
-		Closes:       entry.Closes,
-		Supersedes:   entry.Supersedes,
-		Approves:     entry.Approves,
-		DecidedBy:    entry.DecidedBy,
-		RunBy:        entry.RunBy,
-		ApprovedBy:   entry.ApprovedBy,
-		ReasonBy:     entry.ReasonBy,
-		IntentBy:     entry.IntentBy,
-		AgentMark:    FormatAgentMark(entry.AgentMark),
-		Reason:       entry.Reason,
-		Attachments:  entry.Attachments,
-		Preflight:    entry.Preflight,
-		Grounding:    entry.Grounding,
-		Verification: entry.Verification,
-		Status:       formatStatusTrailValue(entry.DerivedStatus),
-		Time:         entry.Time.Format("2006-01-02 15:04:05"),
+		ID:           e.DisplayID,
+		Type:         e.Type,
+		Layer:        e.Layer,
+		Kind:         e.Kind,
+		Title:        e.Title,
+		Confidence:   e.Confidence,
+		Intent:       e.Intent,
+		Participants: e.Participants,
+		Canonical:    e.Canonical,
+		Aliases:      e.Aliases,
+		ActorKind:    e.ActorKind,
+		Class:        e.Class,
+		Actor:        e.Actor,
+		Topics:       topicLabels(e.Topics),
+		Index:        envelopeIndex(e.Index),
+		Refs:         envelopeRefs(e.Refs),
+		Closes:       e.Closes,
+		Supersedes:   e.Supersedes,
+		Approves:     e.Approves,
+		DecidedBy:    e.DecidedBy,
+		RunBy:        e.RunBy,
+		ApprovedBy:   e.ApprovedBy,
+		ReasonBy:     e.ReasonBy,
+		IntentBy:     e.IntentBy,
+		AgentMark:    FormatAgentMark(e.AgentMark),
+		Reason:       e.Reason,
+		Attachments:  envelopeAttachments(e, opts),
+		Preflight:    e.Preflight,
+		Grounding:    e.Grounding,
+		Verification: e.Verification,
+		Status:       statusValue(e.Status),
+		Time:         e.Created.Format("2006-01-02 15:04:05"),
 	}
-	if entry.Index != nil {
-		env.Index = &envelopeFactIndex{Title: entry.Index.Title, Topic: entry.Index.Topic}
-	}
-	if spec := entry.Procedure; spec != nil {
-		for _, section := range []struct {
-			name   string
-			text   string
-			target *yaml.Node
-		}{
-			{"params", spec.Params, &env.Params},
-			{"state", spec.State, &env.State},
-			{"steps", spec.Steps, &env.Steps},
-			{"framing", spec.Framing, &env.Framing},
-		} {
-			node, err := procedureSection(section.text)
-			if err != nil {
-				return fmt.Errorf("procedure %s of %s: %w", section.name, entry.ID, err)
-			}
-			*section.target = node
-		}
+	if p := e.Procedure; p != nil {
+		env.Params = compactYAML(p.Params, len(p.Params) == 0)
+		env.State = compactYAML(p.State, len(p.State) == 0)
+		env.Steps = compactYAML(p.Steps, len(p.Steps) == 0)
+		env.Framing = compactYAML(p.Framing, len(p.Framing) == 0)
 	}
 	if opts.WithSummary {
-		env.Summary = entry.Summary
+		env.Summary = e.Summary
 	}
 
 	data, err := yaml.Marshal(&env)
 	if err != nil {
-		return fmt.Errorf("encoding the envelope of %s: %w", entry.ID, err)
+		return fmt.Errorf("encoding the envelope of %s: %w", e.DisplayID, err)
 	}
 	fmt.Fprint(w, "---\n")
 	fmt.Fprint(w, string(data))
 	fmt.Fprint(w, "---\n")
 	return nil
-}
-
-func envelopeRefs(refs []types.ShownRef) []model.Ref {
-	var out []model.Ref
-	for _, ref := range refs {
-		out = append(out, model.Ref{ID: ref.ID, Kind: model.RefKind(ref.Kind), Desc: ref.Desc})
-	}
-	return out
-}
-
-// procedureSection decodes a procedure section's YAML text back into the node
-// the envelope nests; an absent section stays the zero node omitempty drops.
-func procedureSection(text string) (yaml.Node, error) {
-	if text == "" {
-		return yaml.Node{}, nil
-	}
-	var document yaml.Node
-	if err := yaml.Unmarshal([]byte(text), &document); err != nil {
-		return yaml.Node{}, err
-	}
-	if len(document.Content) == 0 {
-		return yaml.Node{}, nil
-	}
-	return *document.Content[0], nil
 }
 
 // renderTreeItem renders one neighborhood node as a markdown bullet. Indent
@@ -266,7 +237,7 @@ func procedureSection(text string) (yaml.Node, error) {
 // sub-line follows when the ref carries a desc, and unexpanded children at the
 // depth boundary render as an indented child-level truncation line — never
 // inline on this node.
-func renderTreeItem(w io.Writer, item types.ShownChainItem, primaryID string, r *Repeats) {
+func renderTreeItem(w io.Writer, item types.ShowTreeItem, primaryID string, r *Repeats) {
 	bulletIndent := strings.Repeat("  ", item.Depth-1)
 	subIndent := strings.Repeat("  ", item.Depth)
 
@@ -276,14 +247,14 @@ func renderTreeItem(w io.Writer, item types.ShownChainItem, primaryID string, r 
 	line.WriteString(treeVerb(item))
 	line.WriteString(" ")
 	pointer, held := "", false
-	if !item.ShownAbove && !item.ShownBelow {
-		pointer, held = r.pointer(item.ID, item.Brief)
+	if !item.ShownAbove && !item.ShownBelow && item.Entry != nil {
+		pointer, held = r.pointer(item.TargetID, item.Entry.Brief)
 	}
 	switch {
 	case held:
 		line.WriteString(pointer)
 	default:
-		line.WriteString(item.ID)
+		line.WriteString(item.TargetID)
 		if qual := treeQualifier(item); qual != "" {
 			line.WriteString(" ")
 			line.WriteString(qual)
@@ -295,8 +266,8 @@ func renderTreeItem(w io.Writer, item types.ShownChainItem, primaryID string, r 
 	}
 	fmt.Fprintln(w, line.String())
 
-	if item.Desc != "" {
-		fmt.Fprintf(w, "%s↳ %s\n", subIndent, item.Desc)
+	if item.RefDesc != "" {
+		fmt.Fprintf(w, "%s↳ %s\n", subIndent, item.RefDesc)
 	}
 
 	if len(item.Truncated) > 0 {
@@ -304,12 +275,20 @@ func renderTreeItem(w io.Writer, item types.ShownChainItem, primaryID string, r 
 	}
 }
 
-func truncationLine(item types.ShownChainItem) string {
+func truncationLine(item types.ShowTreeItem) string {
 	reason := fmt.Sprintf("depth %d", item.Depth)
 	if item.TruncatedReason != "" {
 		reason = item.TruncatedReason
 	}
-	return fmt.Sprintf("+%d more refs truncated (%s): %s", len(item.Truncated), reason, strings.Join(item.Truncated, ", "))
+	return fmt.Sprintf("+%d more refs truncated (%s): %s", len(item.Truncated), reason, truncatedIDs(item.Truncated))
+}
+
+func truncatedIDs(refs []types.TruncatedRef) string {
+	ids := make([]string, len(refs))
+	for i, tr := range refs {
+		ids[i] = tr.ID
+	}
+	return strings.Join(ids, ", ")
 }
 
 // treeQualifier is the parenthesized `(<kind>, <status>)` slot for a tree
@@ -317,12 +296,15 @@ func truncationLine(item types.ShownChainItem) string {
 // `(<kind>)` and a legacy entry with neither renders no parens at all —
 // never a bare `()` or a leading-comma `(, …)`. An unresolved cross-repo
 // node takes the bracketed unresolved marker in this slot instead.
-func treeQualifier(item types.ShownChainItem) string {
-	if item.UnresolvedRepo != "" {
-		return "[unresolved: repo " + item.UnresolvedRepo + "]"
+func treeQualifier(item types.ShowTreeItem) string {
+	if repo := unresolvedRepo(item); repo != "" {
+		return "[unresolved: repo " + string(repo) + "]"
 	}
-	kind := item.KindLabel
-	status := formatStatusTrailValue(item.DerivedStatus)
+	if item.Entry == nil {
+		return ""
+	}
+	kind := entryKindLabel(item.Entry)
+	status := statusValue(item.Entry.Status)
 	switch {
 	case kind != "" && status != "":
 		return "(" + kind + ", " + status + ")"
@@ -337,18 +319,29 @@ func treeQualifier(item types.ShownChainItem) string {
 
 // treeSentence is the trailing micro-summary for a node. Dedup markers take the
 // slot when the node was already shown (or is a later primary); otherwise it's
-// the entry's first sentence — from the stored summary when present, else the
-// body. An unresolved cross-repo node has none.
-func treeSentence(item types.ShownChainItem, primaryID string) string {
+// the entry's Lead. An unresolved cross-repo node has no entry to summarize.
+func treeSentence(item types.ShowTreeItem, primaryID string) string {
 	switch {
-	case item.ShownAbove && item.ID == primaryID:
+	case item.ShownAbove && item.TargetID == primaryID:
 		return "(this entry)"
 	case item.ShownAbove:
 		return "(see above)"
 	case item.ShownBelow:
 		return "(see below)"
+	case item.Entry == nil:
+		return ""
 	}
-	return item.FirstSentence
+	return item.Entry.Lead
+}
+
+// unresolvedRepo returns the target repo-id when the node is a cross-repo
+// reference whose graph is not available locally, else "".
+func unresolvedRepo(item types.ShowTreeItem) model.RepoID {
+	if item.Entry != nil {
+		return ""
+	}
+	repo, _, _ := model.SplitCrossRepoID(item.TargetID)
+	return repo
 }
 
 // treeVerb is the leading relation word for a tree node. A refs/refd-by edge
@@ -357,14 +350,89 @@ func treeSentence(item types.ShownChainItem, primaryID string) string {
 // closes/supersedes (and their downstream inverses) render verbatim — they
 // carry uniform meaning and never accept per-edge kinds. Combined relations
 // join with a comma.
-func treeVerb(item types.ShownChainItem) string {
+func treeVerb(item types.ShowTreeItem) string {
 	parts := make([]string, len(item.Relations))
 	for i, r := range item.Relations {
-		if (r == "refs" || r == "refd-by") && item.RefKind != "" && item.RefKind != string(model.RefKindUnknown) {
-			parts[i] = item.RefKind
+		if (r == types.RelationRefs || r == types.RelationRefdBy) && item.RefKind != "" && item.RefKind != types.RefKindUnknown {
+			parts[i] = string(item.RefKind)
 		} else {
-			parts[i] = r
+			parts[i] = string(r)
 		}
 	}
 	return strings.Join(parts, ",")
+}
+
+// entryKindLabel is the `<kind>` shown in a tree node's `(<kind>, <status>)`
+// slot: the kind when set, directive for kindless decisions, else the type.
+func entryKindLabel(e *types.GraphEntry) string {
+	switch {
+	case e.Kind != "":
+		return string(e.Kind)
+	case e.Type == types.TypeDecision:
+		return string(types.KindDirective)
+	default:
+		return string(e.Type)
+	}
+}
+
+// statusValue is the brace-less status value of s (see
+// statusTrailValue).
+func statusValue(s types.Status) string {
+	return statusTrailValue(s.Kind, s.By, s.SupersedePath)
+}
+
+func topicLabels(paths []types.TopicPath) []string {
+	if len(paths) == 0 {
+		return nil
+	}
+	out := make([]string, len(paths))
+	for i, p := range paths {
+		out[i] = p.String()
+	}
+	return out
+}
+
+func envelopeIndex(index *types.FactIndex) *model.FactIndex {
+	if index == nil {
+		return nil
+	}
+	return &model.FactIndex{Title: index.Title, Topic: model.TopicPath{Components: index.Topic}}
+}
+
+func envelopeRefs(refs []types.EntryRef) []model.Ref {
+	if len(refs) == 0 {
+		return nil
+	}
+	out := make([]model.Ref, len(refs))
+	for i, r := range refs {
+		out[i] = model.Ref{ID: r.ID, Kind: model.RefKind(r.Kind), Desc: r.Desc}
+	}
+	return out
+}
+
+func compactYAML(v any, empty bool) yaml.Node {
+	var n yaml.Node
+	if empty || n.Encode(v) != nil {
+		return yaml.Node{}
+	}
+	flowLeaves(&n)
+	return n
+}
+
+// flowLeaves renders every mapping or sequence that holds only scalars in
+// flow style, as procedure sources write them, so a spec reads compactly.
+func flowLeaves(n *yaml.Node) {
+	if n.Kind != yaml.MappingNode && n.Kind != yaml.SequenceNode {
+		return
+	}
+	leaf := true
+	for _, c := range n.Content {
+		flowLeaves(c)
+		if c.Kind != yaml.ScalarNode {
+			leaf = false
+		}
+	}
+	if leaf && len(n.Content) > 0 {
+		n.Style = yaml.FlowStyle
+	}
 }

@@ -35,6 +35,26 @@ func TestSkillStatus_MissingWhenNothingInstalled(t *testing.T) {
 	}
 }
 
+func TestSkillStatus_NoAgentDefinitionsForAntigravity(t *testing.T) {
+	f := finders.New(finders.Options{})
+	res, err := f.SkillStatus(context.Background(), query.SkillStatusQuery{
+		Target:   model.AgentAntigravity,
+		Scope:    model.ScopeProject,
+		RepoRoot: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Entries) == 0 {
+		t.Fatal("expected skill entries from the embedded bundle")
+	}
+	for _, e := range res.Entries {
+		if e.Embedded.AgentDefinition {
+			t.Errorf("a harness reading no agent definitions should get none, got %s", e.AbsPath)
+		}
+	}
+}
+
 func TestSkillStatus_CurrentWhenInstalledFromSameBundle(t *testing.T) {
 	tmp := t.TempDir()
 

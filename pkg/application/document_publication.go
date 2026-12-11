@@ -211,17 +211,22 @@ func (a *Application) ReplaceSummary(ctx context.Context, identity RequestIdenti
 	summaryReplaced := replacement.Summary == "" || entry.Summary == replacement.Summary
 	titleReplaced := title == "" || entry.Title == title
 	if replacement.ExpectedBlob == "" || GitBlobID(current.Content) == replacement.ExpectedBlob {
-		before := model.FormatEntryFile(entry)
-		if replacement.Summary != "" {
-			entry.Summary = replacement.Summary
-		}
-		if title != "" {
-			entry.Title = title
-		}
-		if !entry.MarkUpdatedIfChanged(before, a.now()) {
+		if summaryReplaced && titleReplaced {
 			return DocumentPublication{}, nil
 		}
-		canonical = []byte(model.FormatEntryFile(entry))
+		if replacement.Summary != "" {
+			if canonical, err = model.SetEntryField(canonical, "summary", replacement.Summary); err != nil {
+				return DocumentPublication{}, err
+			}
+		}
+		if title != "" {
+			if canonical, err = model.SetEntryField(canonical, "title", title); err != nil {
+				return DocumentPublication{}, err
+			}
+		}
+		if canonical, err = model.SetEntryUpdated(canonical, a.now()); err != nil {
+			return DocumentPublication{}, err
+		}
 	} else if !summaryReplaced || !titleReplaced {
 		return DocumentPublication{}, summaryConflict(replacement.EntryID, entry.Summary, entry.Title)
 	}
