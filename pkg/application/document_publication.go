@@ -171,12 +171,15 @@ func (a *Application) ReplaceSummary(ctx context.Context, identity RequestIdenti
 	}
 	canonical := current.Content
 	if replacement.ExpectedBlob == "" || GitBlobID(current.Content) == replacement.ExpectedBlob {
-		before := model.FormatEntryFile(entry)
-		entry.Summary = replacement.Summary
-		if !entry.MarkUpdatedIfChanged(before, a.now()) {
+		if entry.Summary == replacement.Summary {
 			return DocumentPublication{}, nil
 		}
-		canonical = []byte(model.FormatEntryFile(entry))
+		if canonical, err = model.SetEntryField(current.Content, "summary", replacement.Summary); err != nil {
+			return DocumentPublication{}, err
+		}
+		if canonical, err = model.SetEntryUpdated(canonical, a.now()); err != nil {
+			return DocumentPublication{}, err
+		}
 	} else if entry.Summary != replacement.Summary {
 		return DocumentPublication{}, summaryConflict(replacement.EntryID, entry.Summary)
 	}
