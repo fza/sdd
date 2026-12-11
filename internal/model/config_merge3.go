@@ -35,7 +35,7 @@ func MergeConfigYAML(base, ours, theirs []byte) (merged []byte, notices []string
 	}
 	merger := configMerger{}
 	merger.mapping(nil, roots[0].Content[0], roots[1].Content[0], roots[2].Content[0])
-	out, err := encodeYAML(roots[2])
+	out, err := encodeYAML(roots[2], configIndent)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	sdd "github.com/networkteam/sdd/pkg/application"
+	"github.com/networkteam/sdd/pkg/application/types"
 	pkgllm "github.com/networkteam/sdd/pkg/llm"
 	localadapter "github.com/networkteam/sdd/pkg/local"
 )
@@ -66,27 +67,28 @@ func TestShowAndSearchReturnStructuredResults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(show.Items) != 1 {
-		t.Fatalf("show should return one item per shown entry, got %+v", show.Items)
+	if len(show.Entries) != 1 {
+		t.Fatalf("show should return one item per shown entry, got %+v", show.Entries)
 	}
-	item := show.Items[0]
-	if item.ID != "20260713-040000-d-tac-fix" || item.Title != "Batched reindex" || item.Kind != "directive" || item.Layer != "tactical" {
-		t.Errorf("the item should carry the entry's identity, got %+v", item)
+	item := show.Entries[0]
+	entry := item.Entry
+	if entry.DisplayID != "20260713-040000-d-tac-fix" || entry.Title != "Batched reindex" || entry.Kind != types.KindDirective || entry.Layer != types.LayerTactical {
+		t.Errorf("the item should carry the entry's identity, got %+v", entry)
 	}
-	if item.Status != "closed-by 20260713-050000-s-tac-don" {
-		t.Errorf("the item should carry its derived status with the closer, got %q", item.Status)
+	if entry.Status.Kind != types.StatusClosedBy || entry.Status.By != "20260713-050000-s-tac-don" {
+		t.Errorf("the item should carry its derived status with the closer, got %+v", entry.Status)
 	}
-	if item.Body != "Reindex the graph in batches of entries." {
-		t.Errorf("the item should carry the full body, got %q", item.Body)
+	if entry.Body != "Reindex the graph in batches of entries." {
+		t.Errorf("the item should carry the full body, got %q", entry.Body)
 	}
 	if len(item.Upstream) != 1 {
 		t.Fatalf("the upstream chain should hold the addressed gap, got %+v", item.Upstream)
 	}
 	up := item.Upstream[0]
-	if up.ID != "20260713-030000-s-tac-gap" || up.Relation != "refs" || up.RefKind != "addresses" || up.Desc != "the slowness it answers" || up.Depth != 1 || up.Kind != "gap" || up.Status != "open" {
+	if up.TargetID != "20260713-030000-s-tac-gap" || len(up.Relations) != 1 || up.Relations[0] != types.RelationRefs || up.RefKind != "addresses" || up.RefDesc != "the slowness it answers" || up.Depth != 1 || up.Entry == nil || up.Entry.Kind != types.KindGap || up.Entry.Status.Kind != types.StatusOpen {
 		t.Errorf("an upstream item should carry the edge and the target, got %+v", up)
 	}
-	if len(item.Downstream) != 1 || item.Downstream[0].ID != "20260713-050000-s-tac-don" || item.Downstream[0].Relation == "" {
+	if len(item.Downstream) != 1 || item.Downstream[0].TargetID != "20260713-050000-s-tac-don" || len(item.Downstream[0].Relations) == 0 {
 		t.Errorf("the downstream chain should hold the closing done with its relation, got %+v", item.Downstream)
 	}
 
@@ -97,8 +99,8 @@ func TestShowAndSearchReturnStructuredResults(t *testing.T) {
 	if len(search.Hits) == 0 {
 		t.Fatal("search should return its matches as hits")
 	}
-	hit := search.Hits[0]
-	if hit.ID != "20260713-040000-d-tac-fix" || hit.Title != "Batched reindex" || hit.Status != "closed-by 20260713-050000-s-tac-don" || hit.Summary != "Reindex in batches." {
+	hit := search.Hits[0].Entry
+	if hit.DisplayID != "20260713-040000-d-tac-fix" || hit.Title != "Batched reindex" || hit.Status.Kind != types.StatusClosedBy || hit.Summary != "Reindex in batches." {
 		t.Errorf("a hit should carry the entry's identity, status and summary, got %+v", hit)
 	}
 }

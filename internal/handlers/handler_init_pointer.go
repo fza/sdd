@@ -13,6 +13,7 @@ import (
 	"github.com/networkteam/sdd/internal/command"
 	"github.com/networkteam/sdd/internal/meta"
 	"github.com/networkteam/sdd/internal/model"
+	"github.com/networkteam/sdd/internal/query"
 )
 
 // writeLocalSettings records the per-person settings cmd carries, the
@@ -68,9 +69,18 @@ func (h *Handler) persistSupportedAgents(ctx context.Context, cmd *command.InitC
 	// project on the machine, so a per-project drop must not delete a render
 	// another project relies on.
 	if scope == model.ScopeProject {
-		dropped := agentsDiff(recorded, effective)
-		if len(dropped) > 0 {
-			err := h.pruneAgentSkills(ctx, dropped, scope, cmd, touched)
+		skills, definitions, err := model.DroppedInstallTargets(recorded, effective, scope, cmd.RepoRoot, cmd.UserHome)
+		if err != nil {
+			return fmt.Errorf("resolving dropped agent targets: %w", err)
+		}
+		if len(skills) > 0 {
+			err = h.pruneAgentSkills(ctx, skills, scope, cmd, touched)
+			if err != nil {
+				return err
+			}
+		}
+		if len(definitions) > 0 {
+			err = h.pruneAgentDefinitions(ctx, definitions, scope, cmd, touched)
 			if err != nil {
 				return err
 			}
@@ -99,6 +109,44 @@ func (h *Handler) persistSupportedAgents(ctx context.Context, cmd *command.InitC
 	return nil
 }
 
+// pruneAgentDefinitions removes the subagent definitions of dropped targets
+// whose skill directory another target still uses, under pruneAgentSkills'
+// rule: unmodified files go, edited ones stay unless --force.
+func (h *Handler) pruneAgentDefinitions(ctx context.Context, dropped []model.AgentTarget, scope model.Scope, cmd *command.InitCmd, touched *[]string) error {
+	for _, target := range dropped {
+		status, err := h.reader.SkillStatus(ctx, query.SkillStatusQuery{
+			Target:   target,
+			Scope:    scope,
+			RepoRoot: cmd.RepoRoot,
+			UserHome: cmd.UserHome,
+		})
+		if err != nil {
+			return fmt.Errorf("classifying %s agent definitions for prune: %w", target, err)
+		}
+		agentDir, err := model.AgentDefinitionDir(target, scope, cmd.RepoRoot, cmd.UserHome)
+		if err != nil {
+			return fmt.Errorf("resolving %s agent definition dir: %w", target, err)
+		}
+
+		var files []prunable
+		for _, e := range status.Entries {
+			if !e.Embedded.AgentDefinition || e.Status == model.SkillStatusMissing {
+				continue
+			}
+			files = append(files, prunable{absPath: e.AbsPath, modified: e.Status == model.SkillStatusModified})
+		}
+
+		result, err := removePrunable(files, target, agentDir, cmd.Force, touched)
+		if err != nil {
+			return err
+		}
+		if cmd.OnAgentSkillsPruned != nil && result.TouchedAnything() {
+			cmd.OnAgentSkillsPruned(result)
+		}
+	}
+	return nil
+}
+
 // installAgentSurfaces installs or refreshes the skill bundle, sweeps what the
 // bundle stopped shipping, registers the MCP server, and commits everything
 // touched inside cmd.RepoRoot, setting *changed when it touched or committed
@@ -116,7 +164,11 @@ func (h *Handler) installAgentSurfaces(ctx context.Context, cmd *command.InitCmd
 }
 
 func (h *Handler) installSkillsAndRegistrations(ctx context.Context, cmd *command.InitCmd, agents []model.AgentTarget, scope model.Scope, touched []string) ([]string, error) {
-	for _, target := range agents {
+	skillTargets, err := model.SkillInstallTargets(agents, scope, cmd.RepoRoot, cmd.UserHome)
+	if err != nil {
+		return nil, fmt.Errorf("resolving skill install targets: %w", err)
+	}
+	for _, target := range skillTargets {
 		err := h.InstallSkills(ctx, &command.InstallSkillsCmd{
 			Target:          target,
 			Scope:           scope,
@@ -141,7 +193,7 @@ func (h *Handler) installSkillsAndRegistrations(ctx context.Context, cmd *comman
 
 	// After the install pass so this run's own writes are on disk and stamped
 	// (s-tac-zaz).
-	err := h.pruneSkillOrphans(ctx, agents, scope, cmd, &touched)
+	err = h.pruneSkillOrphans(ctx, skillTargets, scope, cmd, &touched)
 	if err != nil {
 		return nil, err
 	}

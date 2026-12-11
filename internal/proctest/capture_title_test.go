@@ -13,6 +13,7 @@ import (
 	sdd "github.com/networkteam/sdd/pkg/application"
 	"github.com/networkteam/sdd/pkg/llm"
 	localadapter "github.com/networkteam/sdd/pkg/local"
+	"github.com/networkteam/sdd/test"
 )
 
 // A capture's title is the body's title heading: assemble serves the title
@@ -36,8 +37,8 @@ func TestCapture_TitleHeadingIsTheTitle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Show: %v", err)
 	}
-	if strings.Contains(shown.Entries, "title: "+captureTitle) || !strings.Contains(shown.Entries, "\n# "+captureTitle+"\n") {
-		t.Errorf("agent-facing show should name the entry by its title heading alone:\n%s", shown.Entries)
+	if strings.Contains(test.ShowText(t, shown), "title: "+captureTitle) || !strings.Contains(test.ShowText(t, shown), "\n# "+captureTitle+"\n") {
+		t.Errorf("agent-facing show should name the entry by its title heading alone:\n%s", test.ShowText(t, shown))
 	}
 	if entry.Title != captureTitle {
 		t.Errorf("the published entry should carry its title heading as its frontmatter title, got %q", entry.Title)

@@ -1,51 +1,74 @@
 package model
 
 import (
+	"bytes"
 	"fmt"
 	"sort"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/networkteam/sdd/pkg/application/types"
 )
 
-// ProcedureSpecRaw retains the machine part of a procedure entry's
-// frontmatter — params, state, steps, and a shell's framing lanes — as raw
-// YAML nodes. The model does not interpret them: the type-system revision
-// contract places structural validation at engine load time, so the engine
-// decodes these nodes into its typed spec and reports spec errors there.
-// Keeping the raw nodes on the entry lets FormatFrontmatter round-trip a
-// procedure losslessly.
-type ProcedureSpecRaw struct {
-	Params  yaml.Node
-	State   yaml.Node
-	Steps   yaml.Node
-	Framing yaml.Node
-	// ServeBudget is the spec's declared worst-case serve total in bytes.
-	// Zero means the engine's default budget applies; a larger declaration
-	// silences the authoring-arithmetic finding and records the trade
-	// (d-tac-rzi). Advisory only — never enforced at load or runtime.
-	ServeBudget int
-	// Rounds is a task procedure's round cap: the most interim deliveries its
-	// delegate child session makes. Zero declares none; the engine validates
-	// it.
-	Rounds int
+// ProcedureSpecWarningField is the warning field under which ParseEntry
+// reports a procedure spec that does not decode.
+const ProcedureSpecWarningField = "procedure"
+
+// ProcedureSpecProblem returns why e's procedure spec did not decode, or
+// empty.
+func (e *Entry) ProcedureSpecProblem() string {
+	for _, w := range e.Warnings {
+		if w.Field == ProcedureSpecWarningField {
+			return w.Message
+		}
+	}
+	return ""
 }
 
-// ProcedureSpecFromDocument converts a workflow declaration reported as one
-// structured value — {params?, state?, steps, framing?, serveBudget?, rounds?}, as the
-// report schema advertises it — into the raw spec the entry carries. The
-// write-side counterpart of the frontmatter routing in ParseEntry: unknown
-// sections are rejected so a typo'd key fails the capture instead of being
-// silently dropped, and interpretation stays with the engine (see
-// ProcedureSpecRaw).
-func ProcedureSpecFromDocument(doc map[string]any) (*ProcedureSpecRaw, error) {
-	spec := &ProcedureSpecRaw{}
-	sections := map[string]*yaml.Node{
-		"params":  &spec.Params,
-		"state":   &spec.State,
-		"steps":   &spec.Steps,
-		"framing": &spec.Framing,
+// decodeProcedureSpec reads a procedure's machine part from its frontmatter
+// sections, rejecting unknown keys so a typo'd step key fails instead of
+// being silently dropped. What the values mean is checked by the engine on
+// load.
+func decodeProcedureSpec(params, state, steps, framing *yaml.Node, serveBudget, rounds int) (*types.ProcedureSpec, error) {
+	spec := &types.ProcedureSpec{ServeBudget: serveBudget, Rounds: rounds}
+	for _, section := range []struct {
+		name string
+		node *yaml.Node
+		out  any
+	}{
+		{"params", params, &spec.Params},
+		{"state", state, &spec.State},
+		{"steps", steps, &spec.Steps},
+		{"framing", framing, &spec.Framing},
+	} {
+		if err := decodeStrict(section.node, section.out); err != nil {
+			return nil, fmt.Errorf("%s: %w", section.name, err)
+		}
 	}
-	counts := map[string]*int{"serveBudget": &spec.ServeBudget, "rounds": &spec.Rounds}
+	return spec, nil
+}
+
+func decodeStrict(node *yaml.Node, out any) error {
+	if node.IsZero() {
+		return nil
+	}
+	raw, err := yaml.Marshal(node)
+	if err != nil {
+		return err
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true)
+	return dec.Decode(out)
+}
+
+// ProcedureSpecFromDocument reads a workflow declaration reported as one
+// structured value — {params?, state?, steps, framing?, serveBudget?,
+// rounds?}, as the report schema advertises it. Unknown sections and keys are rejected so a
+// typo fails the capture instead of being silently dropped.
+func ProcedureSpecFromDocument(doc map[string]any) (*types.ProcedureSpec, error) {
+	sections := map[string]*yaml.Node{"params": {}, "state": {}, "steps": {}, "framing": {}}
+	serveBudget, rounds := 0, 0
+	counts := map[string]*int{"serveBudget": &serveBudget, "rounds": &rounds}
 	for key, value := range doc {
 		if target, isCount := counts[key]; isCount {
 			n, ok := value.(int)
@@ -71,7 +94,11 @@ func ProcedureSpecFromDocument(doc map[string]any) (*ProcedureSpecRaw, error) {
 			return nil, fmt.Errorf("encoding workflow section %q: %w", key, err)
 		}
 	}
-	if spec.Steps.IsZero() {
+	spec, err := decodeProcedureSpec(sections["params"], sections["state"], sections["steps"], sections["framing"], serveBudget, rounds)
+	if err != nil {
+		return nil, err
+	}
+	if len(spec.Steps) == 0 {
 		return nil, fmt.Errorf("a workflow declares steps")
 	}
 	return spec, nil

@@ -78,14 +78,11 @@ func renderGather(w io.Writer, result *query.GatherResult, repeats *Repeats) err
 
 	wayBackShown := false
 	if result.Opened != nil && len(result.Opened.Groups) > 0 {
-		entries, err := result.Opened.ShownEntries()
-		if err != nil {
-			return err
-		}
+		entries := result.Opened.Structured()
 		fmt.Fprintln(w)
 		fmt.Fprintf(w, "## opened (%d)\n", len(entries))
 		fmt.Fprintln(w)
-		err = RenderShow(w, entries, ShowOptions{Repeats: repeats})
+		err := RenderShow(w, entries, ShowOptions{Repeats: repeats})
 		if err != nil {
 			return err
 		}

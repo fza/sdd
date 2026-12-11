@@ -44,7 +44,7 @@ func RenderSearch(w io.Writer, hits []types.SearchHit, r *Repeats) {
 
 	maxScore := globalMaxCitationScore(hits)
 	for _, hit := range hits {
-		if pointer, held := r.pointer(hit.ID, hit.Brief); held {
+		if pointer, held := r.pointer(hit.Entry.DisplayID, hit.Entry.Brief); held {
 			fmt.Fprintf(w, "  %s\n", pointer)
 			continue
 		}
@@ -112,9 +112,9 @@ func renderCitation(w io.Writer, c types.SearchCitation, maxScore float32) {
 	} else {
 		b.WriteString("Body")
 	}
-	if c.IsAttachment && c.AttachmentPath != "" {
+	if c.IsAttachment && c.SourceAttachmentPath != "" {
 		b.WriteString(" [attachment: ")
-		b.WriteString(c.AttachmentPath)
+		b.WriteString(c.SourceAttachmentPath)
 		b.WriteString("]")
 	}
 	if c.Snippet != "" {

@@ -15,8 +15,8 @@ import (
 type EntryType string
 
 const (
-	TypeSignal   EntryType = "signal"
-	TypeDecision EntryType = "decision"
+	TypeSignal   = EntryType(types.TypeSignal)
+	TypeDecision = EntryType(types.TypeDecision)
 )
 
 // Pre-flight bypass values carried in an entry's frontmatter. Absent means a
@@ -40,11 +40,11 @@ const VerificationSkipped = "skipped"
 type Layer string
 
 const (
-	LayerStrategic   Layer = "strategic"
-	LayerConceptual  Layer = "conceptual"
-	LayerTactical    Layer = "tactical"
-	LayerOperational Layer = "operational"
-	LayerProcess     Layer = "process"
+	LayerStrategic   = Layer(types.LayerStrategic)
+	LayerConceptual  = Layer(types.LayerConceptual)
+	LayerTactical    = Layer(types.LayerTactical)
+	LayerOperational = Layer(types.LayerOperational)
+	LayerProcess     = Layer(types.LayerProcess)
 )
 
 // TypeAbbrev maps full type names to abbreviations used in IDs.
@@ -76,23 +76,23 @@ type Kind string
 
 const (
 	// Signal kinds.
-	KindGap        Kind = "gap"
-	KindFact       Kind = "fact"
-	KindQuestion   Kind = "question"
-	KindInsight    Kind = "insight"
-	KindDone       Kind = "done"
-	KindActor      Kind = "actor"
-	KindAnnotation Kind = "annotation"
+	KindGap        = Kind(types.KindGap)
+	KindFact       = Kind(types.KindFact)
+	KindQuestion   = Kind(types.KindQuestion)
+	KindInsight    = Kind(types.KindInsight)
+	KindDone       = Kind(types.KindDone)
+	KindActor      = Kind(types.KindActor)
+	KindAnnotation = Kind(types.KindAnnotation)
 
 	// Decision kinds.
-	KindDirective  Kind = "directive"
-	KindActivity   Kind = "activity"
-	KindPlan       Kind = "plan"
-	KindContract   Kind = "contract"
-	KindAspiration Kind = "aspiration"
-	KindRole       Kind = "role"
-	KindFocus      Kind = "focus"
-	KindProcedure  Kind = "procedure"
+	KindDirective  = Kind(types.KindDirective)
+	KindActivity   = Kind(types.KindActivity)
+	KindPlan       = Kind(types.KindPlan)
+	KindContract   = Kind(types.KindContract)
+	KindAspiration = Kind(types.KindAspiration)
+	KindRole       = Kind(types.KindRole)
+	KindFocus      = Kind(types.KindFocus)
+	KindProcedure  = Kind(types.KindProcedure)
 )
 
 // signalKindOrder is the canonical enumeration of kinds valid on type: signal
@@ -204,9 +204,9 @@ func DefaultKindForType(t EntryType) Kind {
 type Intent string
 
 const (
-	IntentPending Intent = "pending"
-	IntentGuiding Intent = "guiding"
-	IntentSettled Intent = "settled"
+	IntentPending = Intent(types.IntentPending)
+	IntentGuiding = Intent(types.IntentGuiding)
+	IntentSettled = Intent(types.IntentSettled)
 )
 
 var validIntents = map[Intent]bool{
@@ -278,13 +278,10 @@ type Entry struct {
 	// of the actor-identity chain the role binds to. Role status derives from
 	// the actor chain's canonical history (see Graph.RoleStatus).
 	Actor string
-	// ProcedureSpec is only meaningful on kind: procedure decisions. It
-	// retains the machine part of the frontmatter — params, state, steps — as
-	// raw YAML nodes so procedure entries round-trip losslessly. The model
-	// stays permissive here by design: the type-system revision contract
-	// defers structural validation of the spec to engine load time, where the
-	// engine decodes these nodes strictly.
-	ProcedureSpec *ProcedureSpecRaw
+	// ProcedureSpec is only meaningful on kind: procedure decisions: the
+	// machine part of the frontmatter. Nil when it is absent or did not
+	// decode (see ProcedureSpecProblem).
+	ProcedureSpec *types.ProcedureSpec
 	// Topics carries inline topic labels — valid on any non-annotation entry.
 	// Empty for kind: annotation entries (those use AnnotationTopics, which
 	// supports the richer "label or {label, members}" form). Each path is
@@ -372,9 +369,9 @@ func (e *Entry) IsProcedure() bool {
 type ProcedureClass string
 
 const (
-	ProcedureClassMove  ProcedureClass = "move"
-	ProcedureClassShell ProcedureClass = "shell"
-	ProcedureClassTask  ProcedureClass = "task"
+	ProcedureClassMove  = ProcedureClass(types.ProcedureClassMove)
+	ProcedureClassShell = ProcedureClass(types.ProcedureClassShell)
+	ProcedureClassTask  = ProcedureClass(types.ProcedureClassTask)
 )
 
 // procedureClassOrder is the canonical enumeration; the descriptions beside
@@ -579,6 +576,12 @@ func (e *Entry) MarkUpdatedIfChanged(before string, at time.Time) bool {
 	return true
 }
 
+// SetEntryUpdated is SetEntryField for the updated stamp: it records at as
+// the time sdd rewrote the entry file content holds.
+func SetEntryUpdated(content []byte, at time.Time) ([]byte, error) {
+	return SetEntryField(content, "updated", entryStamp(at.UTC().Truncate(time.Second).Format(time.RFC3339)))
+}
+
 // UnmarshalYAML distinguishes an absent index from an explicit null.
 func (f *frontmatter) UnmarshalYAML(node *yaml.Node) error {
 	if node.Kind == yaml.MappingNode {
@@ -717,17 +720,16 @@ func ParseEntry(filename, content string) (*Entry, error) {
 		e.Topics = paths
 	}
 
-	// Retain the machine part of a procedure's frontmatter as raw YAML.
-	// Routed by kind like the other per-kind fields; on any other kind the
-	// keys are ignored, matching how unknown frontmatter keys behave.
+	// The machine part of a procedure's frontmatter is routed by kind like
+	// the other per-kind fields; on any other kind the keys are ignored,
+	// matching how unknown frontmatter keys behave. A spec that does not
+	// decode leaves ProcedureSpec nil and is reported as a warning.
 	if e.IsProcedure() && (!fm.Params.IsZero() || !fm.State.IsZero() || !fm.Steps.IsZero() || !fm.Framing.IsZero()) {
-		e.ProcedureSpec = &ProcedureSpecRaw{
-			Params:      fm.Params,
-			State:       fm.State,
-			Steps:       fm.Steps,
-			Framing:     fm.Framing,
-			ServeBudget: fm.ServeBudget,
-			Rounds:      fm.Rounds,
+		spec, err := decodeProcedureSpec(&fm.Params, &fm.State, &fm.Steps, &fm.Framing, fm.ServeBudget, fm.Rounds)
+		if err != nil {
+			e.Warnings = append(e.Warnings, Warning{Field: ProcedureSpecWarningField, Message: err.Error()})
+		} else {
+			e.ProcedureSpec = spec
 		}
 	}
 
@@ -788,14 +790,14 @@ func ParseID(id string) (IDParts, error) {
 	}, nil
 }
 
-// ShortID returns the type-layer-suffix form of an entry ID (d-cpt-xs5), or
-// the ID itself when it does not parse.
+// ShortID is id without its timestamp prefix, {type}-{layer}-{suffix}; an
+// ID that does not parse is returned unchanged.
 func ShortID(id string) string {
-	parts, err := ParseID(id)
+	p, err := ParseID(id)
 	if err != nil {
 		return id
 	}
-	return parts.TypeCode + "-" + parts.LayerCode + "-" + parts.Suffix
+	return p.TypeCode + "-" + p.LayerCode + "-" + p.Suffix
 }
 
 // EntryPathGlob matches the relative path IDToRelPath gives an entry, and no
@@ -980,12 +982,21 @@ func FormatFrontmatter(e *Entry) string {
 	}
 
 	if e.ProcedureSpec != nil {
-		fm.Params = e.ProcedureSpec.Params
-		fm.State = e.ProcedureSpec.State
-		fm.Steps = e.ProcedureSpec.Steps
-		fm.Framing = e.ProcedureSpec.Framing
-		fm.ServeBudget = e.ProcedureSpec.ServeBudget
-		fm.Rounds = e.ProcedureSpec.Rounds
+		spec := e.ProcedureSpec
+		if len(spec.Params) > 0 {
+			_ = fm.Params.Encode(spec.Params)
+		}
+		if len(spec.State) > 0 {
+			_ = fm.State.Encode(spec.State)
+		}
+		if len(spec.Steps) > 0 {
+			_ = fm.Steps.Encode(spec.Steps)
+		}
+		if len(spec.Framing) > 0 {
+			_ = fm.Framing.Encode(spec.Framing)
+		}
+		fm.ServeBudget = spec.ServeBudget
+		fm.Rounds = spec.Rounds
 	}
 
 	data, _ := yaml.Marshal(&fm)
@@ -1071,7 +1082,12 @@ func (e *Entry) CaptureCommitMessage() string {
 // preferring sentence boundaries. Accumulates complete sentences up to the
 // limit. If no sentence fits, accumulates words.
 func (e *Entry) ShortContent(maxLen int) string {
-	line := e.Prose()
+	return ShortText(e.Content, maxLen)
+}
+
+// ShortText is ShortContent over a body given as text.
+func ShortText(body string, maxLen int) string {
+	_, line, _ := BodyTitle(body)
 	if idx := strings.Index(line, "\n"); idx >= 0 {
 		line = line[:idx]
 	}

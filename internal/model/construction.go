@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/networkteam/sdd/pkg/application/types"
 )
 
 // TypeSystemContractID is the type-system contract whose every demand on an
@@ -94,7 +96,7 @@ type RoleFields struct {
 type ProcedureFields struct {
 	Canonical string
 	Class     ProcedureClass
-	Spec      *ProcedureSpecRaw
+	Spec      *types.ProcedureSpec
 }
 
 // AnnotationFields carries an annotation's topic assignments.
