@@ -512,7 +512,7 @@ func searchCmd() *cli.Command {
 				SyncMode:             query.SearchSyncAll,
 				Terms:                terms,
 				Phrase:               phrase,
-				Filter:               model.GraphFilter{Type: typ, Layer: layer, Kind: kind},
+				Filter:               searchFilter(typ, layer, kind),
 				IncludeSuperseded:    cmd.Bool("include-superseded"),
 				Limit:                int(cmd.Int("limit")),
 				MaxCitationsPerEntry: maxCitations,
@@ -631,7 +631,7 @@ func searchCmd() *cli.Command {
 			}
 
 			stopRender := timing.Start(ctx, "render")
-			presenters.RenderSearch(cmd.Writer, res, g)
+			presenters.RenderSearch(cmd.Writer, res.Structured())
 			stopRender()
 			return nil
 		},
@@ -648,4 +648,19 @@ func transientViewPolicy() cliout.Policy {
 		KeepAtOrAbove:  slog.LevelWarn,
 		FingersCrossed: &cliout.FingersCrossed{Trigger: slog.LevelError, Tail: 50},
 	}
+}
+
+// searchFilter keeps the entries matching each flag given.
+func searchFilter(typ model.EntryType, layer model.Layer, kind model.Kind) model.GraphFilter {
+	var f model.GraphFilter
+	if typ != "" {
+		f.Types = []model.EntryType{typ}
+	}
+	if layer != "" {
+		f.Layers = []model.Layer{layer}
+	}
+	if kind != "" {
+		f.Kinds = []model.Kind{kind}
+	}
+	return f
 }
