@@ -3,6 +3,7 @@ package model
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -127,16 +128,15 @@ func DescribeAgent(target AgentTarget) (AgentDescriptor, error) {
 // ParseAgentTarget validates s against KnownAgentTargets, returning the typed
 // value or an error naming the valid set.
 func ParseAgentTarget(s string) (AgentTarget, error) {
-	for _, t := range KnownAgentTargets {
-		if string(t) == s {
-			return t, nil
-		}
+	target := AgentTarget(s)
+	if !slices.Contains(target.AllowedValues(), s) {
+		return "", fmt.Errorf("unknown agent target %q (known: %s)", s, strings.Join(target.AllowedValues(), ", "))
 	}
-	names := make([]string, len(KnownAgentTargets))
-	for i, t := range KnownAgentTargets {
-		names[i] = string(t)
-	}
-	return "", fmt.Errorf("unknown agent target %q (known: %s)", s, strings.Join(names, ", "))
+	return target, nil
+}
+
+func (AgentTarget) AllowedValues() []string {
+	return closedValues(KnownAgentTargets...)
 }
 
 // SkillInstallDir returns the absolute directory where skills install for a

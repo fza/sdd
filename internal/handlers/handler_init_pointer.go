@@ -274,8 +274,8 @@ func (h *Handler) installAgentSurfaces(ctx context.Context, cmd *command.InitCmd
 }
 
 func (h *Handler) installSkillsAndRegistrations(ctx context.Context, cmd *command.InitCmd, agents []model.AgentTarget, scope model.Scope, touched []string) ([]string, error) {
-	// Agents sharing an install directory (such as codex and antigravity on
-	// project scope) install it once.
+	// Agents sharing an install directory (codex and antigravity on project
+	// scope) install once.
 	skillTargets, err := model.DeduplicateSkillTargets(agents, scope, cmd.RepoRoot, cmd.UserHome)
 	if err != nil {
 		return nil, fmt.Errorf("resolving skill install targets: %w", err)

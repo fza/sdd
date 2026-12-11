@@ -12,11 +12,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// AllowedValues lists the agent targets supported_agents accepts.
-func (AgentTarget) AllowedValues() []string {
-	return closedValues(KnownAgentTargets...)
-}
-
 // Scope selects where skills are installed for a given agent. User scope is
 // shared across all projects for a given OS user; Project scope lives beside
 // the repository.
@@ -389,14 +384,6 @@ func RenderSkillFile(entry SkillBundleEntry, target AgentTarget, version, conten
 	buf.WriteString("---\n")
 	buf.Write(body)
 	return buf.Bytes(), nil
-}
-
-// SkillFileBody returns the body of a skill file (frontmatter stripped). Bundle
-// sources carry no install stamps, so this is usually the whole content; the
-// strip keeps it correct if a fragment ever grows frontmatter.
-func SkillFileBody(content []byte) []byte {
-	_, body := splitFrontmatter(content)
-	return body
 }
 
 // ParseSkillFile reads an on-disk skill file's raw bytes and extracts its
