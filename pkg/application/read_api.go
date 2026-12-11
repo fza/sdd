@@ -1,6 +1,8 @@
 package application
 
 import (
+	"time"
+
 	"github.com/networkteam/sdd/internal/query"
 	"github.com/networkteam/sdd/pkg/application/types"
 )
@@ -35,8 +37,13 @@ type ViewRequest struct {
 	// Budget bounds the view's scaling parts on the serve path; the zero
 	// value is unbounded — explicit pulls arrive complete (d-tac-rzi).
 	Budget types.ViewBudget
-	Held   func(id, hash string) bool  // as ShowRequest.Held
-	Served func(id, hash, body string) // as ShowRequest.Served
+	// Held reports whether the call already holds an entry in full, keyed by
+	// its ID and model.EntryHash; such an entry serves as its pointer. Nil
+	// serves everything in full, as the CLI does. Show and search return
+	// data; their surfaces apply the rule through types.GraphEntry.Hash.
+	Held func(id, hash string) bool
+	// Served records an entry body served in full.
+	Served func(id, hash, body string)
 }
 
 type ViewResult struct {
@@ -64,22 +71,37 @@ type ShowRequest struct {
 	DownDepth         int
 	Branch            string
 	BranchFromSession bool
+	// Revision selects exactly that revision of the local graph; dependency
+	// repos read at their current authority.
+	Revision string
+	// OmitMissing leaves IDs naming no entry out and lists them in
+	// ShowResult.Missing; otherwise such an ID fails the read with
+	// ErrorEntryNotFound.
+	OmitMissing bool
 	// Budget bounds each direction's chain expansion on the serve path; the
 	// zero value is unbounded — explicit pulls arrive complete (d-tac-rzi).
 	Budget types.ShowTreeBudget
-	// Held reports whether the call already holds an entry in full; such an
-	// entry serves as its pointer. Nil serves everything in full, as the CLI
-	// does.
-	Held func(id, hash string) bool
-	// Served records an entry body served in full.
-	Served func(id, hash, body string)
+	// UpstreamPage and DownstreamPage page through each requested entry's
+	// direct links, so an entry with many of them is read in bounded parts;
+	// the zero value reads them all. Limit is at most MaxShowLinkPage.
+	UpstreamPage   types.LinkPage
+	DownstreamPage types.LinkPage
 }
 
+// ShowResult carries the shown entries as data; surfaces render text from
+// them (presenters.RenderShow).
 type ShowResult struct {
-	Project    ProjectRef
-	Entries    string
+	Project ProjectRef
+	Entries []types.ShownEntry
+	// FullIDs and SummaryIDs name the entries read in full and as summaries,
+	// for read logging.
 	FullIDs    []string
 	SummaryIDs []string
+	// Revision is the local snapshot's revision the result was read from.
+	Revision string
+	// Missing are the requested IDs, as given, that name no entry
+	// (ShowRequest.OmitMissing).
+	Missing []string
 }
 
 type SearchRequest struct {
@@ -91,24 +113,90 @@ type SearchRequest struct {
 	Phrase            string
 	Branch            string
 	BranchFromSession bool
-	Type              string
-	Layer             string
-	Kind              string
+	// Filter applies before ranking and limit. Naming superseded-by in its
+	// Statuses includes superseded entries.
+	Filter            EntryFilter
 	IncludeSuperseded bool
 	Limit             int
 	MaxCitations      int
 	Repos             []RepoID
 	AllRepos          bool
-	Held              func(id, hash string) bool  // as ShowRequest.Held
-	Served            func(id, hash, body string) // as ShowRequest.Served
 }
 
+// SearchResult carries the ranked hits as data; surfaces render text from
+// them (presenters.RenderSearch). Notice is set when indexing was incomplete.
 type SearchResult struct {
 	Coverage []SearchCoverage
 	Notice   string
 	Project  ProjectRef
-	Results  string
+	Hits     []types.SearchHit
 	EntryIDs []string
+	// Revision is the local snapshot's revision the search ran against.
+	Revision string
+}
+
+// ChangesRequest compares two revisions of the local graph on Branch. To
+// empty selects the branch's current revision.
+type ChangesRequest struct {
+	Branch string
+	From   string
+	To     string
+}
+
+// ChangesResult lists entry IDs that changed from From to To, both resolved.
+type ChangesResult struct {
+	Project        ProjectRef
+	From           string
+	To             string
+	Added          []types.AddedEntry
+	StatusChanged  []string
+	SummaryChanged []string
+}
+
+// EntryFilter selects entries for Search and ListEntries. Empty fields match
+// all; values within one field are alternatives, fields combine with AND.
+type EntryFilter struct {
+	// IDs, when non-nil, keeps only these entries, by full display ID
+	// (<repo-id>:<entry-id> for a connected repo's entry, which also needs
+	// that repo selected); unknown IDs match nothing.
+	IDs           []string
+	Types         []types.EntryType
+	Kinds         []types.Kind
+	Layers        []types.Layer
+	Statuses      []types.StatusKind
+	Participants  []string
+	CreatedAfter  time.Time
+	CreatedBefore time.Time
+}
+
+// ListEntriesRequest pages a filtered, time-ordered entry listing. Terms
+// have the text search regex semantics over summary and body (attachments,
+// which text search also reads, are not matched). Revision selects an exact
+// local revision; Branch the branch's current one.
+type ListEntriesRequest struct {
+	Branch   string
+	Revision string
+	Filter   EntryFilter
+	Terms    []string
+	// IncludeEmbedded lists the base entries compiled into sdd as well;
+	// naming one in Filter.IDs lists it without.
+	IncludeEmbedded bool
+	NewestFirst     bool
+	Offset          int
+	// Limit zero takes DefaultListLimit; see read_limits.go for the bounds.
+	Limit    int
+	Repos    []RepoID
+	AllRepos bool
+}
+
+// ListEntriesResult is one page of the listing. Total and Facets cover the
+// whole filtered set.
+type ListEntriesResult struct {
+	Project  ProjectRef
+	Revision string
+	Total    int
+	Entries  []types.GraphEntry
+	Facets   types.EntryFacets
 }
 
 type ReadAttachmentRequest struct {

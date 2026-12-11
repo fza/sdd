@@ -75,7 +75,7 @@ func TestRenderShow_HeldChainEntryPrintsAsPointer(t *testing.T) {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
-	presenters.RenderShow(&buf, result, presenters.ShowOptions{Repeats: heldOnly(basis.ID)})
+	presenters.RenderShow(&buf, result.Structured(), presenters.ShowOptions{Repeats: heldOnly(basis.ID)})
 	got := buf.String()
 	if !strings.Contains(got, heldPointer(basis)) {
 		t.Fatalf("a held chain entry should print as its pointer:\n%s", got)
@@ -92,11 +92,11 @@ func TestRenderSearch_HeldHitPrintsAsPointer(t *testing.T) {
 	remote := entry("20260101-110000-d-tac-rem", withSummary("Remote entry."))
 	g := model.NewGraph([]*model.Entry{local})
 	result := &query.SearchResult{Entries: []query.SearchEntry{
-		{Entry: local, Citations: []query.Citation{{Snippet: "local-snippet", IsSummary: true, Score: 0.9}}},
-		{Entry: remote, RepoID: "example.com/team/dep", Citations: []query.Citation{{Snippet: "remote-snippet", IsSummary: true, Score: 0.8}}},
+		{Owner: g, Entry: local, Citations: []query.Citation{{Snippet: "local-snippet", IsSummary: true, Score: 0.9}}},
+		{Owner: g, Entry: remote, RepoID: "example.com/team/dep", Citations: []query.Citation{{Snippet: "remote-snippet", IsSummary: true, Score: 0.8}}},
 	}}
 	var buf bytes.Buffer
-	presenters.RenderSearchRepeats(&buf, result, g, heldOnly(local.ID, remote.ID))
+	presenters.RenderSearch(&buf, result.Structured(), heldOnly(local.ID, "example.com/team/dep:"+remote.ID))
 	got := buf.String()
 	if !strings.Contains(got, local.ID+" — Held entry. (served in full above)") || strings.Contains(got, "local-snippet") {
 		t.Errorf("a held local hit should print as its pointer without citations:\n%s", got)
@@ -122,7 +122,7 @@ func TestRenderShow_RecordsEntriesServedInFull(t *testing.T) {
 		Served: func(id, _, body string) { served[id] = body },
 	}
 	var buf bytes.Buffer
-	presenters.RenderShow(&buf, result, presenters.ShowOptions{Repeats: r})
+	presenters.RenderShow(&buf, result.Structured(), presenters.ShowOptions{Repeats: r})
 	if !strings.Contains(served[primary.ID], "Decision on the basis.") {
 		t.Errorf("the entry served in full should be recorded with its body, got %q", served[primary.ID])
 	}
