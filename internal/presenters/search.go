@@ -9,9 +9,10 @@ import (
 	"github.com/networkteam/sdd/pkg/application/types"
 )
 
-// RenderSearch writes one section per ranked hit (query.SearchResult.Hits): a
-// header line in the shared entry-line shape, then one citation line per
-// citation (capped by SearchQuery.MaxCitationsPerEntry on the finder side).
+// RenderSearch writes one section per ranked hit: a header line in the
+// shared EntryLine shape under the hit's display ID, then one citation line
+// per entry-citation (capped by SearchQuery.MaxCitationsPerEntry on the
+// finder side).
 //
 // Render format (single-citation case):
 //
@@ -44,7 +45,7 @@ func RenderSearch(w io.Writer, hits []types.SearchHit, r *Repeats) {
 
 	maxScore := globalMaxCitationScore(hits)
 	for _, hit := range hits {
-		if pointer, held := r.pointer(hit.ID, hit.Brief); held {
+		if pointer, held := r.entryPointer(&hit.Entry); held {
 			fmt.Fprintf(w, "  %s\n", pointer)
 			continue
 		}
@@ -56,20 +57,12 @@ func RenderSearch(w io.Writer, hits []types.SearchHit, r *Repeats) {
 	r.WriteWayBack(w)
 }
 
-// SearchText is the search text of the application and the MCP server:
-// RenderSearch without the trailing newline, each notice following as its
-// own paragraph.
-func SearchText(hits []types.SearchHit, notices []string, r *Repeats) string {
-	var rendered strings.Builder
-	RenderSearch(&rendered, hits, r)
-	text := strings.TrimRight(rendered.String(), "\n")
-	for _, notice := range notices {
-		if text != "" {
-			text += "\n\n"
-		}
-		text += notice
-	}
-	return text
+// SearchText is the search output as the MCP surface serves it under r's
+// no-repeat rule, trailing newlines trimmed.
+func SearchText(hits []types.SearchHit, r *Repeats) string {
+	var b strings.Builder
+	RenderSearch(&b, hits, r)
+	return strings.TrimRight(b.String(), "\n")
 }
 
 // FormatSearchCapability renders the capability suffix shown in
@@ -112,9 +105,9 @@ func renderCitation(w io.Writer, c types.SearchCitation, maxScore float32) {
 	} else {
 		b.WriteString("Body")
 	}
-	if c.IsAttachment && c.AttachmentPath != "" {
+	if c.IsAttachment && c.SourceAttachmentPath != "" {
 		b.WriteString(" [attachment: ")
-		b.WriteString(c.AttachmentPath)
+		b.WriteString(c.SourceAttachmentPath)
 		b.WriteString("]")
 	}
 	if c.Snippet != "" {

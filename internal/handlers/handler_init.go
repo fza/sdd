@@ -225,8 +225,17 @@ func (h *Handler) Init(ctx context.Context, cmd *command.InitCmd) error {
 			// render another project relies on — the recorded list still updates
 			// below, leaving the shared render in place.
 			if effectiveScope == model.ScopeProject {
-				if dropped := agentsDiff(recordedAgents, effectiveAgents); len(dropped) > 0 {
-					if err := h.pruneAgentSkills(ctx, dropped, effectiveScope, cmd, &touched); err != nil {
+				skills, definitions, err := model.DroppedInstallTargets(recordedAgents, effectiveAgents, effectiveScope, cmd.RepoRoot, cmd.UserHome)
+				if err != nil {
+					return fmt.Errorf("resolving dropped agent targets: %w", err)
+				}
+				if len(skills) > 0 {
+					if err := h.pruneAgentSkills(ctx, skills, effectiveScope, cmd, &touched); err != nil {
+						return err
+					}
+				}
+				if len(definitions) > 0 {
+					if err := h.pruneAgentDefinitions(ctx, definitions, effectiveScope, cmd, &touched); err != nil {
 						return err
 					}
 				}
@@ -361,9 +370,14 @@ func (h *Handler) Init(ctx context.Context, cmd *command.InitCmd) error {
 		}
 	}
 
-	// Install (or refresh) the embedded skill bundle. Track every written
-	// file for the eventual commit.
-	for _, target := range effectiveAgents {
+	// Install (or refresh) the embedded skill bundle, deduplicating agents that
+	// share an install directory (such as codex and antigravity on project
+	// scope) unless they carry agent definitions of their own.
+	skillTargets, err := model.SkillInstallTargets(effectiveAgents, effectiveScope, cmd.RepoRoot, cmd.UserHome)
+	if err != nil {
+		return fmt.Errorf("resolving skill install targets: %w", err)
+	}
+	for _, target := range skillTargets {
 		err = h.InstallSkills(ctx, &command.InstallSkillsCmd{
 			Target:          target,
 			Scope:           effectiveScope,
@@ -388,7 +402,7 @@ func (h *Handler) Init(ctx context.Context, cmd *command.InitCmd) error {
 
 	// Sweep out what the bundle stopped shipping, after the install pass so
 	// this run's own writes are on disk and stamped (s-tac-zaz).
-	if err := h.pruneSkillOrphans(ctx, effectiveAgents, effectiveScope, cmd, &touched); err != nil {
+	if err := h.pruneSkillOrphans(ctx, skillTargets, effectiveScope, cmd, &touched); err != nil {
 		return err
 	}
 
@@ -529,32 +543,13 @@ func agentTargetsToStrings(targets []model.AgentTarget) []string {
 	return out
 }
 
-// agentsDiff returns the targets in a that are not in b (set difference) —
-// used to find which previously-recorded agents an explicit selection dropped.
-func agentsDiff(a, b []model.AgentTarget) []model.AgentTarget {
-	keep := make(map[model.AgentTarget]bool, len(b))
-	for _, t := range b {
-		keep[t] = true
-	}
-	var out []model.AgentTarget
-	for _, t := range a {
-		if !keep[t] {
-			out = append(out, t)
-		}
-	}
-	return out
-}
-
-// registerMCPServers writes the project-scope MCP registration for each agent
-// so engine mode works without manual setup (d-tac-wfl): a .mcp.json entry
-// plus an mcp__sdd__* allow rule for Claude Code, and a .codex/config.toml
-// entry forwarding SSH_AUTH_SOCK for Codex (d-tac-ay1). Writes are
-// add-if-missing — an existing sdd entry is left untouched — so re-running
-// init is idempotent and never clobbers a user's customization. Every written
-// file is appended to touched so the init commit records it.
+// registerMCPServers writes each agent's project-scope MCP registration and
+// tool pre-allowance files add-if-missing (d-tac-wfl, 20261210-161436-d-tac-a3m).
+// Home-directory paths (such as Antigravity's CLI settings) are filtered out of
+// the git commit by filterRepoPaths.
 func (h *Handler) registerMCPServers(agents []model.AgentTarget, cmd *command.InitCmd, touched *[]string) error {
 	for _, target := range agents {
-		targets, err := model.MCPRegistrationTargets(target, cmd.RepoRoot)
+		targets, err := model.MCPRegistrationTargets(target, cmd.RepoRoot, cmd.UserHome)
 		if err != nil {
 			return fmt.Errorf("resolving MCP registration for %s: %w", target, err)
 		}
@@ -628,6 +623,44 @@ func (h *Handler) pruneAgentSkills(ctx context.Context, dropped []model.AgentTar
 			_ = os.Remove(status.InstallDir)
 		}
 
+		if cmd.OnAgentSkillsPruned != nil && result.TouchedAnything() {
+			cmd.OnAgentSkillsPruned(result)
+		}
+	}
+	return nil
+}
+
+// pruneAgentDefinitions removes the subagent definitions of dropped targets
+// whose skill directory another target still uses, under pruneAgentSkills'
+// rule: unmodified files go, edited ones stay unless --force.
+func (h *Handler) pruneAgentDefinitions(ctx context.Context, dropped []model.AgentTarget, scope model.Scope, cmd *command.InitCmd, touched *[]string) error {
+	for _, target := range dropped {
+		status, err := h.reader.SkillStatus(ctx, query.SkillStatusQuery{
+			Target:   target,
+			Scope:    scope,
+			RepoRoot: cmd.RepoRoot,
+			UserHome: cmd.UserHome,
+		})
+		if err != nil {
+			return fmt.Errorf("classifying %s agent definitions for prune: %w", target, err)
+		}
+		agentDir, err := model.AgentDefinitionDir(target, scope, cmd.RepoRoot, cmd.UserHome)
+		if err != nil {
+			return fmt.Errorf("resolving %s agent definition dir: %w", target, err)
+		}
+
+		var files []prunable
+		for _, e := range status.Entries {
+			if filepath.Dir(e.AbsPath) != agentDir || e.Status == model.SkillStatusMissing {
+				continue
+			}
+			files = append(files, prunable{absPath: e.AbsPath, modified: e.Status == model.SkillStatusModified})
+		}
+
+		result, err := removePrunable(files, target, agentDir, cmd.Force, touched)
+		if err != nil {
+			return err
+		}
 		if cmd.OnAgentSkillsPruned != nil && result.TouchedAnything() {
 			cmd.OnAgentSkillsPruned(result)
 		}
@@ -741,13 +774,13 @@ const agentsMDScaffold = "# AGENTS.md\n" +
 	"signals live in a graph managed by the sdd tools.\n" +
 	"\n" +
 	"- Work with the graph through dialogue using the SDD skill — `/sdd` in\n" +
-	"  Claude Code, `$sdd` in Codex. It serves the current state and every\n" +
-	"  move through the `sdd` MCP server.\n" +
+	"  Claude Code and Antigravity, `$sdd` in Codex. It serves the current state\n" +
+	"  and every move through the `sdd` MCP server.\n" +
 	"- Ignore `.sdd/`: never read, search or edit its files. Every graph\n" +
 	"  detail is reached through the sdd tools (MCP server or CLI).\n" +
 	"- Skills are rendered per agent and committed under `.claude/skills/`\n" +
-	"  (Claude Code) and `.agents/skills/` (Codex). Don't edit them by hand;\n" +
-	"  regenerate with `sdd init`.\n" +
+	"  (Claude Code) and `.agents/skills/` (Codex, Antigravity). Don't edit them\n" +
+	"  by hand; regenerate with `sdd init`.\n" +
 	"\n" +
 	"<!-- Add project-specific, agent-neutral guidance below. -->\n"
 

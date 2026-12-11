@@ -5,6 +5,7 @@ import (
 	"io"
 
 	"github.com/networkteam/sdd/internal/model"
+	"github.com/networkteam/sdd/pkg/application/types"
 )
 
 // GatherWayBack is the call a pointer names to have an entry served in full
@@ -31,7 +32,17 @@ type Repeats struct {
 // pointer returns the pointer an entry prints as when the call holds it. An
 // entry without a brief, one of a connected repo's graph, never does.
 func (r *Repeats) pointer(id, brief string) (string, bool) {
-	if r == nil || r.Held == nil || brief == "" || !r.Held(id, r.hash(id)) {
+	return r.keyedPointer(id, r.hash(id), brief)
+}
+
+// entryPointer is pointer for a structured entry, keyed by the hash it
+// carries.
+func (r *Repeats) entryPointer(e *types.GraphEntry) (string, bool) {
+	return r.keyedPointer(e.DisplayID, e.Hash, e.Brief)
+}
+
+func (r *Repeats) keyedPointer(id, hash, brief string) (string, bool) {
+	if r == nil || r.Held == nil || brief == "" || !r.Held(id, hash) {
 		return "", false
 	}
 	r.pointed = true
@@ -41,14 +52,23 @@ func (r *Repeats) pointer(id, brief string) (string, bool) {
 // serve returns body as an entry served in full prints it, recording the
 // serve.
 func (r *Repeats) serve(id, body string) string {
+	return r.keyedServe(id, r.hash(id), body)
+}
+
+// serveEntry is serve for a structured entry, keyed by the hash it carries.
+func (r *Repeats) serveEntry(e types.GraphEntry, body string) string {
+	return r.keyedServe(e.DisplayID, e.Hash, body)
+}
+
+func (r *Repeats) keyedServe(id, hash, body string) string {
 	if r != nil && r.Served != nil {
-		r.Served(id, r.hash(id), body)
+		r.Served(id, hash, body)
 	}
 	return body
 }
 
 func (r *Repeats) hash(id string) string {
-	if r.Graph == nil {
+	if r == nil || r.Graph == nil {
 		return ""
 	}
 	e, ok := r.Graph.ByID[id]

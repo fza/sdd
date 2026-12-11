@@ -16,6 +16,7 @@ import (
 
 	"github.com/networkteam/sdd/internal/basefacts"
 	"github.com/networkteam/sdd/internal/model"
+	"github.com/networkteam/sdd/internal/presenters"
 	"github.com/networkteam/sdd/internal/query"
 	"github.com/networkteam/sdd/internal/serveview"
 	"github.com/networkteam/sdd/internal/textpatch"
@@ -1016,6 +1017,31 @@ func (s *toolSet) logRootRead(ctx context.Context, req *mcp.CallToolRequest, ss 
 	return ss.root.LogRead(ctx, s.requestIdentity(req), tool, full, summary)
 }
 
+// searchFilter builds the search filter from the single values agents pass;
+// type and layer may be ID abbreviations ("d", "tac"), resolved here to the
+// full names the application takes.
+func searchFilter(typ, layer, kind string) (sdd.EntryFilter, error) {
+	var f sdd.EntryFilter
+	if typ != "" {
+		t, ok := model.ParseTypeFilter(typ)
+		if !ok {
+			return f, toolError("unknown type %q (want s, d, signal, or decision)", typ)
+		}
+		f.Types = []types.EntryType{types.EntryType(t)}
+	}
+	if layer != "" {
+		l, ok := model.ParseLayerFilter(layer)
+		if !ok {
+			return f, toolError("unknown layer %q (want stg, cpt, tac, ops, prc, or the full name)", layer)
+		}
+		f.Layers = []types.Layer{types.Layer(l)}
+	}
+	if kind != "" {
+		f.Kinds = []types.Kind{types.Kind(kind)}
+	}
+	return f, nil
+}
+
 func (s *toolSet) search(ctx context.Context, req *mcp.CallToolRequest, args SearchArgs) (*mcp.CallToolResult, SearchResult, error) {
 	if len(args.Terms) == 0 && args.Query == "" && args.Page < 2 {
 		return nil, SearchResult{}, toolError("pass terms (text mode), query (vector mode), or both (hybrid)")
@@ -1039,15 +1065,19 @@ func (s *toolSet) search(ctx context.Context, req *mcp.CallToolRequest, args Sea
 	if args.MaxCitations != nil {
 		maxCitations = *args.MaxCitations
 	}
+	filter, err := searchFilter(args.Type, args.Layer, args.Kind)
+	if err != nil {
+		return nil, SearchResult{}, err
+	}
 	project, branch, branchFromSession, err := s.readScope(ctx, req, ss, args.Project)
 	if err != nil {
 		return nil, SearchResult{}, err
 	}
 	result, err := s.app.Search(ctx, s.requestIdentity(req), project, sdd.SearchRequest{
 		SyncMode: s.searchSyncMode, IncludesRevision: args.IncludesRevision,
-		Terms: args.Terms, Phrase: args.Query, Type: args.Type, Layer: args.Layer, Kind: args.Kind,
+		Terms: args.Terms, Phrase: args.Query, Filter: filter,
 		IncludeSuperseded: args.IncludeSuperseded, Limit: limit, MaxCitations: maxCitations,
-		Branch: branch, BranchFromSession: branchFromSession, Repos: args.Repos, AllRepos: args.AllRepos, Held: ss.root.HoldsEntry, Served: ss.root.ServeEntry,
+		Branch: branch, BranchFromSession: branchFromSession, Repos: args.Repos, AllRepos: args.AllRepos,
 	})
 	if err != nil {
 		return nil, SearchResult{}, toolError("searching: %v", err)
@@ -1055,7 +1085,13 @@ func (s *toolSet) search(ctx context.Context, req *mcp.CallToolRequest, args Sea
 	if err := s.logRootRead(ctx, req, ss, "search", nil, result.EntryIDs); err != nil {
 		return nil, SearchResult{}, err
 	}
-	out := result.Results
+	out := presenters.SearchText(result.Hits, ss.repeats())
+	if result.Notice != "" {
+		if out != "" {
+			out += "\n\n"
+		}
+		out += result.Notice
+	}
 	if strings.TrimSpace(out) == "" {
 		out = "(no entries matched — try another phrasing, or proceed if the topic is genuinely new)"
 	}
@@ -1181,12 +1217,14 @@ func (s *toolSet) show(ctx context.Context, req *mcp.CallToolRequest, args ShowA
 		return nil, ShowResult{}, err
 	}
 	result, err := s.app.Show(ctx, s.requestIdentity(req), project, sdd.ShowRequest{
-		IDs: args.IDs, UpDepth: up, DownDepth: down, Branch: branch, BranchFromSession: branchFromSession, Held: ss.root.HoldsEntry, Served: ss.root.ServeEntry,
+		IDs: args.IDs, UpDepth: up, DownDepth: down, Branch: branch, BranchFromSession: branchFromSession,
 	})
 	if err != nil {
 		return nil, ShowResult{}, err
 	}
-	entries, err := s.pagedRead(ctx, req, ss, "show", result.Entries, result.FullIDs, result.SummaryIDs)
+	var rendered strings.Builder
+	presenters.RenderShow(&rendered, result.Entries, presenters.ShowOptions{Repeats: ss.repeats(), AttachmentPaths: s.local})
+	entries, err := s.pagedRead(ctx, req, ss, "show", strings.TrimRight(rendered.String(), "\n"), result.FullIDs, result.SummaryIDs)
 	if err != nil {
 		return nil, ShowResult{}, err
 	}
@@ -1194,7 +1232,6 @@ func (s *toolSet) show(ctx context.Context, req *mcp.CallToolRequest, args ShowA
 		return nil, ShowResult{}, err
 	}
 	return nil, ShowResult{Entries: entries}, nil
-
 }
 
 func (s *toolSet) gather(ctx context.Context, req *mcp.CallToolRequest, args GatherArgs) (*mcp.CallToolResult, GatherResult, error) {

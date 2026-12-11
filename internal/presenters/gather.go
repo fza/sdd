@@ -47,13 +47,7 @@ func renderGather(w io.Writer, result *query.GatherResult, repeats *Repeats) err
 		fmt.Fprintln(w, "# relevant")
 		if result.Full != nil && len(result.Full.Groups) > 0 {
 			fmt.Fprintln(w)
-			entries, err := result.Full.ShownEntries()
-			if err != nil {
-				return err
-			}
-			if err := RenderShow(w, entries, ShowOptions{Repeats: repeats}); err != nil {
-				return err
-			}
+			RenderShow(w, result.Full.Structured(), ShowOptions{Repeats: repeats})
 			wayBackShown = repeats.Pointed()
 		}
 		if len(result.Overflow) > 0 {

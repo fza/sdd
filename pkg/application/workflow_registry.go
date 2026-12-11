@@ -6,6 +6,7 @@ import (
 
 	"github.com/networkteam/sdd/internal/engine"
 	"github.com/networkteam/sdd/internal/model"
+	"github.com/networkteam/sdd/internal/presenters"
 	"github.com/networkteam/sdd/internal/query"
 	"github.com/networkteam/sdd/internal/serveview"
 	"github.com/networkteam/sdd/internal/truncate"
@@ -210,11 +211,6 @@ func (w *WorkflowSession) registerWorkflowQueries(registry *engine.Registry) err
 					}
 				}
 			}
-			var held func(id, hash string) bool
-			var served func(id, hash, body string)
-			if repeats := w.repeats(); repeats != nil {
-				held, served = repeats.Held, repeats.Served
-			}
 			view, err := w.graphs.viewFor(ctx.Store)
 			if err != nil {
 				return nil, err
@@ -222,17 +218,18 @@ func (w *WorkflowSession) registerWorkflowQueries(registry *engine.Registry) err
 			mark := w.session.PieceMark()
 			result, err := showFromSnapshot(view.runtime, view.snapshot, ShowRequest{
 				IDs: ids, UpDepth: workflowIntArg(args, "up", query.DefaultUpDepth), DownDepth: workflowIntArg(args, "down", query.DefaultDownDepth),
-				Budget: serveChainBudget, Held: held, Served: served,
+				Budget: serveChainBudget,
 			})
 			if err != nil {
 				return nil, err
 			}
+			text := presenters.ShowText(result.Entries, w.repeats())
 			// A cut can drop an entry the chain rendered, as for viewLayout.
-			if _, cut := serveview.BoundValue(result.Entries, ctx.Cap); cut != nil {
+			if _, cut := serveview.BoundValue(text, ctx.Cap); cut != nil {
 				w.session.DropPiecesSince(mark)
 			}
 			w.session.LogRead("inject:entryChains", result.FullIDs, result.SummaryIDs)
-			return result.Entries, nil
+			return text, nil
 		},
 	}); err != nil {
 		return err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 
+	"github.com/networkteam/sdd/internal/presenters"
 	sdd "github.com/networkteam/sdd/pkg/application"
 )
 
@@ -37,6 +38,12 @@ type pageRead struct {
 // flushServed records the pieces this call served into the session ledger.
 func (ss *shellSession) flushServed(ctx context.Context, identity sdd.RequestIdentity) error {
 	return ss.root.RecordPieces(ctx, identity)
+}
+
+// repeats applies the no-repeat rule of the call in flight to a read the tool
+// renders.
+func (ss *shellSession) repeats() *presenters.Repeats {
+	return &presenters.Repeats{Held: ss.root.HoldsEntry, Served: ss.root.ServeEntry}
 }
 
 // sessionCache holds the loaded sessions by ID.

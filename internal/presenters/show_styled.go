@@ -12,7 +12,6 @@ import (
 	"github.com/charmbracelet/colorprofile"
 
 	"github.com/networkteam/sdd/internal/mdcompose"
-	"github.com/networkteam/sdd/internal/model"
 	"github.com/networkteam/sdd/pkg/application/types"
 )
 
@@ -29,52 +28,46 @@ const defaultBodyWidth = 80
 // The colorprofile writer downsamples ANSI to the destination's capability and
 // strips it for a non-terminal writer (d-cpt-mvb), so a plain io.Writer — a
 // test buffer or a pipe — receives clean, color-free structured text.
-func RenderShowStyled(dst io.Writer, entries []types.ShownEntry, opts ShowOptions) error {
+func RenderShowStyled(dst io.Writer, entries []types.ShownEntry, opts ShowOptions) {
 	w := colorprofile.NewWriter(dst, os.Environ())
-	for i, entry := range entries {
+	for i, shown := range entries {
 		if i > 0 {
 			fmt.Fprintln(w)
 		}
-		if err := renderShowEntryStyled(w, entry, opts); err != nil {
-			return err
-		}
+		renderShownStyled(w, shown, opts)
 	}
-	return nil
 }
 
-func renderShowEntryStyled(w io.Writer, entry types.ShownEntry, opts ShowOptions) error {
+func renderShownStyled(w io.Writer, g types.ShownEntry, opts ShowOptions) {
 	// Envelope: the same YAML the plain renderer emits, lightly syntax-
 	// highlighted (keys vs values vs punctuation) so it reads as structured
 	// metadata above the rendered body.
 	var env strings.Builder
-	if err := writeEnvelope(&env, entry, opts); err != nil {
-		return err
-	}
+	writeEnvelope(&env, g.Entry, opts)
 	fmt.Fprintln(w, styleEnvelopeYAML(env.String()))
 	fmt.Fprintln(w)
 
 	// Body under a top-level heading, demoted beneath it (d-cpt-5wv);
 	// glamour-rendered (raw fallback on any render error).
 	fmt.Fprintln(w, clrHeading.Render("# body"))
-	fmt.Fprint(w, renderStyledBody(mdcompose.DemoteTo(entry.Body, bodyHeadingLevel), opts.Width))
+	fmt.Fprint(w, renderStyledBody(mdcompose.DemoteTo(g.Entry.Body, bodyHeadingLevel), opts.Width))
 
-	if len(entry.Upstream) > 0 {
+	if len(g.Upstream) > 0 {
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, clrHeading.Render("# upstream"))
 		fmt.Fprintln(w)
-		for _, item := range entry.Upstream {
-			renderTreeItemStyled(w, item, entry.ID)
+		for _, item := range g.Upstream {
+			renderTreeItemStyled(w, item, g.Entry.DisplayID)
 		}
 	}
-	if len(entry.Downstream) > 0 {
+	if len(g.Downstream) > 0 {
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, clrHeading.Render("# downstream"))
 		fmt.Fprintln(w)
-		for _, item := range entry.Downstream {
-			renderTreeItemStyled(w, item, entry.ID)
+		for _, item := range g.Downstream {
+			renderTreeItemStyled(w, item, g.Entry.DisplayID)
 		}
 	}
-	return nil
 }
 
 // styleEnvelopeYAML highlights the marshaled envelope YAML by concept: keys in
@@ -212,10 +205,10 @@ func renderStyledBody(content string, width int) string {
 // grey. A closed/superseded node is rendered whole in the receded grey with no
 // colour accents, so the live entries stand out. The node shape is otherwise
 // identical to the plain renderer.
-func renderTreeItemStyled(w io.Writer, item types.ShownChainItem, primaryID string) {
+func renderTreeItemStyled(w io.Writer, item types.ShowTreeItem, primaryID string) {
 	guide := clrFaint.Render(strings.Repeat("│ ", item.Depth-1))
 	subGuide := clrFaint.Render(strings.Repeat("│ ", item.Depth))
-	live := isLiveStatus(item.DerivedStatus)
+	live := isLive(item.Entry)
 
 	verb := treeVerb(item)
 	qual := treeQualifier(item)
@@ -227,7 +220,7 @@ func renderTreeItemStyled(w io.Writer, item types.ShownChainItem, primaryID stri
 	if live {
 		line.WriteString(clrRefKind.Render(verb))
 		line.WriteString(" ")
-		line.WriteString(clrID.Render(item.ID))
+		line.WriteString(clrID.Render(item.TargetID))
 		if q := styledQualifier(item); q != "" {
 			line.WriteString(" " + q)
 		}
@@ -236,7 +229,7 @@ func renderTreeItemStyled(w io.Writer, item types.ShownChainItem, primaryID stri
 		}
 	} else {
 		// Closed/superseded: recede the whole node, no colour accents.
-		text := verb + " " + item.ID
+		text := verb + " " + item.TargetID
 		if qual != "" {
 			text += " " + qual
 		}
@@ -247,16 +240,22 @@ func renderTreeItemStyled(w io.Writer, item types.ShownChainItem, primaryID stri
 	}
 	fmt.Fprintln(w, line.String())
 
-	if item.Desc != "" {
+	if item.RefDesc != "" {
 		why := clrBody
 		if !live {
 			why = clrInactive
 		}
-		fmt.Fprintf(w, "%s%s\n", subGuide, why.Render("↳ "+item.Desc))
+		fmt.Fprintf(w, "%s%s\n", subGuide, why.Render("↳ "+item.RefDesc))
 	}
 
 	if len(item.Truncated) > 0 {
-		fmt.Fprintf(w, "%s%s\n", subGuide, clrFaint.Render(truncationLine(item)))
+		reason := fmt.Sprintf("depth %d", item.Depth)
+		if item.TruncatedReason != "" {
+			reason = item.TruncatedReason
+		}
+		trunc := fmt.Sprintf("+%d more refs truncated (%s): %s",
+			len(item.Truncated), reason, truncatedIDs(item.Truncated))
+		fmt.Fprintf(w, "%s%s\n", subGuide, clrFaint.Render(trunc))
 	}
 }
 
@@ -265,12 +264,12 @@ func renderTreeItemStyled(w io.Writer, item types.ShownChainItem, primaryID stri
 // comma stay in the body grey. Returns "" when there is nothing to qualify.
 // Live nodes never carry an id in the status (active/open/done only), so the
 // words are safe to bold wholesale.
-func styledQualifier(item types.ShownChainItem) string {
-	if item.UnresolvedRepo != "" {
-		return clrFaint.Render("[unresolved: repo " + item.UnresolvedRepo + "]")
+func styledQualifier(item types.ShowTreeItem) string {
+	if repo := unresolvedRepo(item); repo != "" {
+		return clrFaint.Render("[unresolved: repo " + string(repo) + "]")
 	}
-	kind := item.KindLabel
-	status := formatStatusTrailValue(item.DerivedStatus)
+	kind := entryKindLabel(item.Entry)
+	status := statusValue(item.Entry.Status)
 	switch {
 	case kind != "" && status != "":
 		return clrBody.Render("(") + clrQual.Render(kind) + clrBody.Render(", ") + clrQual.Render(status) + clrBody.Render(")")
@@ -283,12 +282,16 @@ func styledQualifier(item types.ShownChainItem) string {
 	}
 }
 
-// isLiveStatus reports whether a node is still in play — an active decision, an
-// open signal, or a terminal done — versus closed/superseded/cascade-retired,
-// which the styled tree dims so live entries draw the eye.
-func isLiveStatus(s types.DerivedStatus) bool {
-	switch model.StatusKind(s.Kind) {
-	case model.StatusClosedBy, model.StatusSupersededBy, model.StatusCascadeClosedBy, model.StatusCascadeOrphan:
+// isLive reports whether a node is still in play — an active decision, an
+// open signal, a terminal done, or an unresolved node — versus
+// closed/superseded/cascade-retired, which the styled tree dims so live
+// entries draw the eye.
+func isLive(e *types.GraphEntry) bool {
+	if e == nil {
+		return true
+	}
+	switch e.Status.Kind {
+	case types.StatusClosedBy, types.StatusSupersededBy, types.StatusCascadeClosedBy, types.StatusCascadeOrphan:
 		return false
 	default:
 		return true
