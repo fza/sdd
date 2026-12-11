@@ -256,7 +256,7 @@ func (s *Session) cascade(inst *Instance) error {
 		}
 
 		if step.Op != "" && !inst.opDone {
-			if err := s.runCommand(inst, step.Op, ""); err != nil {
+			if err := s.runCommand(inst, step.Op, "", nil); err != nil {
 				return err
 			}
 			inst.opDone = true
@@ -332,8 +332,9 @@ func (s *Session) reopenStalePlayback(inst *Instance, failing []FailedPredicate)
 // runCommand executes a registry command at the instance's current step and
 // logs its engine writes as an op_result event. A non-empty to names the
 // transition the dispatching option owes after the command, recorded with the
-// intent so a retry completes it.
-func (s *Session) runCommand(inst *Instance, name, to string) error {
+// intent so a retry completes it. answered names the state fields the chooser
+// answer calling the command carried.
+func (s *Session) runCommand(inst *Instance, name, to string, answered []string) error {
 	if err := s.checkSink(); err != nil {
 		return err
 	}
@@ -341,7 +342,7 @@ func (s *Session) runCommand(inst *Instance, name, to string) error {
 	if !ok {
 		return fmt.Errorf("instance %s: %q is not a registered command", inst.ID, name)
 	}
-	ctx := &Context{Instance: inst.ID, Store: inst.Store, Step: inst.Step, Reads: s.reads}
+	ctx := &Context{Instance: inst.ID, Store: inst.Store, Step: inst.Step, Reads: s.reads, answered: answered}
 	if cmd.Prepare != nil {
 		if s.intent == nil || s.intentDone {
 			values, err := cmd.Prepare(ctx)

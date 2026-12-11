@@ -39,6 +39,9 @@ const (
 type playbackConfirmation struct {
 	Snapshot string `json:"snapshot"`
 	Step     string `json:"step"`
+	// Fields names the state fields the confirm answer carried; the snapshot
+	// binds the state after them.
+	Fields []string `json:"fields,omitempty"`
 }
 
 // presenceFields maps each presence predicate to the store field it reads.
@@ -381,6 +384,16 @@ func registerBuiltinPredicates(r *Registry) {
 
 	mustRegisterPredicate(r, Predicate{
 		Doc: FuncDoc{
+			Name:  "confirmCarriedEdits",
+			Doc:   "The current playback confirmation's answer carried state fields: edits the user saw, checked as an adjust's before the confirm moves on.",
+			Reads: []string{fieldPlaybackConfirmation},
+		},
+		Fn:          confirmCarriedEdits,
+		FailMessage: "the confirm carried no edit",
+	})
+
+	mustRegisterPredicate(r, Predicate{
+		Doc: FuncDoc{
 			Name:  "noHighFindings",
 			Doc:   "The last gate run produced no high-severity finding.",
 			Reads: []string{fieldFindings},
@@ -424,13 +437,14 @@ func registerBuiltinCommands(r *Registry) {
 	mustRegisterCommand(r, Command{
 		Doc: FuncDoc{
 			Name:   "confirmPlayback",
-			Doc:    "Records the user's confirmation bound to the current state snapshot (chooser call, user options only). Any later state edit invalidates it and reopens the recording chooser.",
+			Doc:    "Records the user's confirmation bound to the current state snapshot (chooser call, user options only). The snapshot follows the fields the confirm carried, which the record names. Any later state edit invalidates it and reopens the recording chooser.",
 			Writes: []string{fieldPlaybackConfirmation},
 		},
 		Fn: func(ctx *Context) error {
 			return ctx.Store.WriteEngine(fieldPlaybackConfirmation, playbackConfirmation{
 				Snapshot: ctx.Store.StateSnapshot(),
 				Step:     ctx.Step,
+				Fields:   ctx.answered,
 			})
 		},
 	})
@@ -861,6 +875,18 @@ func playbackConfirmed(ctx *Context) (bool, error) {
 	return conf.Snapshot == ctx.Store.StateSnapshot(), nil
 }
 
+func confirmCarriedEdits(ctx *Context) (bool, error) {
+	v, ok := ctx.Store.Get(fieldPlaybackConfirmation)
+	if !ok {
+		return false, nil
+	}
+	conf, ok := asConfirmation(v)
+	if !ok || conf.Snapshot != ctx.Store.StateSnapshot() {
+		return false, nil
+	}
+	return len(conf.Fields) > 0, nil
+}
+
 func noHighFindings(ctx *Context) (bool, error) {
 	v, ok := ctx.Store.Get(fieldFindings)
 	if !ok {
@@ -976,7 +1002,7 @@ func asConfirmation(v any) (playbackConfirmation, bool) {
 		if snap == "" {
 			return playbackConfirmation{}, false
 		}
-		return playbackConfirmation{Snapshot: snap, Step: step}, true
+		return playbackConfirmation{Snapshot: snap, Step: step, Fields: asStrings(c["fields"])}, true
 	default:
 		return playbackConfirmation{}, false
 	}
