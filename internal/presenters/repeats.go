@@ -18,8 +18,9 @@ const GatherWayBack = "show with its id"
 // everything in full, as the CLI does.
 type Repeats struct {
 	// Held reports whether the call holds the entry in full, keyed by its ID
-	// and the hash of its stored text (model.EntryHash): served earlier in
-	// the same call, or sent by the result before a deferral follows.
+	// and the hash of its stored text (model.EntryHash, types.GraphEntry.Hash):
+	// served earlier in the same call, or sent by the result before a
+	// deferral follows.
 	Held func(id, hash string) bool
 	// Served records an entry body served in full.
 	Served func(id, hash, body string)

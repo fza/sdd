@@ -39,7 +39,8 @@ type ViewRequest struct {
 	Budget types.ViewBudget
 	// Held reports whether the call already holds an entry in full, keyed by
 	// its ID and types.GraphEntry.Hash; such an entry serves as its pointer.
-	// Nil serves everything in full, as the CLI does.
+	// Nil serves everything in full, as the CLI does. Show and search return
+	// data; their surfaces apply the rule through types.GraphEntry.Hash.
 	Held func(id, hash string) bool
 	// Served records an entry body served in full.
 	Served func(id, hash, body string)
