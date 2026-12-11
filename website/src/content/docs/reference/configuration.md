@@ -707,7 +707,7 @@ A hook sees only `PATH`, `HOME`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TMPDIR`, `USER` 
 
 | Event | Fires | Accepts findings |
 | --- | --- | --- |
-| `capture.assemble` | The draft is complete, before any paid call | Yes |
+| `capture.assemble` | The draft is complete, before any paid call; again on the edits a playback `confirm` carries | Yes |
 | `capture.guide` | The writing guide is done | Yes |
 | `capture.preflight` | Pre-flight is done | Yes |
 | `capture.verify` | The draft verifier is done, where the project runs it | Yes |

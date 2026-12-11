@@ -83,6 +83,7 @@ func (w *WorkflowSession) registerWorkflowPredicates(registry *engine.Registry) 
 			}), nil
 		},
 		FailMessage: "the confirm carried no edit",
+		Selector:    true,
 	})
 }
 
