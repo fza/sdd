@@ -188,3 +188,22 @@ func shownAgentMark(mark model.AgentMark) *types.AgentMark {
 	}
 	return &types.AgentMark{Roots: slices.Clone(mark.Roots), Hops: mark.Hops}
 }
+
+func statusText(status model.Status) string {
+	if status.By != "" {
+		return string(status.Kind) + " " + status.By
+	}
+	return string(status.Kind)
+}
+
+func derivedStatus(status model.Status, supersedePath []string) types.Status {
+	return types.Status{Kind: types.StatusKind(status.Kind), By: status.By, SupersedePath: slices.Clone(supersedePath)}
+}
+
+func topicLabels(paths []model.TopicPath) []string {
+	var labels []string
+	for _, path := range paths {
+		labels = append(labels, path.String())
+	}
+	return labels
+}

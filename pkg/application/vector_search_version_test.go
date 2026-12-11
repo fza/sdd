@@ -9,7 +9,6 @@ import (
 	"github.com/networkteam/sdd/internal/chunking"
 	"github.com/networkteam/sdd/internal/index"
 	"github.com/networkteam/sdd/internal/model"
-	"github.com/networkteam/sdd/test"
 )
 
 // These tests pin slice 2's version-aware freshness through the real public
@@ -115,8 +114,8 @@ func TestVectorSearchLegacyStoreAnswersAndAccumulates(t *testing.T) {
 	app := newCounterApp(t, graphDir, cacheRoot, emb)
 
 	res := counterSearch(t, app, "alpha")
-	if !strings.Contains(test.SearchText(res), "s-tac-aaa") {
-		t.Fatalf("legacy store did not answer the search: %q", test.SearchText(res))
+	if !strings.Contains(searchText(res), "s-tac-aaa") {
+		t.Fatalf("legacy store did not answer the search: %q", searchText(res))
 	}
 	// The seeded version is uncapped, so the capped hash of the same entry is
 	// absent and is embedded once beside it. The legacy version is never removed.
@@ -124,8 +123,8 @@ func TestVectorSearchLegacyStoreAnswersAndAccumulates(t *testing.T) {
 		t.Errorf("legacy-seeded entry has %d versions after the first search, want 2 (legacy kept + capped added)", got)
 	}
 	// The answer must come from the seeded legacy rows.
-	if !strings.Contains(test.SearchText(res), "legacy") {
-		t.Errorf("legacy citation not surfaced: %q", test.SearchText(res))
+	if !strings.Contains(searchText(res), "legacy") {
+		t.Errorf("legacy citation not surfaced: %q", searchText(res))
 	}
 
 	// Change the entry (regenerate its summary): its current hash no longer
@@ -145,8 +144,8 @@ func TestVectorSearchLegacyStoreAnswersAndAccumulates(t *testing.T) {
 	if got := entryVersionCount(t, cacheRoot, id); got != 3 {
 		t.Errorf("entry has %d versions after a change, want 3 (legacy and capped kept + new added)", got)
 	}
-	if !strings.Contains(test.SearchText(res), "s-tac-aaa") {
-		t.Errorf("search lost the entry after the change: %q", test.SearchText(res))
+	if !strings.Contains(searchText(res), "s-tac-aaa") {
+		t.Errorf("search lost the entry after the change: %q", searchText(res))
 	}
 }
 
@@ -182,11 +181,11 @@ func TestVectorSearchSummaryRegenerationEmbedsOnceAndFiltersOldVersion(t *testin
 	}
 	// Read-time filtering: the current version's summary surfaces, the stale
 	// one does not — even though its rows are still in the store.
-	if !strings.Contains(test.SearchText(res), "NEWMARKER") {
-		t.Errorf("current version summary not surfaced: %q", test.SearchText(res))
+	if !strings.Contains(searchText(res), "NEWMARKER") {
+		t.Errorf("current version summary not surfaced: %q", searchText(res))
 	}
-	if strings.Contains(test.SearchText(res), "OLDMARKER") {
-		t.Errorf("stale version hit leaked past the read-time filter: %q", test.SearchText(res))
+	if strings.Contains(searchText(res), "OLDMARKER") {
+		t.Errorf("stale version hit leaked past the read-time filter: %q", searchText(res))
 	}
 }
 
@@ -222,11 +221,11 @@ func TestVectorSearchBranchDivergenceNoFlipFlop(t *testing.T) {
 	}
 
 	// Each branch sees its own version at read time.
-	if !strings.Contains(test.SearchText(res1), "BRANCHONE") || strings.Contains(test.SearchText(res1), "BRANCHTWO") {
-		t.Errorf("branch one saw the wrong version: %q", test.SearchText(res1))
+	if !strings.Contains(searchText(res1), "BRANCHONE") || strings.Contains(searchText(res1), "BRANCHTWO") {
+		t.Errorf("branch one saw the wrong version: %q", searchText(res1))
 	}
-	if !strings.Contains(test.SearchText(res2), "BRANCHTWO") || strings.Contains(test.SearchText(res2), "BRANCHONE") {
-		t.Errorf("branch two saw the wrong version: %q", test.SearchText(res2))
+	if !strings.Contains(searchText(res2), "BRANCHTWO") || strings.Contains(searchText(res2), "BRANCHONE") {
+		t.Errorf("branch two saw the wrong version: %q", searchText(res2))
 	}
 
 	// Alternating searches now re-embed nothing — each branch's version is
