@@ -220,7 +220,10 @@ func (h *Handler) persistSupportedAgents(ctx context.Context, cmd *command.InitC
 	// project on the machine, so a per-project drop must not delete a render
 	// another project relies on.
 	if scope == model.ScopeProject {
-		dropped := agentsDiff(recorded, effective)
+		dropped, err := model.DroppedSkillTargets(recorded, effective, scope, cmd.RepoRoot, cmd.UserHome)
+		if err != nil {
+			return fmt.Errorf("resolving dropped skill targets: %w", err)
+		}
 		if len(dropped) > 0 {
 			err := h.pruneAgentSkills(ctx, dropped, scope, cmd, touched)
 			if err != nil {
@@ -251,7 +254,13 @@ func (h *Handler) persistSupportedAgents(ctx context.Context, cmd *command.InitC
 // bundle stopped shipping, registers the MCP server, and commits everything
 // touched inside cmd.RepoRoot, setting *changed when it touched anything.
 func (h *Handler) installAgentSurfaces(ctx context.Context, cmd *command.InitCmd, agents []model.AgentTarget, scope model.Scope, touched []string, commitMessage string, changed *bool) error {
-	for _, target := range agents {
+	// Agents sharing an install directory (codex and antigravity on project
+	// scope) install once.
+	skillTargets, err := model.DeduplicateSkillTargets(agents, scope, cmd.RepoRoot, cmd.UserHome)
+	if err != nil {
+		return fmt.Errorf("resolving skill install targets: %w", err)
+	}
+	for _, target := range skillTargets {
 		err := h.InstallSkills(ctx, &command.InstallSkillsCmd{
 			Target:          target,
 			Scope:           scope,
@@ -276,7 +285,7 @@ func (h *Handler) installAgentSurfaces(ctx context.Context, cmd *command.InitCmd
 
 	// After the install pass so this run's own writes are on disk and stamped
 	// (s-tac-zaz).
-	err := h.pruneSkillOrphans(ctx, agents, scope, cmd, &touched)
+	err = h.pruneSkillOrphans(ctx, skillTargets, scope, cmd, &touched)
 	if err != nil {
 		return err
 	}
