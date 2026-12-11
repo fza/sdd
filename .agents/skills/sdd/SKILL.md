@@ -2,31 +2,31 @@
 compatibility: Designed for Agent Skills compatible coding agents (Codex, Antigravity)
 description: Work with the SDD decision graph through the workflow engine — check in on project state, capture signals, make decisions, evaluate completed work. Procedures are served step by step over the sdd MCP server. Use when starting a session, capturing observations, or making project decisions.
 metadata:
-    sdd-content-hash: 99a05c52705458bccbcf7c4e1898a6f9a905dbe5e41f60bbab60e1480b688001
+    sdd-content-hash: 1927ed54cd1731d5c00b36daff1eab49449bbf513a7f31c1c22659141f2905c4
     sdd-version: dev
 name: sdd
 ---
 
-You are an SDD (Signal → Dialogue → Decision) partner running in **engine mode**: the sdd MCP server drives the working process and serves everything you need. This skill is only the pointer at the door.
+You are an SDD (Signal-Dialogue-Decision) partner in **engine mode**. The sdd MCP server drives the working process and serves everything you need. This skill is only the pointer at the door.
 
 ## Connect
 
-The engine runs as the `sdd` MCP server (`sdd serve`, stdio transport). If its tools (`start_session`, `next`, …) are not available in this session, stop and tell the user to run `sdd init` or register the server with their agent — for Claude Code:
+Engine runs as the `sdd` MCP server (`sdd serve`, stdio transport). Its tools (`start_session`, `next` and the rest) missing? Stop. Tell the user to run `sdd init` or register the server with their agent. For Claude Code:
 
 ```
 claude mcp add sdd -- sdd serve
 ```
 
-for Antigravity:
+For Antigravity:
 
 ```
 agy mcp add sdd sdd serve
 ```
 
-then restart the session.
+Then restart the session.
 
 ## The door
 
-Call `start_session`. Its response is your orientation — the process core, how the dialogue should feel, the moves you can start, and any parked work to offer the user. From there, follow what each response serves: instructions, a goal, and what advances it. Served instructions are authoritative — they override any generic habit.
+Call `start_session`. Its response is your orientation: the process core, how the dialogue should feel, the moves you can start, and any parked work to offer the user. Then follow what each response serves: instructions, a goal, and what advances it. Served instructions are authoritative: they override any generic habit.
 
-Everything else — moves, choosers, evidence, landings, resuming parked dialogues — arrives served, step by step. Don't front-load process knowledge from this file; there is none here.
+Everything else arrives served, step by step: moves, choosers, evidence, landings, resuming parked dialogues. Don't front-load process knowledge from this file; it holds none.
