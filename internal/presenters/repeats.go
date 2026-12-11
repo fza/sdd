@@ -5,6 +5,7 @@ import (
 	"io"
 
 	"github.com/networkteam/sdd/internal/model"
+	"github.com/networkteam/sdd/pkg/application/types"
 )
 
 // GatherWayBack is the call a pointer names to have an entry served in full
@@ -17,8 +18,8 @@ const GatherWayBack = "show with its id"
 // everything in full, as the CLI does.
 type Repeats struct {
 	// Held reports whether the call holds the entry in full, keyed by its ID
-	// and the hash of its stored text (model.EntryHash): served earlier in
-	// the same call.
+	// and the hash of its stored text (model.EntryHash, types.GraphEntry.Hash):
+	// served earlier in the same call.
 	Held func(id, hash string) bool
 	// Served records an entry body served in full.
 	Served  func(id, hash, body string)
@@ -28,19 +29,37 @@ type Repeats struct {
 // pointer returns the pointer an entry prints as when the call holds it. An
 // entry without a brief, one of a connected repo's graph, never does.
 func (r *Repeats) pointer(e *model.Entry) (string, bool) {
-	brief := model.EntryBrief(e)
-	if r == nil || r.Held == nil || brief == "" || !r.Held(e.ID, model.EntryHash(e)) {
+	return r.keyedPointer(e.ID, model.EntryHash(e), model.EntryBrief(e))
+}
+
+// entryPointer is pointer for a structured entry, keyed by the hash it
+// carries.
+func (r *Repeats) entryPointer(e *types.GraphEntry) (string, bool) {
+	return r.keyedPointer(e.DisplayID, e.Hash, e.Brief)
+}
+
+func (r *Repeats) keyedPointer(id, hash, brief string) (string, bool) {
+	if r == nil || r.Held == nil || brief == "" || !r.Held(id, hash) {
 		return "", false
 	}
 	r.pointed = true
-	return pointerText(e.ID, brief), true
+	return pointerText(id, brief), true
 }
 
 // serve returns body as an entry served in full prints it, recording the
 // serve.
 func (r *Repeats) serve(e *model.Entry, body string) string {
+	return r.keyedServe(e.ID, model.EntryHash(e), body)
+}
+
+// serveEntry is serve for a structured entry, keyed by the hash it carries.
+func (r *Repeats) serveEntry(e types.GraphEntry, body string) string {
+	return r.keyedServe(e.DisplayID, e.Hash, body)
+}
+
+func (r *Repeats) keyedServe(id, hash, body string) string {
 	if r != nil && r.Served != nil {
-		r.Served(e.ID, model.EntryHash(e), body)
+		r.Served(id, hash, body)
 	}
 	return body
 }

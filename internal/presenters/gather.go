@@ -48,7 +48,7 @@ func renderGather(w io.Writer, result *query.GatherResult, repeats *Repeats) {
 		fmt.Fprintln(w, "# relevant")
 		if result.Full != nil && len(result.Full.Groups) > 0 {
 			fmt.Fprintln(w)
-			RenderShow(w, result.Full, ShowOptions{Repeats: repeats})
+			RenderShow(w, result.Full.Structured(), ShowOptions{Repeats: repeats})
 			wayBackShown = repeats.Pointed()
 		}
 		if len(result.Overflow) > 0 {
