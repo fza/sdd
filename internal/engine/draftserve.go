@@ -221,7 +221,27 @@ func compactJSON(v any) string {
 // since a delivered serve last played it back, at a step that plays a draft
 // back. The mark rides the log, so a replayed session holds it too.
 func draftChangedUnserved(inst *Instance, step *Step) bool {
-	return len(step.ServeDelta) > 0 && inst.unservedDraft
+	return len(step.ServeDelta) > 0 && len(inst.unservedDraft) > 0
+}
+
+// carriesUnserved reports whether an answer's fields carry every field an
+// Update changed unserved: a confirm carrying them binds to what it names.
+func carriesUnserved(inst *Instance, fields map[string]any) bool {
+	for name := range inst.unservedDraft {
+		if _, ok := fields[name]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func (i *Instance) markUnserved(fields []string) {
+	if i.unservedDraft == nil {
+		i.unservedDraft = map[string]bool{}
+	}
+	for _, name := range fields {
+		i.unservedDraft[name] = true
+	}
 }
 
 // refuseUnseenConfirm declines a confirm over a draft changed since step last

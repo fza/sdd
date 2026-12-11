@@ -91,9 +91,9 @@ type Instance struct {
 	// only, deliberately: a process restart or resume forgets it, so those
 	// paths serve whole (20260826-120330-d-tac-8f8).
 	draftServed map[string]map[string]string
-	// unservedDraft marks state an Update wrote that no delivered serve has
-	// played back yet; unlike draftServed it is rebuilt on replay.
-	unservedDraft bool
+	// unservedDraft names the state fields an Update wrote that no delivered
+	// serve has played back yet; unlike draftServed it is rebuilt on replay.
+	unservedDraft map[string]bool
 	// retiredStep is the logged position when the log placed the instance on
 	// a step its procedure no longer has (see ReplaySession).
 	retiredStep string
@@ -358,7 +358,7 @@ func (s *Session) cascade(inst *Instance) error {
 		}
 
 		if step.Op != "" && !inst.opDone {
-			if err := s.runCommand(inst, step.Op, "", nil); err != nil {
+			if err := s.runCommand(inst, step.Op, "", nil, nil); err != nil {
 				return err
 			}
 			inst.opDone = true
@@ -482,9 +482,10 @@ func confirmingStep(spec *Spec) string {
 // runCommand executes a registry command at the instance's current step and
 // logs its engine writes as an op_result event. A non-empty to names the
 // transition the dispatching option owes after the command, recorded with the
-// intent so a retry completes it. A non-nil beforeResult runs once the command
-// passed, right before its result is logged.
-func (s *Session) runCommand(inst *Instance, name, to string, beforeResult func() error) error {
+// intent so a retry completes it. answered names the state fields the chooser
+// answer calling the command carried. A non-nil beforeResult runs once the
+// command passed, right before its result is logged.
+func (s *Session) runCommand(inst *Instance, name, to string, answered []string, beforeResult func() error) error {
 	if err := s.checkSink(); err != nil {
 		return err
 	}
@@ -492,7 +493,7 @@ func (s *Session) runCommand(inst *Instance, name, to string, beforeResult func(
 	if !ok {
 		return fmt.Errorf("instance %s: %q is not a registered command", inst.ID, name)
 	}
-	ctx := &Context{Instance: inst.ID, Store: inst.Store, Step: inst.Step, Reads: s.reads, Reading: &inst.reading, agentAnswers: s.DialogueMode.AgentAnswers()}
+	ctx := &Context{Instance: inst.ID, Store: inst.Store, Step: inst.Step, Reads: s.reads, Reading: &inst.reading, agentAnswers: s.DialogueMode.AgentAnswers(), answered: answered}
 	if step := inst.currentStep(); step != nil {
 		ctx.approval = s.approvalGateAt(inst, step)
 	}
@@ -798,7 +799,7 @@ func (s *Session) serveWith(inst *Instance, fullDraft bool) (*Serve, error) {
 			inst.draftServed = map[string]map[string]string{}
 		}
 		inst.draftServed[step.ID] = cur
-		sv.PlaysBack = inst.unservedDraft
+		sv.PlaysBack = len(inst.unservedDraft) > 0
 	}
 	if len(cuts) > 0 {
 		lanes = append(lanes, ServeLane{Name: "cuts", Text: renderCuts(cuts)})

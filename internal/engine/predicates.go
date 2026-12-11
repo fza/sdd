@@ -45,6 +45,9 @@ type playbackConfirmation struct {
 	// Agent marks a confirmation the agent gave in a session where it
 	// answers the person's choices.
 	Agent bool `json:"agent,omitempty"`
+	// Fields names the state fields the confirm answer carried; the
+	// snapshot binds the state after them.
+	Fields []string `json:"fields,omitempty"`
 }
 
 // presenceFields maps each presence predicate to the store field it reads.
@@ -490,7 +493,7 @@ func registerBuiltinCommands(r *Registry) {
 	mustRegisterCommand(r, Command{
 		Doc: FuncDoc{
 			Name:   commandConfirmPlayback,
-			Doc:    "Records the user's confirmation bound to the current state snapshot (chooser call, user options only), at an assisted session's approval gate as the person's approval. Any later state edit invalidates it and reopens the recording chooser.",
+			Doc:    "Records the user's confirmation bound to the current state snapshot (chooser call, user options only), at an assisted session's approval gate as the person's approval. The snapshot follows the fields the confirm carried, which the record names. Any later state edit invalidates it and reopens the recording chooser.",
 			Writes: []string{fieldPlaybackConfirmation},
 		},
 		Fn: func(ctx *Context) error {
@@ -499,6 +502,7 @@ func registerBuiltinCommands(r *Registry) {
 				Step:     ctx.Step,
 				Approval: ctx.approval,
 				Agent:    ctx.agentAnswers && !ctx.approval,
+				Fields:   ctx.answered,
 			})
 		},
 	})
@@ -1056,7 +1060,7 @@ func asConfirmation(v any) (playbackConfirmation, bool) {
 		if snap == "" {
 			return playbackConfirmation{}, false
 		}
-		return playbackConfirmation{Snapshot: snap, Step: step, Approval: approval, Agent: agent}, true
+		return playbackConfirmation{Snapshot: snap, Step: step, Approval: approval, Agent: agent, Fields: asStrings(c["fields"])}, true
 	default:
 		return playbackConfirmation{}, false
 	}

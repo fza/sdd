@@ -65,6 +65,17 @@ func ConfirmedByAgent(store *Store) bool {
 	return ok && conf.Agent && conf.Snapshot == store.StateSnapshot()
 }
 
+// ConfirmedFields names the state fields the confirm answer behind store's
+// current playback confirmation carried; nil without a current confirmation.
+func ConfirmedFields(store *Store) []string {
+	v, _ := store.Get(fieldPlaybackConfirmation)
+	conf, ok := asConfirmation(v)
+	if !ok || conf.Snapshot != store.StateSnapshot() {
+		return nil
+	}
+	return conf.Fields
+}
+
 // Sealed lists the running instances that wait at their approval gate, in
 // start order: the drafts one answer of the person may settle together.
 func (s *Session) Sealed() []string {

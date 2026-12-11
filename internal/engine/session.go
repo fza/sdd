@@ -632,12 +632,12 @@ func (s *Session) fullReads() []string {
 // the instance's draft change counts as played back.
 func (s *Session) RecordPlayback(instance string) {
 	inst, ok := s.instances[instance]
-	if !ok || !inst.unservedDraft {
+	if !ok || len(inst.unservedDraft) == 0 {
 		return
 	}
 	s.appendEvent(inst.ID, EventServed, map[string]any{"step": inst.Step, "playedBack": true})
 	if s.sinkErr == nil {
-		inst.unservedDraft = false
+		inst.unservedDraft = nil
 	}
 }
 
@@ -984,7 +984,7 @@ func (s *Session) report(instanceID string, fields map[string]any, unserved bool
 		return nil, err
 	}
 	if unserved {
-		inst.unservedDraft = true
+		inst.markUnserved(written)
 	}
 	if err := s.sendFills(inst, written); err != nil {
 		return nil, err
@@ -1072,7 +1072,7 @@ func (s *Session) AnswerWith(instanceID, chooser, choice string, fields map[stri
 		sort.Strings(choices)
 		return nil, fmt.Errorf("choice %q is not an option at %s (options: %s)", choice, step.ID, joinNames(choices))
 	}
-	if opt.Call == commandConfirmPlayback && draftChangedUnserved(inst, step) {
+	if opt.Call == commandConfirmPlayback && draftChangedUnserved(inst, step) && !carriesUnserved(inst, fields) {
 		return s.refuseUnseenConfirm(inst, step)
 	}
 	if err := inst.repeatedWords(step.ID, choice, userWords); err != nil {
@@ -1153,7 +1153,7 @@ func (s *Session) AnswerWith(instanceID, chooser, choice string, fields map[stri
 		if deferred {
 			beforeResult = answer
 		}
-		if err := s.runCommand(inst, opt.Call, opt.To, beforeResult); err != nil {
+		if err := s.runCommand(inst, opt.Call, opt.To, slices.Sorted(maps.Keys(fields)), beforeResult); err != nil {
 			if deferred {
 				inst.Store.commit(before)
 			}
@@ -1390,11 +1390,12 @@ func (s *Session) applyEvent(ev Event, resolve SpecResolver) error {
 			return err
 		}
 		fields, _ := ev.Data["fields"].(map[string]any)
-		if _, err := inst.Store.WriteState(declaredState(inst.Spec, fields)); err != nil {
+		written, err := inst.Store.WriteState(declaredState(inst.Spec, fields))
+		if err != nil {
 			return err
 		}
 		if ev.Data["unserved"] == true {
-			inst.unservedDraft = true
+			inst.markUnserved(written)
 		}
 		s.clearCancellation(inst.ID)
 		if inst.retiredStep != "" || inst.currentStep().Op == "" {
@@ -1587,7 +1588,7 @@ func (s *Session) applyEvent(ev Event, resolve SpecResolver) error {
 			if err != nil {
 				return err
 			}
-			inst.unservedDraft = false
+			inst.unservedDraft = nil
 		}
 
 	case EventBuildMark:

@@ -71,7 +71,19 @@ func (w *WorkflowSession) registerWorkflowPredicates(registry *engine.Registry) 
 	}); err != nil {
 		return err
 	}
-	return nil
+	return registry.RegisterPredicate(engine.Predicate{
+		Doc: engine.FuncDoc{
+			Name:  "confirmCarriedEdits",
+			Doc:   "The current playback confirmation's answer carried draft fields beyond the person's quoted words (reasonWords, intentWords): edits the person saw, checked as an adjust's before the confirm moves on.",
+			Reads: []string{"playbackConfirmation"},
+		},
+		Fn: func(ctx *engine.Context) (bool, error) {
+			return slices.ContainsFunc(engine.ConfirmedFields(ctx.Store), func(field string) bool {
+				return field != fieldReasonWords && field != fieldIntentWords
+			}), nil
+		},
+		FailMessage: "the confirm carried no edit",
+	})
 }
 
 func (w *WorkflowSession) registerWorkflowQueries(registry *engine.Registry) error {

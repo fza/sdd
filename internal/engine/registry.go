@@ -73,6 +73,9 @@ type Context struct {
 	// agentAnswers is whether the agent answers the person's choices in the
 	// session's dialogue mode.
 	agentAnswers bool
+	// answered names the state fields the chooser answer calling the
+	// command carried.
+	answered []string
 	// sealed is the state snapshot an assisted session's approval gate last
 	// held the instance at; empty in any other session.
 	sealed string

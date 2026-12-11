@@ -89,13 +89,17 @@ func (w *WorkflowSession) stagedBodyFields(ctx context.Context, identity Request
 
 // checkStagedHeaderAtConfirm refuses a confirm while the header of the staged
 // file a capture takes its body from states a field otherwise than the
-// capture holds it, before the answer is recorded.
-func (w *WorkflowSession) checkStagedHeaderAtConfirm(ctx context.Context, identity RequestIdentity, inst *engine.Instance, chooser, choice string) error {
+// capture holds it once the confirm's fields land, before the answer is
+// recorded.
+func (w *WorkflowSession) checkStagedHeaderAtConfirm(ctx context.Context, identity RequestIdentity, inst *engine.Instance, chooser, choice string, fields map[string]any) error {
 	if !takesStagedBody(inst) || !callsConfirmPlayback(inst.Spec, chooser, choice) {
 		return nil
 	}
-	bound, _ := inst.Store.Get(fieldBodyHandle)
-	handle, _ := bound.(string)
+	named, reported := fields[fieldBodyHandle]
+	if !reported {
+		named, _ = inst.Store.Get(fieldBodyHandle)
+	}
+	handle, _ := named.(string)
 	if handle == "" {
 		return nil
 	}
@@ -104,7 +108,7 @@ func (w *WorkflowSession) checkStagedHeaderAtConfirm(ctx context.Context, identi
 		return fmt.Errorf("%s: %w", fieldBodyHandle, err)
 	}
 	header, _ := model.SplitStagedBody(string(content))
-	return stagedHeaderAgrees(header, handle, inst, nil)
+	return stagedHeaderAgrees(header, handle, inst, fields)
 }
 
 func callsConfirmPlayback(spec *engine.Spec, chooser, choice string) bool {
@@ -144,20 +148,24 @@ func (w *WorkflowSession) applyStagedBody(ctx context.Context, identity RequestI
 	if !ok || inst.Status != engine.StatusRunning {
 		return nil
 	}
-	fields := request.Report
-	if answer {
-		fields, _ = request.Report["fields"].(map[string]any)
-		chooser, _ := request.Report["chooser"].(string)
-		choice, _ := request.Report["choice"].(string)
-		err := w.stageFromSource(ctx, identity, inst, chooser, choice)
-		if err != nil {
-			return err
-		}
-		err = w.checkStagedHeaderAtConfirm(ctx, identity, inst, chooser, choice)
-		if err != nil {
-			return err
-		}
+	if !answer {
+		return w.mergeStagedBody(ctx, identity, inst, request.Report)
 	}
+	fields, _ := request.Report["fields"].(map[string]any)
+	chooser, _ := request.Report["chooser"].(string)
+	choice, _ := request.Report["choice"].(string)
+	err := w.stageFromSource(ctx, identity, inst, chooser, choice)
+	if err != nil {
+		return err
+	}
+	err = w.mergeStagedBody(ctx, identity, inst, fields)
+	if err != nil {
+		return err
+	}
+	return w.checkStagedHeaderAtConfirm(ctx, identity, inst, chooser, choice, fields)
+}
+
+func (w *WorkflowSession) mergeStagedBody(ctx context.Context, identity RequestIdentity, inst *engine.Instance, fields map[string]any) error {
 	resolved, err := w.stagedBodyFields(ctx, identity, inst, fields)
 	if err != nil || resolved == nil {
 		return err
