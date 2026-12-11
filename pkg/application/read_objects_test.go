@@ -9,6 +9,7 @@ import (
 
 	"github.com/networkteam/sdd/internal/presenters"
 	sdd "github.com/networkteam/sdd/pkg/application"
+	"github.com/networkteam/sdd/pkg/application/types"
 	pkgllm "github.com/networkteam/sdd/pkg/llm"
 	localadapter "github.com/networkteam/sdd/pkg/local"
 )
@@ -68,27 +69,28 @@ func TestShowAndSearchReturnStructuredResults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(show.Items) != 1 {
-		t.Fatalf("show should return one item per shown entry, got %+v", show.Items)
+	if len(show.Entries) != 1 {
+		t.Fatalf("show should return one item per shown entry, got %+v", show.Entries)
 	}
-	item := show.Items[0]
-	if item.ID != "20260713-040000-d-tac-fix" || item.Kind != "directive" || item.Layer != "tactical" {
-		t.Errorf("the item should carry the entry's identity, got %+v", item)
+	item := show.Entries[0]
+	entry := item.Entry
+	if entry.DisplayID != "20260713-040000-d-tac-fix" || entry.Kind != types.KindDirective || entry.Layer != types.LayerTactical {
+		t.Errorf("the item should carry the entry's identity, got %+v", entry)
 	}
-	if item.Status != "closed-by 20260713-050000-s-tac-don" {
-		t.Errorf("the item should carry its derived status with the closer, got %q", item.Status)
+	if entry.Status.Kind != types.StatusClosedBy || entry.Status.By != "20260713-050000-s-tac-don" {
+		t.Errorf("the item should carry its derived status with the closer, got %+v", entry.Status)
 	}
-	if item.Body != "Reindex the graph in batches of entries." {
-		t.Errorf("the item should carry the full body, got %q", item.Body)
+	if entry.Body != "Reindex the graph in batches of entries." {
+		t.Errorf("the item should carry the full body, got %q", entry.Body)
 	}
 	if len(item.Upstream) != 1 {
 		t.Fatalf("the upstream chain should hold the addressed gap, got %+v", item.Upstream)
 	}
 	up := item.Upstream[0]
-	if up.ID != "20260713-030000-s-tac-gap" || up.Relation != "refs" || up.RefKind != "addresses" || up.Desc != "the slowness it answers" || up.Depth != 1 || up.Kind != "gap" || up.Status != "open" {
+	if up.TargetID != "20260713-030000-s-tac-gap" || len(up.Relations) != 1 || up.Relations[0] != types.RelationRefs || up.RefKind != "addresses" || up.RefDesc != "the slowness it answers" || up.Depth != 1 || up.Entry == nil || up.Entry.Kind != types.KindGap || up.Entry.Status.Kind != types.StatusOpen {
 		t.Errorf("an upstream item should carry the edge and the target, got %+v", up)
 	}
-	if len(item.Downstream) != 1 || item.Downstream[0].ID != "20260713-050000-s-tac-don" || item.Downstream[0].Relation == "" {
+	if len(item.Downstream) != 1 || item.Downstream[0].TargetID != "20260713-050000-s-tac-don" || len(item.Downstream[0].Relations) == 0 {
 		t.Errorf("the downstream chain should hold the closing done with its relation, got %+v", item.Downstream)
 	}
 
@@ -99,15 +101,15 @@ func TestShowAndSearchReturnStructuredResults(t *testing.T) {
 	if len(search.Hits) == 0 {
 		t.Fatal("search should return its matches as hits")
 	}
-	hit := search.Hits[0]
-	if hit.ID != "20260713-040000-d-tac-fix" || hit.Status != "closed-by 20260713-050000-s-tac-don" || hit.Summary != "Reindex in batches." {
+	hit := search.Hits[0].Entry
+	if hit.DisplayID != "20260713-040000-d-tac-fix" || hit.Status.Kind != types.StatusClosedBy || hit.Summary != "Reindex in batches." {
 		t.Errorf("a hit should carry the entry's identity, status and summary, got %+v", hit)
 	}
 }
 
-// The text fields stay for every caller reading them, rendered by the shared
-// renderer from the typed data returned beside them.
-func TestTextFieldsRenderTheTypedResults(t *testing.T) {
+// The view's text stays for every caller reading it, rendered by the shared
+// renderer from the view sections returned beside it.
+func TestViewTextRendersTheViewSections(t *testing.T) {
 	document := func(path, kind, summary string) sdd.EntryDocument {
 		return sdd.EntryDocument{
 			LogicalPath: path,
@@ -148,26 +150,6 @@ func TestTextFieldsRenderTheTypedResults(t *testing.T) {
 	}
 	identity := sdd.RequestIdentity{Subject: "christopher"}
 
-	show, err := application.Show(t.Context(), identity, "base", sdd.ShowRequest{IDs: []string{"20260713-030000-s-tac-gap", "20260713-050000-s-tac-ins"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	shown, err := presenters.ShowText(show.Items, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(show.Items) != 2 || show.Entries != shown {
-		t.Errorf("Entries should be the shown items rendered\nEntries: %q\nrendered: %q", show.Entries, shown)
-	}
-
-	search, err := application.Search(t.Context(), identity, "base", sdd.SearchRequest{SyncMode: sdd.SearchSyncNone, Terms: []string{"kestrel"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rendered := presenters.SearchText(search.Hits, search.Notices, nil); len(search.Hits) != 2 || search.Results != rendered {
-		t.Errorf("Results should be the hits and notices rendered\nResults: %q\nrendered: %q", search.Results, rendered)
-	}
-
 	view, err := application.View(t.Context(), identity, "base", sdd.ViewRequest{Layout: "kind(gap):as-list", Repos: []sdd.RepoID{"example.org/dep"}})
 	if err != nil {
 		t.Fatal(err)
@@ -180,9 +162,9 @@ func TestTextFieldsRenderTheTypedResults(t *testing.T) {
 	}
 }
 
-// A search over coverage left incomplete returns the notice on its own and
-// renders it after the hits in the text.
-func TestSearchTextRendersTheIncompleteIndexingNotice(t *testing.T) {
+// A search over coverage left incomplete returns the incomplete-indexing
+// notice.
+func TestSearchReturnsTheIncompleteIndexingNotice(t *testing.T) {
 	base, _, baseDir := preparedRuntime(t, "base")
 	putSearchEntry(t, baseDir, "bbb", "Alpha body left unindexed.")
 	indexed := 0
@@ -208,10 +190,7 @@ func TestSearchTextRendersTheIncompleteIndexingNotice(t *testing.T) {
 	if len(result.Coverage) != 1 || result.Coverage[0].Complete || len(result.Hits) != 1 {
 		t.Fatalf("one of two entries indexed should leave coverage incomplete with one hit, got %+v", result)
 	}
-	if len(result.Notices) != 1 || !strings.Contains(result.Notices[0], "indexing is incomplete") || result.Notice != result.Notices[0] {
-		t.Errorf("the incomplete-indexing notice should be returned on its own, got Notices %q, Notice %q", result.Notices, result.Notice)
-	}
-	if rendered := presenters.SearchText(result.Hits, result.Notices, nil); result.Results != rendered || !strings.HasSuffix(result.Results, "\n\n"+result.Notices[0]) {
-		t.Errorf("Results should be the hits rendered with the notice following\nResults: %q\nrendered: %q", result.Results, rendered)
+	if !strings.Contains(result.Notice, "indexing is incomplete") {
+		t.Errorf("the incomplete-indexing notice should be returned, got %q", result.Notice)
 	}
 }

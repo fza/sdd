@@ -49,7 +49,7 @@ func (h *Handler) installPlan(ctx context.Context, root string, scope model.Scop
 				return nil, err
 			}
 		}
-		targets, err := model.MCPRegistrationTargets(agent, root)
+		targets, err := model.RepoMCPRegistrationTargets(agent, root)
 		if err != nil {
 			return nil, err
 		}
@@ -157,7 +157,7 @@ func (h *Handler) vacatePlan(ctx context.Context, root string) ([]model.MoveFile
 				return nil, err
 			}
 		}
-		targets, err := model.MCPRegistrationTargets(agent, root)
+		targets, err := model.RepoMCPRegistrationTargets(agent, root)
 		if err != nil {
 			return nil, err
 		}

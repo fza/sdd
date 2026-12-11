@@ -58,10 +58,12 @@ const templateExt = ".tmpl"
 
 // renderData is the value passed to every skill template at execution.
 type renderData struct {
-	// Agent is the render target's identifier (e.g. "claude"), used by
-	// {{ if eq .Agent "claude" }} conditionals to express per-agent prose
-	// deviations from one source.
+	// Agent is the render target's identifier (e.g. "claude").
 	Agent string
+	// Profile is the target's shared skill render profile (e.g. "claude" or
+	// "agent-skills"), so harnesses sharing a skill directory render identical
+	// files.
+	Profile string
 }
 
 // Load renders the embedded skill templates for the given agent target into a
@@ -70,15 +72,13 @@ type renderData struct {
 // resolve within the same skill. The returned entries carry no install stamps —
 // stamping happens at install time (see model.RenderSkillFile).
 func Load(target model.AgentTarget) (*model.SkillBundle, error) {
-	switch target {
-	case model.AgentClaude, model.AgentCodex:
-		// supported
-	default:
-		return nil, fmt.Errorf("unsupported agent target: %s", target)
+	desc, err := model.DescribeAgent(target)
+	if err != nil {
+		return nil, err
 	}
 
-	funcs := renderFuncs(target)
-	data := renderData{Agent: string(target)}
+	funcs := renderFuncs(desc.RenderProfile)
+	data := renderData{Agent: string(target), Profile: string(desc.RenderProfile)}
 
 	skills, err := skillDirs()
 	if err != nil {
@@ -93,7 +93,14 @@ func Load(target model.AgentTarget) (*model.SkillBundle, error) {
 		}
 		bundle.Entries = append(bundle.Entries, entries...)
 	}
-	bundle.Agents, err = renderAgents(funcs, data, agentDefinitionExt[target])
+	if !model.HasAgentDefinitions(target) {
+		return bundle, nil
+	}
+	ext, ok := agentDefinitionExt[target]
+	if !ok {
+		return nil, fmt.Errorf("no agent definition file type for target %q", target)
+	}
+	bundle.Agents, err = renderAgents(funcs, data, ext)
 	if err != nil {
 		return nil, err
 	}
@@ -133,10 +140,10 @@ func renderAgents(funcs template.FuncMap, data renderData, ext string) ([]model.
 // an explicit instruction to run the command. Binding the target via closure
 // lets templates call `{{ inject "sdd info" }}` without threading the agent
 // through every call site.
-func renderFuncs(target model.AgentTarget) template.FuncMap {
+func renderFuncs(profile model.SkillRenderProfile) template.FuncMap {
 	return template.FuncMap{
 		"inject": func(cmd string) string {
-			if target == model.AgentClaude {
+			if profile == model.SkillProfileClaude {
 				return "!`" + cmd + "`"
 			}
 			return "Run `" + cmd + "` and use its output as context."

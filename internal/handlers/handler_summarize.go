@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 
@@ -205,17 +206,21 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) erro
 				return fmt.Errorf("summarizing %s: %w", entry.ID, err)
 			}
 
-			// Apply the answer under write lock, then format and write file
-			// under read lock so FormatFrontmatter sees a consistent entry.
+			// Other workers render this entry's title and summary into their
+			// prompts.
 			graphMu.Lock()
 			before := model.FormatEntryFile(entry)
+			var patch []entryField
 			if writeTitle {
 				entry.Title = result.Title
+				patch = append(patch, entryField{"title", result.Title})
 			}
 			if writeSummary {
 				entry.Summary = result.Summary
+				patch = append(patch, entryField{"summary", result.Summary})
 			}
 			changed := entry.MarkUpdatedIfChanged(before, h.now())
+			updated := entry.Updated
 			graphMu.Unlock()
 
 			if !changed {
@@ -231,12 +236,8 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) erro
 			}
 			filePath := filepath.Join(h.graphDir, relPath)
 
-			graphMu.RLock()
-			fileContent := model.FormatEntryFile(entry)
-			graphMu.RUnlock()
-
-			if err := os.WriteFile(filePath, []byte(fileContent), 0644); err != nil {
-				return fmt.Errorf("writing %s: %w", filePath, err)
+			if err := patchEntryFile(filePath, patch, updated); err != nil {
+				return err
 			}
 
 			pathsMu.Lock()
@@ -328,8 +329,15 @@ func (h *Handler) summarizeExplicit(ctx context.Context, graph *model.Graph, idA
 	}
 	filePath := filepath.Join(h.graphDir, relPath)
 
-	if err := os.WriteFile(filePath, []byte(model.FormatEntryFile(entry)), 0644); err != nil {
-		return fmt.Errorf("writing %s: %w", filePath, err)
+	var patch []entryField
+	if cmd.ExplicitTitle != nil {
+		patch = append(patch, entryField{"title", entry.Title})
+	}
+	if cmd.ExplicitText != nil {
+		patch = append(patch, entryField{"summary", entry.Summary})
+	}
+	if err := patchEntryFile(filePath, patch, entry.Updated); err != nil {
+		return err
 	}
 
 	if h.committer != nil {
@@ -379,4 +387,34 @@ func commitFailure(err error, msg string, paths []string) error {
 
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// entryField is one top-level frontmatter key and the value patched into it.
+type entryField struct {
+	key   string
+	value string
+}
+
+// patchEntryFile patches fields and the updated stamp into the entry file,
+// leaving the rest of its frontmatter as it is on disk.
+func patchEntryFile(filePath string, fields []entryField, updated time.Time) error {
+	content, err := os.ReadFile(filePath)
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", filePath, err)
+	}
+	for _, f := range fields {
+		content, err = model.SetEntryField(content, f.key, f.value)
+		if err != nil {
+			return fmt.Errorf("patching %s into %s: %w", f.key, filePath, err)
+		}
+	}
+	content, err = model.SetEntryUpdated(content, updated)
+	if err != nil {
+		return fmt.Errorf("patching updated into %s: %w", filePath, err)
+	}
+	err = os.WriteFile(filePath, content, 0644)
+	if err != nil {
+		return fmt.Errorf("writing %s: %w", filePath, err)
+	}
+	return nil
 }

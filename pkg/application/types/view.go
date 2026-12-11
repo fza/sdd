@@ -45,7 +45,7 @@ type ListedEntry struct {
 	Kind          string
 	Layer         string
 	Status        string
-	DerivedStatus DerivedStatus
+	DerivedStatus Status
 	Confidence    string
 	Intent        string
 	Participants  []string
@@ -119,7 +119,7 @@ type ViewListItem struct {
 type ViewRef struct {
 	Kind           string
 	ID             string
-	DerivedStatus  DerivedStatus
+	DerivedStatus  Status
 	Desc           string
 	UnresolvedRepo string
 }

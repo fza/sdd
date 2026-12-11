@@ -148,3 +148,31 @@ func TestMoveCarriesTheStoresOfAGraphWithARepoID(t *testing.T) {
 		t.Error("the graph repository's identity should reach the search index store the graph had")
 	}
 }
+
+// A move installs and removes the registrations inside the repositories only:
+// a file under the home is shared by every project on the machine, so the
+// Antigravity settings there stay as they are, the sdd rule included.
+func TestMoveLeavesHomeRegistrationsAlone(t *testing.T) {
+	repo := graphRepoToMove(t)
+	project := filepath.Join(filepath.Dir(repo), "graph-home")
+	configPath := filepath.Join(repo, ".sdd", "config.yaml")
+	writeFile(t, configPath, strings.Replace(readText(t, configPath), "[claude]", "[antigravity]", 1))
+	gitIn(t, repo, "commit", "-q", "-am", "work with Antigravity")
+	settings := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity-cli", "settings.json")
+	const held = "{\n  \"permissions\": {\n    \"allow\": [\n      \"mcp(sdd_sdd/*)\"\n    ]\n  },\n  \"trustedWorkspaces\": [\n    \"/work\"\n  ]\n}\n"
+	writeFile(t, settings, held)
+
+	runApp(t, repo, "move", "--project-dir", "../graph-home")
+	if registration := readText(t, filepath.Join(project, ".agents", "plugins", "sdd", "mcp_config.json")); !strings.Contains(registration, "\"sdd\"") {
+		t.Errorf("the move should register the server inside the project:\n%s", registration)
+	}
+	if got := readText(t, settings); got != held {
+		t.Errorf("the move should leave the home settings as they were:\n%s", got)
+	}
+
+	runApp(t, repo, "move", "--graph-dir", ".sdd/graph")
+	assertMissing(t, filepath.Join(project, ".agents", "plugins"), "the move back removes the registration inside the project")
+	if got := readText(t, settings); got != held {
+		t.Errorf("the move back should leave the home settings as they were:\n%s", got)
+	}
+}

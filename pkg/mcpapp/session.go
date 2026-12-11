@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/networkteam/sdd/internal/presenters"
 	sdd "github.com/networkteam/sdd/pkg/application"
 	"github.com/networkteam/sdd/pkg/application/types"
 )
@@ -73,6 +74,12 @@ func (ss *shellSession) flushServed(ctx context.Context, identity sdd.RequestIde
 		return err
 	}
 	return ss.root.RecordPlayback(ctx, identity, playbacks...)
+}
+
+// repeats applies the no-repeat rule of the call in flight to a read the tool
+// renders.
+func (ss *shellSession) repeats() *presenters.Repeats {
+	return &presenters.Repeats{Held: ss.root.HoldsEntry, Served: ss.root.ServeEntry}
 }
 
 // notePlayback marks serve's playback delivered with the result when the

@@ -187,7 +187,7 @@ func MergeLocalConfig(into, from []byte, drop []string) ([]byte, error) {
 			targetMap.Content = append(targetMap.Content, key, value)
 		}
 	}
-	return encodeYAML(&target)
+	return encodeYAML(&target, configIndent)
 }
 
 // MoveCommit is a commit a move builds without touching a working tree: the

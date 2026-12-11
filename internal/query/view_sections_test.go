@@ -36,21 +36,21 @@ func TestViewResult_ViewSectionsCarriesEveryShape(t *testing.T) {
 
 	planListed := types.ListedEntry{
 		ID: plan.ID, ListingTitle: "Ship it.", Type: "decision", Kind: "plan", Layer: "tactical",
-		Status: "active", DerivedStatus: types.DerivedStatus{Kind: "active"}, Confidence: "high", Intent: "guiding",
+		Status: "active", DerivedStatus: types.Status{Kind: "active"}, Confidence: "high", Intent: "guiding",
 		Participants: []string{"Alice"}, Topics: []string{"cli/view"}, Summary: "Ship it.", BodyExcerpt: "Ship the sections.", Brief: "Ship it.",
 	}
 	gapListed := types.ListedEntry{
 		ID: gap.ID, ListingTitle: "The view has no data form.", Type: "signal", Kind: "gap", Layer: "tactical",
-		Status: "closed-by " + done.ID, DerivedStatus: types.DerivedStatus{Kind: "closed-by", By: done.ID},
+		Status: "closed-by " + done.ID, DerivedStatus: types.Status{Kind: "closed-by", By: done.ID},
 		BodyExcerpt: "The view has no data form. Callers parse text.", Brief: "The view has no data form. Callers parse text.",
 	}
 	actorListed := types.ListedEntry{
 		ID: actor.ID, ListingTitle: "Alice works here.", Type: "signal", Kind: "actor", Layer: "process",
-		Status: "open", DerivedStatus: types.DerivedStatus{Kind: "open"}, BodyExcerpt: "Alice works here.", Canonical: "Alice", Brief: "Alice works here.",
+		Status: "open", DerivedStatus: types.Status{Kind: "open"}, BodyExcerpt: "Alice works here.", Canonical: "Alice", Brief: "Alice works here.",
 	}
 	focusListed := types.ListedEntry{
 		ID: focus.ID, ListingTitle: "Focus on the view.", Type: "decision", Kind: "focus", Layer: "tactical",
-		Status: "active", DerivedStatus: types.DerivedStatus{Kind: "active"}, BodyExcerpt: "Focus on the view.", Brief: "Focus on the view.",
+		Status: "active", DerivedStatus: types.Status{Kind: "active"}, BodyExcerpt: "Focus on the view.", Brief: "Focus on the view.",
 	}
 	planBody := planListed
 	planBody.Body = plan.Content
@@ -81,7 +81,7 @@ func TestViewResult_ViewSectionsCarriesEveryShape(t *testing.T) {
 				Items: []types.ViewListItem{
 					{Entry: planListed, Score: 2.5, RefsDropped: 3, Refs: []types.ViewRef{{
 						Kind: "builds-on", ID: "20261101-070000-d-tac-old", Desc: "the base",
-						DerivedStatus: types.DerivedStatus{
+						DerivedStatus: types.Status{
 							Kind: "superseded-by", By: "20261101-075000-d-tac-hed",
 							SupersedePath: []string{"20261101-070000-d-tac-old", "20261101-072000-d-tac-mid", "20261101-075000-d-tac-hed"},
 						},
@@ -206,4 +206,13 @@ func TestViewResult_ViewSectionsCarriesEveryShape(t *testing.T) {
 			}
 		})
 	}
+}
+
+func topicPath(t *testing.T, label string) model.TopicPath {
+	t.Helper()
+	path, err := model.ParseTopicPath(label)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
