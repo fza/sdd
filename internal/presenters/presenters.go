@@ -63,9 +63,9 @@ func writeEntryLine(w io.Writer, line types.ListedEntry, score float64) {
 	sb.WriteString(" (")
 	sb.WriteString(strings.Join(line.Participants, ", "))
 	sb.WriteString(")")
-	if s := FormatStatus(model.Status{Kind: model.StatusKind(line.DerivedStatus.Kind), By: line.DerivedStatus.By}); s != "" {
+	if v := statusTrailValue(line.DerivedStatus.Kind, line.DerivedStatus.By, nil); v != "" {
 		sb.WriteString(" ")
-		sb.WriteString(s)
+		sb.WriteString("{status: " + v + "}")
 	}
 	if mark := FormatAgentMark(line.AgentMark); mark != "" {
 		sb.WriteString(" {" + mark + "}")
@@ -144,10 +144,12 @@ func writeListedEntry(w io.Writer, line types.ListedEntry, brief bool) {
 
 // hitEntry is a search hit as the entry line reads it.
 func hitEntry(hit types.SearchHit) types.ListedEntry {
+	e := hit.Entry
 	return types.ListedEntry{
-		ID: hit.ID, Title: hit.Title, Type: hit.Type, Kind: hit.Kind, Layer: hit.Layer, Status: hit.Status,
-		DerivedStatus: hit.DerivedStatus, Confidence: hit.Confidence, Intent: hit.Intent, Participants: hit.Participants,
-		Topics: hit.Topics, Summary: hit.Summary, BodyExcerpt: hit.BodyExcerpt,
+		ID: e.DisplayID, Title: e.Title, Type: string(e.Type), Kind: string(e.Kind), Layer: string(e.Layer),
+		Status: statusTrailValue(e.Status.Kind, e.Status.By, nil), DerivedStatus: e.Status,
+		Confidence: string(e.Confidence), Intent: string(e.Intent), Participants: e.Participants,
+		Topics: topicLabels(e.Topics), Summary: e.Summary, BodyExcerpt: hit.BodyExcerpt,
 	}
 }
 
@@ -228,15 +230,15 @@ func FormatStatus(s model.Status) string {
 // (path length ≤ 1) this is identical to FormatStatus — only ref sub-lines,
 // where a reader is traversing a reference, surface the intermediate hops;
 // flat surfaces keep the head-only form.
-func formatStatusTrail(s types.DerivedStatus) string {
-	v := formatStatusTrailValue(s)
+func formatStatusTrail(s types.Status) string {
+	v := statusTrailValue(s.Kind, s.By, s.SupersedePath)
 	if v == "" {
 		return ""
 	}
 	return "{status: " + v + "}"
 }
 
-// formatStatusTrailValue is the brace-less status value shared by the
+// statusTrailValue is the brace-less status value shared by the
 // curly-brace flat surfaces (via formatStatusTrail) and the bracket-less
 // contexts — the show envelope's `status:` field and the show tree's
 // `(<kind>, <status>)` slot. StatusNone (done signals) yields the empty
@@ -244,17 +246,17 @@ func formatStatusTrail(s types.DerivedStatus) string {
 // trail expands to `superseded-by <hop1> → … → <head>` (the path's first
 // element is the origin and is dropped); other compound states render
 // `<kind> <head-id>`.
-func formatStatusTrailValue(s types.DerivedStatus) string {
-	if s.Kind == string(model.StatusNone) {
+func statusTrailValue(kind types.StatusKind, by string, supersedePath []string) string {
+	if kind == types.StatusNone || kind == "" {
 		return ""
 	}
-	if s.Kind == string(model.StatusSupersededBy) && len(s.SupersedePath) > 1 {
-		return "superseded-by " + strings.Join(s.SupersedePath[1:], " → ")
+	if kind == types.StatusSupersededBy && len(supersedePath) > 1 {
+		return "superseded-by " + strings.Join(supersedePath[1:], " → ")
 	}
-	if s.By != "" {
-		return s.Kind + " " + s.By
+	if by != "" {
+		return string(kind) + " " + by
 	}
-	return s.Kind
+	return string(kind)
 }
 
 // LayerOrder returns the display order for layers (strategic → process).

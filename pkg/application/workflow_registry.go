@@ -217,13 +217,12 @@ func (w *WorkflowSession) registerWorkflowQueries(registry *engine.Registry) err
 			}
 			result, err := showFromSnapshot(view.runtime, view.snapshot, ShowRequest{
 				IDs: ids, UpDepth: workflowIntArg(args, "up", query.DefaultUpDepth), DownDepth: workflowIntArg(args, "down", query.DefaultDownDepth),
-				Budget:   serveChainBudget,
-				DataOnly: true,
+				Budget: serveChainBudget,
 			})
 			if err != nil {
 				return nil, err
 			}
-			text, err := presenters.ShowText(result.Items, w.repeats())
+			text, err := presenters.ShowText(result.Entries, w.repeats())
 			if err != nil {
 				return nil, err
 			}

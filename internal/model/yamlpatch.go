@@ -43,7 +43,11 @@ func SetYAMLFieldAt(existing []byte, segments []string, value any) ([]byte, erro
 	if slices.Contains(segments, "") || len(segments) == 0 {
 		return nil, fmt.Errorf("invalid path %q: empty segment", path)
 	}
-	return patchYAMLAt(existing, segments, func(target *yaml.Node) error {
+	return patchYAMLAt(existing, segments, configIndent, setScalar(path, value))
+}
+
+func setScalar(path string, value any) func(target *yaml.Node) error {
+	return func(target *yaml.Node) error {
 		if target.Kind != yaml.ScalarNode {
 			return fmt.Errorf("target at %q is a %s, not a scalar", path, kindName(target.Kind))
 		}
@@ -56,7 +60,7 @@ func SetYAMLFieldAt(existing []byte, segments []string, value any) ([]byte, erro
 		}
 		replaceNodeValue(target, &encoded)
 		return nil
-	})
+	}
 }
 
 // SetYAMLValue sets the value at dotted path to anything yaml.Node.Encode
@@ -64,7 +68,7 @@ func SetYAMLFieldAt(existing []byte, segments []string, value any) ([]byte, erro
 // `repos` list needs. The general form SetYAMLField and SetYAMLSequence
 // constrain; it preserves the same way they do.
 func SetYAMLValue(existing []byte, path string, value any) ([]byte, error) {
-	return patchYAML(existing, path, func(target *yaml.Node) error {
+	return patchYAML(existing, path, configIndent, func(target *yaml.Node) error {
 		var encoded yaml.Node
 		if err := encoded.Encode(value); err != nil {
 			return fmt.Errorf("encoding value: %w", err)
@@ -84,7 +88,7 @@ func SetYAMLValue(existing []byte, path string, value any) ([]byte, error) {
 // Flow style matches how FormatConfig renders the same field on a fresh init,
 // so a sequence upsert and a fresh write produce the same on-disk shape.
 func SetYAMLSequence[S ~string](existing []byte, path string, values []S) ([]byte, error) {
-	return patchYAML(existing, path, func(target *yaml.Node) error {
+	return patchYAML(existing, path, configIndent, func(target *yaml.Node) error {
 		items := make([]*yaml.Node, 0, len(values))
 		for _, v := range values {
 			items = append(items, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: string(v)})
@@ -124,7 +128,7 @@ func DeleteYAMLField(existing []byte, path string) ([]byte, error) {
 		}
 		if i == len(segments)-1 {
 			current.Content = append(current.Content[:idx], current.Content[idx+2:]...)
-			return encodeYAML(root)
+			return encodeYAML(root, configIndent)
 		}
 		current = current.Content[idx+1]
 	}
@@ -133,15 +137,15 @@ func DeleteYAMLField(existing []byte, path string) ([]byte, error) {
 
 // patchYAML is the single splice every setter runs through, and the reason
 // they all preserve: only the one node mutate is handed gets rewritten.
-func patchYAML(existing []byte, path string, mutate func(target *yaml.Node) error) ([]byte, error) {
+func patchYAML(existing []byte, path string, indent int, mutate func(target *yaml.Node) error) ([]byte, error) {
 	segments, err := splitYAMLPath(path)
 	if err != nil {
 		return nil, err
 	}
-	return patchYAMLAt(existing, segments, mutate)
+	return patchYAMLAt(existing, segments, indent, mutate)
 }
 
-func patchYAMLAt(existing []byte, segments []string, mutate func(target *yaml.Node) error) ([]byte, error) {
+func patchYAMLAt(existing []byte, segments []string, indent int, mutate func(target *yaml.Node) error) ([]byte, error) {
 	root, err := parseYAMLRoot(existing)
 	if err != nil {
 		return nil, err
@@ -153,7 +157,7 @@ func patchYAMLAt(existing []byte, segments []string, mutate func(target *yaml.No
 	if err := mutate(target); err != nil {
 		return nil, err
 	}
-	return encodeYAML(root)
+	return encodeYAML(root, indent)
 }
 
 // replaceNodeValue copies field by field rather than assigning the node, so
@@ -203,11 +207,14 @@ func parseYAMLRoot(existing []byte) (*yaml.Node, error) {
 	return &root, nil
 }
 
-// encodeYAML serialises a DocumentNode back to bytes with two-space indent.
-func encodeYAML(root *yaml.Node) ([]byte, error) {
+// configIndent is the indent config files are written with.
+const configIndent = 2
+
+// encodeYAML serialises a DocumentNode back to bytes.
+func encodeYAML(root *yaml.Node, indent int) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
+	enc.SetIndent(indent)
 	if err := enc.Encode(root); err != nil {
 		return nil, fmt.Errorf("encoding YAML: %w", err)
 	}

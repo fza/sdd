@@ -154,6 +154,16 @@ func TestCreateEntryFailsWhenTheSimilarSearchFails(t *testing.T) {
 		Runner: prompts.runner(), Embedder: embedderFor(&texts, errors.New("embedding provider down")),
 		SearchIndex: rankedHits{SearchIndexStore: localadapter.NewMemorySearchIndexStore()},
 	})
+	// A titled entry gives the similar-titles search a candidate, so it reaches
+	// the embedder.
+	dir := filepath.Join(f.graphDir, "2026", "01")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	titled := "---\ntype: signal\nkind: gap\nlayer: tactical\ntitle: An earlier titled gap\n---\n\nAn earlier gap.\n"
+	if err := os.WriteFile(filepath.Join(dir, "01-100000-s-tac-ttl.md"), []byte(titled), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	draft := f.identifiedDraft(sdd.EntryDraft{Kind: "gap", Layer: "tactical", Confidence: "high", Body: capturedBody})
 	_, err := f.app.CreateEntry(t.Context(), f.identity, "example", f.binding, draft)
 	if err == nil || !strings.Contains(err.Error(), "embedding provider down") {

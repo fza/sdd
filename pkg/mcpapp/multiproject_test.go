@@ -295,7 +295,7 @@ func TestSessionWorksDownTheDependencyChain(t *testing.T) {
 		t.Errorf("show down the chain should render gamma's entry, got %q", shown.Entries)
 	}
 	var found mcpserver.SearchResult
-	call(t, cs, "search", map[string]any{"session": door.Session, "terms": []string{"."}, "repos": []string{"gamma"}}, &found)
+	call(t, cs, "search", map[string]any{"session": door.Session, "terms": []string{"oscillation"}, "repos": []string{"gamma"}}, &found)
 	if !strings.Contains(found.Results, "\n  gamma:") {
 		t.Errorf("search naming gamma from the home should list its entries, got %q", found.Results)
 	}

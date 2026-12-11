@@ -71,10 +71,7 @@ func TestRenderShow_HeldChainEntryPrintsAsPointer(t *testing.T) {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
-	entries, err := result.ShownEntries()
-	if err != nil {
-		t.Fatal(err)
-	}
+	entries := result.Structured()
 	if err := presenters.RenderShow(&buf, entries, presenters.ShowOptions{Repeats: heldOnly(basis.ID)}); err != nil {
 		t.Fatal(err)
 	}
@@ -90,17 +87,17 @@ func TestRenderShow_HeldChainEntryPrintsAsPointer(t *testing.T) {
 // A held local hit prints as its pointer; a hit without a brief, one of a
 // connected repo's graph, keeps its line and citations.
 func TestRenderSearch_HeldHitPrintsAsPointer(t *testing.T) {
-	local := types.SearchHit{ID: "20260101-100000-d-tac-hld", Layer: "tactical", Type: "decision", Brief: "Held entry.",
+	local := types.SearchHit{Entry: types.GraphEntry{DisplayID: "20260101-100000-d-tac-hld", Layer: "tactical", Type: "decision", Brief: "Held entry."},
 		Citations: []types.SearchCitation{{Snippet: "local-snippet", IsSummary: true, Score: 0.9}}}
-	remote := types.SearchHit{ID: "example.com/team/dep:20260101-110000-d-tac-rem", Layer: "tactical", Type: "decision",
+	remote := types.SearchHit{Entry: types.GraphEntry{DisplayID: "example.com/team/dep:20260101-110000-d-tac-rem", Layer: "tactical", Type: "decision"},
 		Citations: []types.SearchCitation{{Snippet: "remote-snippet", IsSummary: true, Score: 0.8}}}
 	var buf bytes.Buffer
-	presenters.RenderSearch(&buf, []types.SearchHit{local, remote}, heldOnly(local.ID, remote.ID))
+	presenters.RenderSearch(&buf, []types.SearchHit{local, remote}, heldOnly(local.Entry.DisplayID, remote.Entry.DisplayID))
 	got := buf.String()
-	if !strings.Contains(got, local.ID+" — Held entry. (served in full") || strings.Contains(got, "local-snippet") {
+	if !strings.Contains(got, local.Entry.DisplayID+" — Held entry. (served in full") || strings.Contains(got, "local-snippet") {
 		t.Errorf("a held local hit should print as its pointer without citations:\n%s", got)
 	}
-	if !strings.Contains(got, "remote-snippet") || strings.Contains(got, remote.ID+" — ") {
+	if !strings.Contains(got, "remote-snippet") || strings.Contains(got, remote.Entry.DisplayID+" — ") {
 		t.Errorf("a hit without a brief should keep its line and citations:\n%s", got)
 	}
 }
@@ -108,26 +105,26 @@ func TestRenderSearch_HeldHitPrintsAsPointer(t *testing.T) {
 // Every entry served in full is recorded with the body it prints; a held one
 // is not, and no body carries a mark.
 func TestShowText_RecordsEntriesServedInFull(t *testing.T) {
-	first := types.ShownEntry{ID: "20260101-100000-d-tac-one", Type: "decision", Layer: "tactical", Kind: "directive",
-		Title: "The reviewer guide", Body: "Later the reviewer and the approver merge drafts.", Brief: "First entry."}
-	held := types.ShownEntry{ID: "20260101-120000-d-tac-hld", Type: "decision", Layer: "tactical", Kind: "directive",
-		Title: "Queue", Body: "Nothing more.", Brief: "The approver queue stalls."}
+	first := types.ShownEntry{Entry: types.GraphEntry{DisplayID: "20260101-100000-d-tac-one", Type: "decision", Layer: "tactical", Kind: "directive",
+		Title: "The reviewer guide", Body: "Later the reviewer and the approver merge drafts.", Brief: "First entry."}}
+	held := types.ShownEntry{Entry: types.GraphEntry{DisplayID: "20260101-120000-d-tac-hld", Type: "decision", Layer: "tactical", Kind: "directive",
+		Title: "Queue", Body: "Nothing more.", Brief: "The approver queue stalls."}}
 	served := map[string]string{}
 	r := &presenters.Repeats{
-		Held:   func(id string) bool { return id == held.ID },
+		Held:   func(id string) bool { return id == held.Entry.DisplayID },
 		Served: func(id, body string) { served[id] = body },
 	}
 	got, err := presenters.ShowText([]types.ShownEntry{first, held}, r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(got, first.Body) || strings.Contains(got, held.Body) {
+	if !strings.Contains(got, first.Entry.Body) || strings.Contains(got, held.Entry.Body) {
 		t.Fatalf("precondition: the first entry should print in full, the held one as its pointer:\n%s", got)
 	}
-	if served[first.ID] != first.Body {
-		t.Errorf("the entry served in full should be recorded with its body, got %q", served[first.ID])
+	if served[first.Entry.DisplayID] != first.Entry.Body {
+		t.Errorf("the entry served in full should be recorded with its body, got %q", served[first.Entry.DisplayID])
 	}
-	if _, ok := served[held.ID]; ok {
+	if _, ok := served[held.Entry.DisplayID]; ok {
 		t.Error("a held entry should not be recorded as served in full")
 	}
 }

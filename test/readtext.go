@@ -11,7 +11,7 @@ import (
 // MCP server and the CLI print it, for assertions on the text a reader sees.
 func ShowText(t testing.TB, result application.ShowResult) string {
 	t.Helper()
-	text, err := presenters.ShowText(result.Items, nil)
+	text, err := presenters.ShowText(result.Entries, nil)
 	if err != nil {
 		t.Fatalf("rendering show text: %v", err)
 	}

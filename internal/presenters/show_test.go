@@ -11,6 +11,7 @@ import (
 	"github.com/networkteam/sdd/internal/model"
 	"github.com/networkteam/sdd/internal/presenters"
 	"github.com/networkteam/sdd/internal/query"
+	"github.com/networkteam/sdd/pkg/application/types"
 )
 
 // renderShow exercises the finder + presenter together.
@@ -25,10 +26,7 @@ func renderShow(t *testing.T, g *model.Graph, ids []string, opts ...showOpt) str
 	if err != nil {
 		t.Fatal(err)
 	}
-	entries, err := result.ShownEntries()
-	if err != nil {
-		t.Fatal(err)
-	}
+	entries := result.Structured()
 	var buf bytes.Buffer
 	if err := presenters.RenderShow(&buf, entries, cfg.render); err != nil {
 		t.Fatal(err)
@@ -335,10 +333,7 @@ func TestRenderShowStyled_ColorDisabled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entries, err := result.ShownEntries()
-	if err != nil {
-		t.Fatal(err)
-	}
+	entries := result.Structured()
 	var buf bytes.Buffer
 	if err := presenters.RenderShowStyled(&buf, entries, presenters.ShowOptions{Width: 80}); err != nil {
 		t.Fatal(err)
@@ -510,5 +505,24 @@ func TestRenderShow_CarriesTheTitle(t *testing.T) {
 
 	if out := renderShow(t, g, []string{e.ID}); !strings.Contains(out, "title: graph commit placement") {
 		t.Errorf("show should carry the entry's title, got:\n%s", out)
+	}
+}
+
+func TestRenderShowAttachmentPaths(t *testing.T) {
+	entry := types.GraphEntry{ID: "20260625-115201-s-cpt-6h6", DisplayID: "20260625-115201-s-cpt-6h6", Attachments: []string{"design.md"}}
+	for _, tc := range []struct {
+		paths bool
+		want  string
+	}{
+		{false, "    - design.md\n"},
+		{true, "    - 2026/06/25-115201-s-cpt-6h6/design.md\n"},
+	} {
+		var buf bytes.Buffer
+		if err := presenters.RenderShow(&buf, []types.ShownEntry{{Entry: entry}}, presenters.ShowOptions{AttachmentPaths: tc.paths}); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(buf.String(), "attachments:\n"+tc.want) {
+			t.Errorf("paths %v: output\n%s\nwant attachment line %q", tc.paths, buf.String(), tc.want)
+		}
 	}
 }

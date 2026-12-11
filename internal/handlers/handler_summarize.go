@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 
@@ -196,15 +197,18 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) (err
 					return err
 				}
 			} else {
-				// Apply the answer under write lock, then format and write file
-				// under read lock so FormatFrontmatter sees a consistent entry.
+				// Other workers render this entry's title and summary into their
+				// prompts.
 				graphMu.Lock()
 				before := model.FormatEntryFile(entry)
 				entry.Title = result.Title
+				patch := []entryField{{"title", result.Title}}
 				if !titleOnly {
 					entry.Summary = result.Summary
+					patch = append(patch, entryField{"summary", result.Summary})
 				}
 				written = entry.MarkUpdatedIfChanged(before, h.now())
+				updated := entry.Updated
 				graphMu.Unlock()
 
 				if !written {
@@ -214,12 +218,8 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) (err
 					return nil
 				}
 
-				graphMu.RLock()
-				fileContent := model.FormatEntryFile(entry)
-				graphMu.RUnlock()
-
-				if err := os.WriteFile(filePath, []byte(fileContent), 0644); err != nil {
-					return fmt.Errorf("writing %s: %w", filePath, err)
+				if err := patchEntryFile(filePath, patch, updated); err != nil {
+					return err
 				}
 			}
 
@@ -278,15 +278,16 @@ func (h *Handler) writeBackfilledTitle(ctx context.Context, id, filePath string,
 	}
 	before := model.FormatEntryFile(current)
 	current.Title = result.Title
+	patch := []entryField{{"title", result.Title}}
 	if !titleOnly && current.Summary == "" {
 		current.Summary = result.Summary
+		patch = append(patch, entryField{"summary", result.Summary})
 	}
 	if !current.MarkUpdatedIfChanged(before, h.now()) {
 		return false, nil
 	}
-	err = os.WriteFile(filePath, []byte(model.FormatEntryFile(current)), 0o644)
-	if err != nil {
-		return false, fmt.Errorf("writing %s: %w", filePath, err)
+	if err := patchEntryFile(filePath, patch, current.Updated); err != nil {
+		return false, err
 	}
 	return true, nil
 }
@@ -346,8 +347,15 @@ func (h *Handler) summarizeExplicit(ctx context.Context, graph *model.Graph, idA
 	}
 	filePath := filepath.Join(h.graphDir, relPath)
 
-	if err := os.WriteFile(filePath, []byte(model.FormatEntryFile(entry)), 0644); err != nil {
-		return fmt.Errorf("writing %s: %w", filePath, err)
+	var patch []entryField
+	if cmd.ExplicitTitle != nil {
+		patch = append(patch, entryField{"title", entry.Title})
+	}
+	if cmd.ExplicitText != nil {
+		patch = append(patch, entryField{"summary", entry.Summary})
+	}
+	if err := patchEntryFile(filePath, patch, entry.Updated); err != nil {
+		return err
 	}
 
 	if h.committer != nil {
@@ -362,6 +370,36 @@ func (h *Handler) summarizeExplicit(ctx context.Context, graph *model.Graph, idA
 	}
 	if cmd.ExplicitTitle != nil && cmd.OnTitled != nil {
 		cmd.OnTitled(entry.ID, entry.Title)
+	}
+	return nil
+}
+
+// entryField is one top-level frontmatter key and the value patched into it.
+type entryField struct {
+	key   string
+	value string
+}
+
+// patchEntryFile patches fields and the updated stamp into the entry file,
+// leaving the rest of its frontmatter as it is on disk.
+func patchEntryFile(filePath string, fields []entryField, updated time.Time) error {
+	content, err := os.ReadFile(filePath)
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", filePath, err)
+	}
+	for _, f := range fields {
+		content, err = model.SetEntryField(content, f.key, f.value)
+		if err != nil {
+			return fmt.Errorf("patching %s into %s: %w", f.key, filePath, err)
+		}
+	}
+	content, err = model.SetEntryUpdated(content, updated)
+	if err != nil {
+		return fmt.Errorf("patching updated into %s: %w", filePath, err)
+	}
+	err = os.WriteFile(filePath, content, 0644)
+	if err != nil {
+		return fmt.Errorf("writing %s: %w", filePath, err)
 	}
 	return nil
 }
