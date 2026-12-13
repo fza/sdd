@@ -251,3 +251,40 @@ func TestBuildEntry_ResolvesAttachmentPaths(t *testing.T) {
 		t.Error("Content should have attachment links resolved")
 	}
 }
+
+func TestBuildEntry_AnnotationTopicLabelsBecomeAssignments(t *testing.T) {
+	cmd := &command.NewEntryCmd{
+		Type:             model.TypeSignal,
+		Layer:            model.LayerTactical,
+		Kind:             model.KindAnnotation,
+		TopicLabels:      []string{"cli/ux"},
+		AnnotationTopics: []model.AnnotationTopic{{Label: "graph/topics", Members: []string{"20260414-110000-s-tac-mem"}}},
+	}
+	entry, err := cmd.BuildEntry("20260414-120000-s-tac-abc")
+	if err != nil {
+		t.Fatalf("BuildEntry: %v", err)
+	}
+	if len(entry.Topics) != 0 {
+		t.Errorf("annotation should carry no inline topics, got %v", entry.Topics)
+	}
+	labels := make([]string, 0, len(entry.AnnotationTopics))
+	for _, a := range entry.AnnotationTopics {
+		labels = append(labels, a.Label)
+	}
+	if len(labels) != 2 || labels[0] != "graph/topics" || labels[1] != "cli/ux" {
+		t.Errorf("both topic flags should become annotation assignments, got %v", labels)
+	}
+}
+
+func TestWritePath_RejectsAnnotationTopicOffAnnotation(t *testing.T) {
+	cmd := &command.NewEntryCmd{
+		Type:             model.TypeSignal,
+		Layer:            model.LayerTactical,
+		Kind:             model.KindGap,
+		Description:      "a gap",
+		AnnotationTopics: []model.AnnotationTopic{{Label: "cli/ux"}},
+	}
+	if !hasFindingOn(writeFindings(t, cmd, "20260414-120000-s-tac-abc"), "topics") {
+		t.Error("an annotation topic on a gap should be refused, not dropped")
+	}
+}

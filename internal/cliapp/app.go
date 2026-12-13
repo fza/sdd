@@ -643,7 +643,7 @@ func newCmd() *cli.Command {
 			},
 			&cli.StringFlag{
 				Name:  "topics",
-				Usage: "Comma-separated topic labels (any kind) — inline topic membership written as `topics:` strings",
+				Usage: "Comma-separated topic labels (any kind) — inline topic membership written as `topics:` strings; on kind: annotation, assignments covering every ref",
 			},
 			&cli.StringFlag{
 				Name:  "index",

@@ -163,13 +163,18 @@ func (c *NewEntryCmd) BuildEntry(id string) (*model.Entry, error) {
 		entry.Kind = model.DefaultKindForType(entry.Type)
 	}
 
-	// Topics routing: annotation entries take the rich AnnotationTopics
-	// form; everything else parses TopicLabels into inline TopicPaths. A
-	// label that fails to parse returns an error here so the user gets
-	// actionable feedback at command construction rather than as a load-
-	// time warning on the written entry.
+	// Topics routing: on an annotation, TopicLabels join AnnotationTopics as
+	// whole-refs assignments; everything else parses TopicLabels into inline
+	// TopicPaths. A label that fails to parse returns an error here so the
+	// user gets actionable feedback at command construction rather than as a
+	// load-time warning on the written entry. AnnotationTopics reach every
+	// kind, so the construction boundary refuses them off an annotation
+	// instead of dropping them.
+	entry.AnnotationTopics = c.AnnotationTopics
 	if entry.IsAnnotation() {
-		entry.AnnotationTopics = c.AnnotationTopics
+		for _, label := range c.TopicLabels {
+			entry.AnnotationTopics = append(entry.AnnotationTopics, model.AnnotationTopic{Label: label})
+		}
 	} else if len(c.TopicLabels) > 0 {
 		paths := make([]model.TopicPath, 0, len(c.TopicLabels))
 		for _, label := range c.TopicLabels {
