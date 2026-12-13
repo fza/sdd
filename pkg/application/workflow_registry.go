@@ -224,23 +224,10 @@ func (w *WorkflowSession) registerWorkflowQueries(registry *engine.Registry) err
 					}
 				}
 			}
-			view, err := w.graphs.viewFor(ctx.Store)
-			if err != nil {
-				return nil, err
-			}
-			result, err := showFromSnapshot(view.runtime, view.snapshot, ShowRequest{
+			return w.serveEntryChains(ctx, "inject:entryChains", ShowRequest{
 				IDs: ids, UpDepth: workflowIntArg(args, "up", query.DefaultUpDepth), DownDepth: workflowIntArg(args, "down", query.DefaultDownDepth),
 				Budget: serveChainBudget,
 			})
-			if err != nil {
-				return nil, err
-			}
-			text, err := presenters.ShowText(result.Entries, w.repeats())
-			if err != nil {
-				return nil, err
-			}
-			w.session.LogRead("inject:entryChains", result.FullIDs, result.SummaryIDs)
-			return text, nil
 		},
 	}); err != nil {
 		return err
@@ -919,6 +906,26 @@ func workflowStoreStrings(store *engine.Store, name string) []string {
 		}
 	}
 	return result
+}
+
+// serveEntryChains serves request's entries with their chains into a step
+// unit and logs the full and summary reads under source, which the
+// refsInspected gate counts.
+func (w *WorkflowSession) serveEntryChains(ctx *engine.Context, source string, request ShowRequest) (any, error) {
+	view, err := w.graphs.viewFor(ctx.Store)
+	if err != nil {
+		return nil, err
+	}
+	result, err := showFromSnapshot(view.runtime, view.snapshot, request)
+	if err != nil {
+		return nil, err
+	}
+	text, err := presenters.ShowText(result.Entries, w.repeats())
+	if err != nil {
+		return nil, err
+	}
+	w.session.LogRead(source, result.FullIDs, result.SummaryIDs)
+	return text, nil
 }
 
 func workflowIntArg(args map[string]any, name string, fallback int) int {

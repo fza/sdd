@@ -424,6 +424,10 @@ func (w *WorkflowSession) registerWorkflowDeep(registry *engine.Registry) error 
 			return err
 		}
 	}
+	err := w.registerDeepProposalRefs(registry)
+	if err != nil {
+		return err
+	}
 	return w.registerVerifyTask(registry)
 }
 

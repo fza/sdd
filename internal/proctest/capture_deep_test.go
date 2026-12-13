@@ -511,6 +511,44 @@ func TestCaptureDeep_AcceptMatchesStructuredFieldsByValue(t *testing.T) {
 	}
 }
 
+// A ref the verifier read in its own session counts nothing for the drafter
+// (refsInspected), so the proposal serves the drafter each ref it adds.
+func TestCaptureDeep_AProposalServesTheRefsItAddsInFull(t *testing.T) {
+	world, session := newDeepWorld(t, "deep-added-refs", sdd.VerifierPolicy{})
+	handle := session.Stage(t, "draft.md", []byte(deepBody+"\n"))
+	draft := stagedBodyDraft(handle)
+	draft["refs"] = []any{}
+	x := startDeep(t, world, session, draft)
+	proposed := `[{"id":"` + captureRef2ID + `","kind":"related","desc":"the gap it widens"}]`
+	x.judge(t, []any{map[string]any{"verdict": "the gap names nothing it widens", "axis": "ref-fit", "severity": "medium", "edits": []any{deepEdit("refs: []", "refs: "+proposed)}}})
+	x.pickUp(t)
+	serve := session.Answer(t, x.instance, "deepAnswer", "accept", nil, "")
+	proctest.RequireStep(t, serve, "deepProposal")
+	if !strings.Contains(serve.Instructions, "The proposal names entries not yet served to you in full.") {
+		t.Fatalf("the proposal should serve the entry it adds as a ref:\n%s", serve.Instructions)
+	}
+
+	serve = session.Answer(t, x.instance, "deepProposal", "accept", nil, "")
+	proctest.RequireStep(t, serve, "playback")
+}
+
+// A ref the drafter already read is not served again with the proposal.
+func TestCaptureDeep_AProposalLeavesOutTheRefsAlreadyRead(t *testing.T) {
+	world, session := newDeepWorld(t, "deep-read-refs", sdd.VerifierPolicy{})
+	handle := session.Stage(t, "draft.md", []byte(deepBody+"\n"))
+	draft := stagedBodyDraft(handle)
+	draft["refs"] = []any{}
+	x := startDeep(t, world, session, draft)
+	proposed := `[{"id":"` + captureRefID + `","kind":"related","desc":"the gap it widens"}]`
+	x.judge(t, []any{map[string]any{"verdict": "the gap names nothing it widens", "axis": "ref-fit", "severity": "medium", "edits": []any{deepEdit("refs: []", "refs: "+proposed)}}})
+	x.pickUp(t)
+	serve := session.Answer(t, x.instance, "deepAnswer", "accept", nil, "")
+	proctest.RequireStep(t, serve, "deepProposal")
+	if strings.Contains(serve.Instructions, "The proposal names entries not yet served to you in full.") {
+		t.Fatalf("the proposal should serve no entry the drafter read in full:\n%s", serve.Instructions)
+	}
+}
+
 func TestCaptureDeep_AnswerableFindingsAreListedApartFromTheUsers(t *testing.T) {
 	world, session := newDeepWorld(t, "deep-owner-apart", sdd.VerifierPolicy{})
 	x := startDeep(t, world, session, captureDraft())
