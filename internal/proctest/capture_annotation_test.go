@@ -11,7 +11,6 @@ import (
 func annotationDraft(topics ...any) map[string]any {
 	draft := captureDraft()
 	draft["entryKind"] = "annotation"
-	draft["body"] = "Groups the fixture entries under their topics."
 	draft["refs"] = []any{
 		map[string]any{"id": captureRefID, "kind": "related"},
 		map[string]any{"id": captureRef2ID, "kind": "related"},
