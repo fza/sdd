@@ -777,10 +777,17 @@ func draftEntryFromStore(store *Store) (*model.Entry, []model.Finding) {
 			entry.Refs = append(entry.Refs, model.Ref{ID: r.ID, Kind: model.RefKind(r.Kind), Desc: r.Desc})
 		}
 	}
-	for _, label := range strs("topics") {
-		topic, err := model.ParseTopicPath(label)
+	topics, _ := store.Get("topics")
+	for _, item := range asTopicItems(topics) {
+		// The {label, members} form is an annotation assignment on any kind,
+		// so the construction boundary refuses it off an annotation.
+		if entry.IsAnnotation() || item.Assignment {
+			entry.AnnotationTopics = append(entry.AnnotationTopics, model.AnnotationTopic{Label: item.Label, Members: item.Members})
+			continue
+		}
+		topic, err := model.ParseTopicPath(item.Label)
 		if err != nil {
-			findings = append(findings, model.Finding{Field: "topics", Value: label, Message: fmt.Sprintf("topic %q: %v", label, err)})
+			findings = append(findings, model.Finding{Field: "topics", Value: item.Label, Message: fmt.Sprintf("topic %q: %v", item.Label, err)})
 			continue
 		}
 		entry.Topics = append(entry.Topics, topic)
@@ -885,8 +892,8 @@ func topicsKnown(ctx *Context) (bool, error) {
 	if !ok {
 		return true, nil
 	}
-	labels := asStrings(v)
-	if len(labels) == 0 {
+	items := asTopicItems(v)
+	if len(items) == 0 {
 		return true, nil
 	}
 	known := make(map[string]bool)
@@ -895,12 +902,38 @@ func topicsKnown(ctx *Context) (bool, error) {
 			known[strings.ToLower(t.String())] = true
 		}
 	}
-	for _, l := range labels {
-		if !known[strings.ToLower(l)] {
+	for _, item := range items {
+		if !known[strings.ToLower(item.Label)] {
 			return false, nil
 		}
 	}
 	return true, nil
+}
+
+// topicItem is one value of a topic-typed list: a plain label, or an
+// annotation assignment ({label, members?}).
+type topicItem struct {
+	Label      string
+	Members    []string
+	Assignment bool
+}
+
+func asTopicItems(v any) []topicItem {
+	values, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	items := make([]topicItem, 0, len(values))
+	for _, value := range values {
+		switch t := value.(type) {
+		case string:
+			items = append(items, topicItem{Label: t})
+		case map[string]any:
+			label, _ := t["label"].(string)
+			items = append(items, topicItem{Label: label, Members: asStrings(t["members"]), Assignment: true})
+		}
+	}
+	return items
 }
 
 func intentPresentIfDirective(ctx *Context) (bool, error) {
