@@ -468,6 +468,19 @@ func schemaForType(t VarType, desc string) map[string]any {
 			enum = append(enum, string(v))
 		}
 		schema = map[string]any{"type": "string", "enum": enum}
+	case TypeTopic:
+		schema = map[string]any{"anyOf": []any{
+			map[string]any{"type": "string"},
+			map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"label":   map[string]any{"type": "string", "minLength": 1},
+					"members": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "string"}},
+				},
+				"required":             []string{"label"},
+				"additionalProperties": false,
+			},
+		}}
 	case TypeFactIndex:
 		schema = map[string]any{
 			"type": "object",

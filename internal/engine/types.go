@@ -30,6 +30,7 @@ const (
 	TypeEntryID           BaseType = "entry-id"
 	TypeRef               BaseType = "ref"
 	TypeLabel             BaseType = "label"
+	TypeTopic             BaseType = "topic"
 	TypeParticipant       BaseType = "participant"
 	TypeEntryKind         BaseType = "entry-kind"
 	TypeLayer             BaseType = "layer"
@@ -58,7 +59,7 @@ const (
 // baseTypeOrder is the canonical enumeration of domain types; baseTypes
 // derives from it so set and order share one declaration.
 var baseTypeOrder = []BaseType{
-	TypeText, TypeBool, TypeEntryID, TypeRef, TypeLabel, TypeParticipant,
+	TypeText, TypeBool, TypeEntryID, TypeRef, TypeLabel, TypeTopic, TypeParticipant,
 	TypeEntryKind, TypeLayer, TypeConfidence, TypeIntent, TypeActorKind, TypeAttachmentHandle,
 	TypeProcedureSpec, TypeFactIndex, TypePreflightFindings, TypeGuideFindings,
 	TypeInvolvement, TypeInvolvementWhen, TypeSearchReplace, TypeVerdict, TypeDeepFinding, TypeDeepAnswer, TypeDeepResponse, TypeStrain, TypeProse,
@@ -88,6 +89,7 @@ var baseTypeDesc = map[BaseType]string{
 	TypeEntryID:           "a full entry identifier, resolvable against the graph",
 	TypeRef:               "a reference: target id, relationship kind from the closed ref-kind set, optional why",
 	TypeLabel:             "a topic label path (family/member)",
+	TypeTopic:             "a topic label path (family/member); on an annotation, a label with members gives it to only those of the annotation's refs",
 	TypeParticipant:       "a participant's canonical name",
 	TypeEntryKind:         "one of the entry kinds",
 	TypeLayer:             "one of the thinking layers",
@@ -293,6 +295,9 @@ func validateBaseValue(base BaseType, v any) (any, error) {
 		}
 		return s, nil
 
+	case TypeTopic:
+		return topicFromValue(v)
+
 	case TypeParticipant:
 		s, ok := v.(string)
 		if !ok || strings.TrimSpace(s) == "" {
@@ -467,6 +472,67 @@ type FactIndex struct {
 	Topic string `json:"topic"`
 }
 
+// topicFromValue keeps a plain label a string, so readers of label lists work
+// on it unchanged; only a {label, members} assignment becomes a document.
+func topicFromValue(v any) (any, error) {
+	if s, ok := v.(string); ok {
+		if _, err := model.ParseTopicPath(s); err != nil {
+			return nil, err
+		}
+		return s, nil
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("expected topic label (string) or object {label, members}")
+	}
+	for key := range m {
+		switch key {
+		case "label", "members":
+		default:
+			return nil, fmt.Errorf("unknown topic key %q (label, members)", key)
+		}
+	}
+	label, ok := m["label"].(string)
+	if !ok {
+		return nil, fmt.Errorf("topic label must be a string")
+	}
+	if _, err := model.ParseTopicPath(label); err != nil {
+		return nil, err
+	}
+	raw, ok := m["members"]
+	if !ok {
+		return map[string]any{"label": label}, nil
+	}
+	items, ok := raw.([]any)
+	if !ok || len(items) == 0 {
+		return nil, fmt.Errorf("topic members must be a non-empty list of entry IDs (omit members to cover every ref)")
+	}
+	members := make([]any, 0, len(items))
+	for i, item := range items {
+		id, ok := item.(string)
+		if !ok {
+			return nil, fmt.Errorf("topic members[%d]: expected an entry ID (string)", i)
+		}
+		if err := validateRefTarget(id); err != nil {
+			return nil, fmt.Errorf("topic members[%d]: %w", i, err)
+		}
+		members = append(members, id)
+	}
+	return map[string]any{"label": label, "members": members}, nil
+}
+
+// validateRefTarget accepts what a ref may point at: a local full entry ID or,
+// across the repo boundary, <repo-id>:<entry-id>.
+func validateRefTarget(id string) error {
+	if model.IsCrossRepoID(id) {
+		return model.ValidateCrossRepoID(id)
+	}
+	if _, err := model.ParseID(id); err != nil {
+		return fmt.Errorf("not a full entry ID: %w", err)
+	}
+	return nil
+}
+
 // findingField reads a finding field by its document key, tolerating both the
 // JSON-tag casing and the exported Go field name. query.Finding carries no JSON
 // tags, so the store's normalized document form uses the capitalized field
@@ -488,12 +554,8 @@ func refFromMap(m map[string]any) (Ref, error) {
 	desc, _ := m["desc"].(string)
 	// A ref may point across the repo boundary (<repo-id>:<entry-id>);
 	// entry-id typed fields (closes, supersedes, anchors) stay local-only.
-	if model.IsCrossRepoID(id) {
-		if err := model.ValidateCrossRepoID(id); err != nil {
-			return Ref{}, fmt.Errorf("ref id: %w", err)
-		}
-	} else if _, err := model.ParseID(id); err != nil {
-		return Ref{}, fmt.Errorf("ref id: not a full entry ID: %w", err)
+	if err := validateRefTarget(id); err != nil {
+		return Ref{}, fmt.Errorf("ref id: %w", err)
 	}
 	if !model.IsCapturableRefKind(model.RefKind(kind)) {
 		return Ref{}, fmt.Errorf("ref kind %q is not in the closed ref-kind set", kind)

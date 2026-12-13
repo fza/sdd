@@ -50,6 +50,14 @@ type FactIndex struct {
 	Topic string `json:"topic"`
 }
 
+// AnnotationTopic is one topic assignment of a kind: annotation signal, the
+// draft field such a signal carries in place of inline Topics. Nil Members
+// covers every ref of the annotation.
+type AnnotationTopic struct {
+	Label   string
+	Members []string
+}
+
 type EntryDraft struct {
 	EntryID      string
 	Publication  PublicationKey
@@ -65,10 +73,11 @@ type EntryDraft struct {
 	Participants []string
 	// Reason is a decision's reason (model.Entry.Reason): the agent's own, or
 	// the words a person gave.
-	Reason     string
-	Confidence string
-	Topics     []string
-	Index      *FactIndex
+	Reason           string
+	Confidence       string
+	Topics           []string
+	AnnotationTopics []AnnotationTopic
+	Index            *FactIndex
 	// agent marks a draft an autonomous capture writes: sdd writes it as
 	// decided by the agent of that MCP client (model.DecidedBy).
 	agent *agentAuthor
@@ -229,11 +238,11 @@ func draftLayer(layer string) model.Layer {
 	return model.Layer(layer)
 }
 
-// entryFromDraft materializes a draft's fields as a model.Entry — the one
-// draft-to-entry assembly, shared by the write gate and the assemble-gate
-// predicate (draftValidates). Shape problems — missing or unknown kind,
-// malformed topic or index — come back as findings rather than errors, so
-// both callers serve them as actionable diagnostics.
+// entryFromDraft materializes a draft's fields as a model.Entry for the write
+// gate; the assemble-gate predicate (draftValidates) mirrors it in the engine.
+// Shape problems — missing or unknown kind, malformed topic or index — come
+// back as findings rather than errors, so they serve as actionable
+// diagnostics.
 func entryFromDraft(draft EntryDraft, id string, now time.Time) (*model.Entry, []model.Finding) {
 	kind := model.Kind(draft.Kind)
 	entryType, err := entryTypeForKind(kind)
@@ -265,6 +274,9 @@ func entryFromDraft(draft EntryDraft, id string, now time.Time) (*model.Entry, [
 		Class:       model.ProcedureClass(draft.Class),
 		FocusActors: append([]string(nil), draft.FocusActors...), FocusWhen: draft.FocusWhen,
 		Involvement: append([]types.Involvement(nil), draft.Involvement...),
+	}
+	for _, t := range draft.AnnotationTopics {
+		entry.AnnotationTopics = append(entry.AnnotationTopics, model.AnnotationTopic{Label: t.Label, Members: append([]string(nil), t.Members...)})
 	}
 	if len(draft.ProcedureSpec) > 0 {
 		if kind != model.KindProcedure {

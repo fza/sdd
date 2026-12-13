@@ -45,7 +45,7 @@ A directive carrying a topic.
 func predicateFixtureStore(t *testing.T) *Store {
 	t.Helper()
 	entry := specFixture(t, `state:
-    topics: {type: list<label>, desc: labels}
+    topics: {type: list<topic>, desc: labels}
     participants: {type: list<participant>, desc: canonicals}
 steps:
     - id: only
@@ -92,6 +92,18 @@ func TestTopicsKnown(t *testing.T) {
 	}
 	if evalPredicate(t, "topicsKnown", ctx) {
 		t.Error("a label new to the graph should fail the guard")
+	}
+	if _, err := store.WriteState(map[string]any{"topics": []any{map[string]any{"label": "cli/ux"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if !evalPredicate(t, "topicsKnown", ctx) {
+		t.Error("an annotation assignment with an existing label should pass")
+	}
+	if _, err := store.WriteState(map[string]any{"topics": []any{map[string]any{"label": "brand/new"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if evalPredicate(t, "topicsKnown", ctx) {
+		t.Error("an annotation assignment with a label new to the graph should fail the guard")
 	}
 }
 

@@ -551,11 +551,26 @@ func (w *WorkflowSession) runWorkflowWritingGuide(ctx *engine.Context) error {
 
 func (w *WorkflowSession) draftFromStore(store *engine.Store) EntryDraft {
 	draft := EntryDraft{
-		Topics: workflowStoreStrings(store, "topics"),
 		Closes: workflowStoreStrings(store, "closes"), Supersedes: workflowStoreStrings(store, "supersedes"), Approves: workflowStoreStrings(store, "approves"),
 		AttachmentHandles: workflowStoreStrings(store, "attachments"), Participants: workflowStoreStrings(store, "participants"),
 	}
 	draft.Kind, _ = workflowStoreString(store, "entryKind")
+	topics, _ := store.Get("topics")
+	items, _ := topics.([]any)
+	for _, item := range items {
+		// Same routing as the engine's draftEntryFromStore.
+		switch t := item.(type) {
+		case string:
+			if draft.Kind == string(model.KindAnnotation) {
+				draft.AnnotationTopics = append(draft.AnnotationTopics, AnnotationTopic{Label: t})
+			} else {
+				draft.Topics = append(draft.Topics, t)
+			}
+		case map[string]any:
+			label, _ := t["label"].(string)
+			draft.AnnotationTopics = append(draft.AnnotationTopics, AnnotationTopic{Label: label, Members: documentStrings(t["members"])})
+		}
+	}
 	draft.Layer, _ = workflowStoreString(store, "layer")
 	draft.Body, _ = workflowStoreString(store, "body")
 	draft.Confidence, _ = workflowStoreString(store, "confidence")
