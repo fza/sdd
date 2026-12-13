@@ -8,6 +8,7 @@ import (
 
 	"github.com/networkteam/sdd/internal/engine"
 	"github.com/networkteam/sdd/internal/model"
+	"github.com/networkteam/sdd/internal/serveview"
 )
 
 const commandAcceptDeepProposal = "acceptDeepProposal"
@@ -145,6 +146,76 @@ func deepProposalFields(store *engine.Store, proposal string) (map[string]any, e
 		}
 	}
 	return changed, nil
+}
+
+// registerDeepProposalRefs registers the query serving the entries a deep
+// proposal names that the session has not read in full, so the drafter judges
+// them before accept and refsInspected passes on the draft accept writes.
+func (w *WorkflowSession) registerDeepProposalRefs(registry *engine.Registry) error {
+	return registry.RegisterQuery(engine.Query{
+		// Not serve-safe: it logs reads, so it injects only into a step unit.
+		Doc:   engine.FuncDoc{Name: "deepProposalRefs", Doc: "The entries the deep proposal's refs, supersedes, closes and approves name that the session has not read in full, each served in full without its chains; empty when there are none or the proposal no longer reads as a draft, which accept refuses by name.", Reads: []string{fieldDeepProposal}},
+		Bound: engine.QueryBound{Part: serveview.PartEntryList},
+		Fn: func(ctx *engine.Context, _ map[string]any) (any, error) {
+			ids := deepProposalUnreadRefs(ctx)
+			if len(ids) == 0 {
+				return "", nil
+			}
+			return w.serveEntryChains(ctx, "inject:deepProposalRefs", ShowRequest{IDs: ids, Budget: serveChainBudget})
+		},
+	})
+}
+
+// deepProposalUnreadRefs returns the entries the proposal's reference fields
+// name that the session has not read in full. Cross-repo targets are left
+// out, as refsInspected leaves them out.
+func deepProposalUnreadRefs(ctx *engine.Context) []string {
+	proposal, _ := workflowStoreString(ctx.Store, fieldDeepProposal)
+	parsed, err := model.ParseDeepDraftDocument(proposal)
+	if err != nil {
+		// accept refuses an unreadable proposal by name; contest and escalate
+		// still need this serve.
+		return nil
+	}
+	// A field of another shape names nothing to serve; draftValidates refuses
+	// it once accept writes it.
+	var named []string
+	var refs []struct {
+		ID string `json:"id"`
+	}
+	if decodeDraftValue(parsed.Fields["refs"], &refs) == nil {
+		for _, ref := range refs {
+			named = append(named, ref.ID)
+		}
+	}
+	for _, field := range []string{"supersedes", "closes", "approves"} {
+		var ids []string
+		if decodeDraftValue(parsed.Fields[field], &ids) == nil {
+			named = append(named, ids...)
+		}
+	}
+	var unread []string
+	for _, id := range named {
+		if id == "" || model.IsCrossRepoID(id) || ctx.Reads[id] == engine.ReadFull || slices.Contains(unread, id) {
+			continue
+		}
+		unread = append(unread, id)
+	}
+	slices.Sort(unread)
+	return unread
+}
+
+// decodeDraftValue decodes a proposal field's parsed value into target; a
+// field the proposal leaves out decodes to nothing.
+func decodeDraftValue(value, target any) error {
+	if value == nil {
+		return nil
+	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, target)
 }
 
 func sameDraftValue(a, b any) (bool, error) {
