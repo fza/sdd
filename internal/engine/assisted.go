@@ -65,6 +65,15 @@ func ConfirmedByAgent(store *Store) bool {
 	return ok && conf.Agent && conf.Snapshot == store.StateSnapshot()
 }
 
+// ConfirmedInGuided reports whether store's current playback confirmation is
+// the person's own confirm in a guided dialogue: neither the agent's answer
+// nor an assisted approval. It stays theirs when the mode changes afterwards.
+func ConfirmedInGuided(store *Store) bool {
+	v, _ := store.Get(fieldPlaybackConfirmation)
+	conf, ok := asConfirmation(v)
+	return ok && !conf.Agent && !conf.Approval && conf.Snapshot == store.StateSnapshot()
+}
+
 // ConfirmedFields names the state fields the confirm answer behind store's
 // current playback confirmation carried; nil without a current confirmation.
 func ConfirmedFields(store *Store) []string {

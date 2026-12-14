@@ -31,11 +31,16 @@ type approvalAuthor struct {
 
 // markDraft marks whose a capture's draft is (model.Entry.Approved): the
 // person's once they approved it at an assisted session's gate, and so in the
-// checks an assisted session runs before that gate; otherwise the agent's
-// where the agent answers.
+// checks an assisted session runs before that gate; the person's once they
+// confirmed it in a guided dialogue, whatever mode the session runs in now;
+// otherwise the agent's where the agent answers.
 func (w *WorkflowSession) markDraft(ctx *engine.Context, draft *EntryDraft, beforeGate bool) error {
-	if approved := engine.Approved(ctx.Store); approved || beforeGate && w.assisted() {
+	approved := engine.Approved(ctx.Store)
+	if approved || beforeGate && w.assisted() {
 		draft.approval = &approvalAuthor{given: approved}
+		return nil
+	}
+	if draft.confirmed {
 		return nil
 	}
 	return w.markAgentDraft(ctx.Instance, draft)

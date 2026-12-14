@@ -575,7 +575,7 @@ func (w *WorkflowSession) draftFromStore(store *engine.Store) EntryDraft {
 	draft.Body, _ = workflowStoreString(store, "body")
 	draft.Confidence, _ = workflowStoreString(store, "confidence")
 	draft.Intent, _ = workflowStoreString(store, "intent")
-	if w.Autonomous() {
+	if w.Autonomous() && !engine.ConfirmedInGuided(store) {
 		draft.Reason, _ = workflowStoreString(store, fieldReason)
 	} else {
 		words, _ := workflowStoreString(store, fieldReasonWords)

@@ -1,6 +1,7 @@
 package proctest_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/networkteam/sdd/internal/proctest"
@@ -41,5 +42,34 @@ func TestCapture_AGuidedRetryOfAnUnconfirmedParkedPreflightReopensPlayback(t *te
 	proctest.RequireStep(t, serve, "verifySummary")
 	if got := world.LLM.Calls(llm.PurposePreflight); got != 3 {
 		t.Fatalf("pre-flight should judge the confirmed draft after its two timeouts, ran %d times", got)
+	}
+}
+
+// A person who confirmed the playback in the guided mode owns the entry, even
+// when the mode turns auto or assisted before the write: the confirm decides
+// the authorship, not the mode the write runs in.
+func TestCapture_AGuidedConfirmStaysThePersonsAfterAModeSwitch(t *testing.T) {
+	for _, mode := range []string{"auto", "assisted"} {
+		t.Run(mode, func(t *testing.T) {
+			world, session := authorshipWorld(t)
+			world.LLM.PreflightErr = preflightTimedOut()
+			serve := session.Start(t, "capture", nil)
+			instance := serve.Instance
+			serve = session.Report(t, instance, directiveDraft("tactical"))
+			proctest.RequireStep(t, serve, "playback")
+			serve = session.Answer(t, instance, "playback", "confirm", nil, "capture it")
+			proctest.RequireStep(t, serve, "preflightTimedOut")
+
+			world.SetDialogue(mode)
+			session.Refresh(t)
+			world.LLM.PreflightErr = nil
+			entry := writeCapture(t, world, session, instance, func() *sdd.WorkflowServe {
+				return session.Decide(t, instance, "preflightTimedOut", "retry", nil, "a slow call may pass")
+			})
+			if entry.DecidedBy != "" || entry.RunBy != "" || !slices.Equal(entry.Participants, []string{"Ada"}) || entry.IntentBy != "Ada" {
+				t.Errorf("the person's guided confirm should make the entry theirs, got decided-by %q run-by %q participants %v intent-by %q",
+					entry.DecidedBy, entry.RunBy, entry.Participants, entry.IntentBy)
+			}
+		})
 	}
 }
