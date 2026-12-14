@@ -6,11 +6,13 @@ package gollm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	upstream "github.com/teilomillet/gollm"
 	upstreamllm "github.com/teilomillet/gollm/llm"
@@ -18,6 +20,20 @@ import (
 	"github.com/networkteam/sdd/internal/model"
 	"github.com/networkteam/sdd/pkg/llm"
 )
+
+// ErrAnswerCut marks a call the model ended at the output token cap. A
+// reasoning model spends its thinking against that cap, so the answer comes
+// back cut short or missing; llm.max_tokens raises or lifts the cap.
+var ErrAnswerCut = errors.New("answer cut at the token cap")
+
+// ErrNoAnswer marks a response the provider delivered whole, ended for a
+// reason other than the cap, that carries no answer.
+var ErrNoAnswer = errors.New("no answer")
+
+// anthropicUncappedMaxTokens stands in for "no cap" on Anthropic, whose API
+// requires max_tokens. It is the highest output limit every current Claude
+// model accepts.
+const anthropicUncappedMaxTokens = 32000
 
 // Runner wraps a gollm client and adapts it to llm.Runner. When the provider
 // is Anthropic, the SystemPrompt is passed with ephemeral cache control so
@@ -31,14 +47,17 @@ type Runner struct {
 	variant  string
 	useCache bool
 
+	structured *structuredOutput
+
 	// ollama sizes num_ctx per call: Ollama cuts a prompt longer than its
 	// context without an error. gollm reads options from the client on every
-	// attempt, so each num_ctx gets a client of its own and calls of one size
-	// run side by side.
+	// attempt, so each num_ctx of each base client gets a client of its own
+	// and calls of one size run side by side.
 	ollama        bool
 	ollamaMu      sync.Mutex
-	ollamaClients map[int]upstream.LLM
-	newClient     func() (upstream.LLM, error)
+	ollamaClients map[ollamaKey]upstream.LLM
+	formats       map[upstream.LLM]clientFormat
+	build         clientFactory
 }
 
 // NewRunner constructs a gollm-backed Runner from an LLMConfig. Provider
@@ -64,17 +83,22 @@ func NewRunner(cfg model.LLMConfig) (*Runner, error) {
 		return nil, fmt.Errorf("gollm: %w", err)
 	}
 
-	opts := []upstream.ConfigOption{
+	maxTokens, err := outputCap(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("gollm: %w", err)
+	}
+
+	cfgOpts := []upstream.ConfigOption{
 		upstream.SetProvider(string(cfg.Provider)),
 		upstream.SetModel(cfg.Model),
 		upstream.SetMaxRetries(maxAttempts - 1),
 		upstream.SetRetryDelay(baseDelay),
 		upstream.SetMaxRetryDelay(maxDelay),
-		// Gollm's default MaxTokens (256) truncates longer summaries and
-		// pre-flight JSON responses mid-sentence. 4096 covers summaries
-		// (~150 tokens), pre-flight findings arrays, and has headroom for
-		// richer prompts without being wasteful.
-		upstream.SetMaxTokens(4096),
+	}
+	if maxTokens == 0 {
+		cfgOpts = append(cfgOpts, upstream.SetNoMaxTokens())
+	} else {
+		cfgOpts = append(cfgOpts, upstream.SetMaxTokens(maxTokens))
 	}
 
 	// API key is required for remote providers.
@@ -83,7 +107,7 @@ func NewRunner(cfg model.LLMConfig) (*Runner, error) {
 		if key == "" {
 			return nil, fmt.Errorf("gollm: api key missing for provider %q — run `sdd config set llm.api_keys.%s <key>`", cfg.Provider, cfg.Provider)
 		}
-		opts = append(opts, upstream.SetAPIKey(key))
+		cfgOpts = append(cfgOpts, upstream.SetAPIKey(key))
 	}
 
 	// Ollama endpoint override. A key is optional: local deployments run
@@ -91,19 +115,19 @@ func NewRunner(cfg model.LLMConfig) (*Runner, error) {
 	// Bearer token.
 	if cfg.Provider == "ollama" {
 		if cfg.OllamaEndpoint != "" {
-			opts = append(opts, upstream.SetOllamaEndpoint(cfg.OllamaEndpoint))
+			cfgOpts = append(cfgOpts, upstream.SetOllamaEndpoint(cfg.OllamaEndpoint))
 		}
 		if key := cfg.APIKeys["ollama"]; key != "" {
-			opts = append(opts, upstream.SetAPIKey(key))
+			cfgOpts = append(cfgOpts, upstream.SetAPIKey(key))
 		}
 	}
 
 	if cfg.Endpoint != "" {
 		switch cfg.Provider {
 		case "openai":
-			opts = append(opts, upstream.SetOpenAIEndpoint(cfg.Endpoint))
+			cfgOpts = append(cfgOpts, upstream.SetOpenAIEndpoint(cfg.Endpoint))
 		case "anthropic":
-			opts = append(opts, upstream.SetAnthropicEndpoint(cfg.Endpoint))
+			cfgOpts = append(cfgOpts, upstream.SetAnthropicEndpoint(cfg.Endpoint))
 		}
 	}
 
@@ -111,7 +135,7 @@ func NewRunner(cfg model.LLMConfig) (*Runner, error) {
 	// cache_control blocks on system prompts are honored server-side.
 	useCache := cfg.Provider == "anthropic"
 	if useCache {
-		opts = append(opts, upstream.SetEnableCaching(true))
+		cfgOpts = append(cfgOpts, upstream.SetEnableCaching(true))
 	}
 
 	// Timeout flows into gollm's HTTP client.
@@ -120,12 +144,12 @@ func NewRunner(cfg model.LLMConfig) (*Runner, error) {
 		if err != nil {
 			return nil, fmt.Errorf("gollm: parsing timeout %q: %w", cfg.Timeout, err)
 		}
-		opts = append(opts, upstream.SetTimeout(d))
+		cfgOpts = append(cfgOpts, upstream.SetTimeout(d))
 	}
 
 	params := requestParams(cfg)
-	newClient := func() (upstream.LLM, error) {
-		client, err := upstream.NewLLM(opts...)
+	build := func(formatKey string, formatValue any) (upstream.LLM, error) {
+		client, err := upstream.NewLLM(cfgOpts...)
 		if err != nil {
 			// gollm validates ollama by probing the endpoint; on failure it
 			// reports a generic apikey validation error. Rewrap as a targeted
@@ -144,48 +168,96 @@ func NewRunner(cfg model.LLMConfig) (*Runner, error) {
 		for _, k := range sortedKeys(params) {
 			client.SetOption(k, params[k])
 		}
+		if formatKey != "" {
+			client.SetOption(formatKey, formatValue)
+		}
 		return client, nil
 	}
-	client, err := newClient()
+
+	mode, err := model.ParseStructuredOutputMode(string(cfg.StructuredOutput))
+	if err != nil {
+		return nil, fmt.Errorf("gollm: %w", err)
+	}
+	runner := &Runner{
+		provider:      cfg.Provider,
+		model:         cfg.Model,
+		variant:       canonicalVariant(params),
+		useCache:      useCache,
+		ollama:        cfg.Provider == "ollama",
+		ollamaClients: map[ollamaKey]upstream.LLM{},
+		formats:       map[upstream.LLM]clientFormat{},
+		build:         build,
+	}
+	runner.client, err = runner.newClient("", nil)
 	if err != nil {
 		return nil, err
 	}
-
-	runner := &Runner{
-		client:    client,
-		provider:  cfg.Provider,
-		model:     cfg.Model,
-		variant:   canonicalVariant(params),
-		useCache:  useCache,
-		ollama:    cfg.Provider == "ollama",
-		newClient: newClient,
-	}
-	if runner.ollama {
-		client.SetOption("options", map[string]any{"num_ctx": ollamaMinContext})
-		runner.ollamaClients = map[int]upstream.LLM{ollamaMinContext: client}
+	runner.structured, err = newStructuredOutput(cfg, mode, runner.newClient)
+	if err != nil {
+		return nil, err
 	}
 	return runner, nil
 }
 
-// clientFor returns the client a call of req goes through: for Ollama the
-// one carrying its num_ctx, created on first use.
-func (r *Runner) clientFor(req llm.Request) (upstream.LLM, error) {
-	if !r.ollama {
-		return r.client, nil
+// clientFormat is the request-body option a client was built with.
+type clientFormat struct {
+	key   string
+	value any
+}
+
+// ollamaKey names the Ollama client for calls of one num_ctx through one
+// base client.
+type ollamaKey struct {
+	base upstream.LLM
+	size int
+}
+
+// newClient builds a client carrying the format option; for Ollama it records
+// the format, so the clients per num_ctx are built alike.
+func (r *Runner) newClient(formatKey string, formatValue any) (upstream.LLM, error) {
+	client, err := r.build(formatKey, formatValue)
+	if err != nil || !r.ollama {
+		return client, err
 	}
-	size := ollamaContextSize(req)
 	r.ollamaMu.Lock()
 	defer r.ollamaMu.Unlock()
-	if client, ok := r.ollamaClients[size]; ok {
+	r.formats[client] = clientFormat{key: formatKey, value: formatValue}
+	return client, nil
+}
+
+// clientFor returns the client a call of req through base goes through: for
+// Ollama one built like base and carrying the call's num_ctx, created on
+// first use.
+func (r *Runner) clientFor(base upstream.LLM, req llm.Request) (upstream.LLM, error) {
+	if !r.ollama {
+		return base, nil
+	}
+	key := ollamaKey{base: base, size: ollamaContextSize(req)}
+	r.ollamaMu.Lock()
+	defer r.ollamaMu.Unlock()
+	if client, ok := r.ollamaClients[key]; ok {
 		return client, nil
 	}
-	client, err := r.newClient()
+	format := r.formats[base]
+	client, err := r.build(format.key, format.value)
 	if err != nil {
 		return nil, err
 	}
-	client.SetOption("options", map[string]any{"num_ctx": size})
-	r.ollamaClients[size] = client
+	client.SetOption("options", map[string]any{"num_ctx": key.size})
+	r.ollamaClients[key] = client
 	return client, nil
+}
+
+// outputCap is the max_tokens a call carries, 0 sending none.
+func outputCap(cfg model.LLMConfig) (int, error) {
+	maxTokens, err := cfg.ResolvedMaxTokens()
+	if err != nil {
+		return 0, err
+	}
+	if maxTokens == 0 && cfg.Provider == "anthropic" {
+		return anthropicUncappedMaxTokens, nil
+	}
+	return maxTokens, nil
 }
 
 // canonicalVariant renders the behaviour-affecting params as a stable label —
@@ -221,9 +293,17 @@ func (r *Runner) identity() llm.Identity {
 // enabled (Anthropic), the SystemPrompt is tagged ephemeral so the server
 // caches the prefix. Other providers ignore the cache hint but still see
 // the split system/user message pair. A ResponseSchema goes to the provider's
-// native structured output. Failures carry the identity through the typed
-// llm.Error so they measure like successes.
+// native structured output, or to json_object mode as llm.structured_output
+// selects. Failures carry the identity through the typed llm.Error so they
+// measure like successes.
 func (r *Runner) Run(ctx context.Context, req llm.Request) (llm.Result, error) {
+	if len(req.ResponseSchema) == 0 {
+		return r.generate(ctx, r.client, req)
+	}
+	return r.structured.run(ctx, r, req)
+}
+
+func (r *Runner) generate(ctx context.Context, client upstream.LLM, req llm.Request, genOpts ...upstreamllm.GenerateOption) (llm.Result, error) {
 	var opts []upstream.PromptOption
 	if req.SystemPrompt != "" {
 		cacheType := upstream.CacheType("")
@@ -235,26 +315,47 @@ func (r *Runner) Run(ctx context.Context, req llm.Request) (llm.Result, error) {
 
 	prompt := upstream.NewPrompt(req.UserPrompt, opts...)
 
-	var genOpts []upstreamllm.GenerateOption
-	if len(req.ResponseSchema) > 0 {
-		genOpts = append(genOpts, upstream.WithResponseSchema(req.ResponseSchema))
-	}
-
-	client, err := r.clientFor(req)
+	client, err := r.clientFor(client, req)
 	if err != nil {
 		return llm.Result{}, &llm.Error{Identity: r.identity(), Err: err}
 	}
 	resp, err := client.GenerateWithUsage(ctx, prompt, genOpts...)
 	if err != nil {
-		if ctx.Err() == context.DeadlineExceeded {
-			err = fmt.Errorf("gollm %s: timed out: %w", r.provider, ctx.Err())
-		} else {
-			err = fmt.Errorf("gollm %s: %w", r.provider, err)
+		var noAnswer *upstreamllm.NoAnswerError
+		if errors.As(err, &noAnswer) {
+			err = incompleteAnswer(noAnswer.Truncated(), noAnswer.FinishReason, noAnswer.Usage, "")
 		}
-		return llm.Result{}, &llm.Error{Identity: r.identity(), Err: err}
+		return llm.Result{}, r.fault(ctx, err)
+	}
+	if resp.Truncated() {
+		return llm.Result{}, r.fault(ctx, incompleteAnswer(true, resp.FinishReason, resp.Usage, resp.Content))
 	}
 
 	return llm.Result{Text: resp.Content, Identity: r.identity(), Usage: usageFromResponse(resp.Usage)}, nil
+}
+
+// incompleteAnswer reports an answer the model cut or never gave, with what it
+// spent reasoning, so a cap reads apart from a provider fault.
+func incompleteAnswer(cut bool, finishReason string, usage *upstream.Usage, content string) error {
+	reasoning := 0
+	if usage != nil {
+		reasoning = usage.ReasoningTokens
+	}
+	sentinel := ErrNoAnswer
+	if cut {
+		sentinel = ErrAnswerCut
+	}
+	return fmt.Errorf("%w: finish_reason=%s, reasoning %d tokens, content %d chars", sentinel, finishReason, reasoning, utf8.RuneCountInString(content))
+}
+
+// fault wraps a failed call in the typed llm.Error carrying the identity.
+func (r *Runner) fault(ctx context.Context, err error) error {
+	if ctx.Err() == context.DeadlineExceeded {
+		err = fmt.Errorf("gollm %s: timed out: %w", r.provider, ctx.Err())
+	} else {
+		err = fmt.Errorf("gollm %s: %w", r.provider, err)
+	}
+	return &llm.Error{Identity: r.identity(), Err: err}
 }
 
 // usageFromResponse maps a gollm Response.Usage into the common llm.Usage.
@@ -281,6 +382,20 @@ func usageFromResponse(u *upstream.Usage) llm.Usage {
 		CacheReadTokens:   u.CacheReadInputTokens,
 		CacheCreateTokens: u.CacheCreationInputTokens,
 		CostUSD:           u.CostUSD,
+	}
+}
+
+// jsonObjectOption is the request-body key asking the provider for any JSON
+// object, for json_object mode. An empty key means the provider has no such
+// mode and the instruction in the system prompt carries the request alone.
+func jsonObjectOption(provider string) (string, any) {
+	switch provider {
+	case "openai":
+		return "response_format", map[string]any{"type": "json_object"}
+	case "ollama":
+		return "format", "json"
+	default:
+		return "", nil
 	}
 }
 

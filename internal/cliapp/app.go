@@ -889,6 +889,11 @@ func newCmd() *cli.Command {
 				Usage: "Timeout for the extraction call a pre-flight response falls back to (e.g. 60s)",
 				Value: model.DefaultLLMExtractTimeout,
 			},
+			&cli.DurationFlag{
+				Name:  "preflight-extract-timeout",
+				Usage: "Timeout for the extraction call a pre-flight response falls back to (e.g. 60s)",
+				Value: model.DefaultLLMExtractTimeout,
+			},
 		},
 		Action: withWriteGate(withContributionGuard(func(ctx context.Context, cmd *cli.Command) error {
 			ctx = slogutils.WithLogger(ctx, slogutils.FromContext(ctx).With("command", "new"))

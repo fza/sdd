@@ -39,6 +39,7 @@ var configDefaults = map[string]string{
 	"graph_dir":            DefaultGraphDir,
 	"llm.provider":         DefaultLLMProvider,
 	"llm.model":            DefaultLLMModel,
+	"llm.max_tokens":       strconv.Itoa(DefaultLLMMaxTokens),
 	"llm.concurrency":      strconv.Itoa(DefaultLLMConcurrency),
 	"llm.extract_timeout":  DefaultLLMExtractTimeout.String(),
 	"dialogue.mode":        string(DialogueGuided),
