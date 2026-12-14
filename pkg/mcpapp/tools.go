@@ -1393,7 +1393,7 @@ func (s *toolSet) show(ctx context.Context, req *mcp.CallToolRequest, args ShowA
 		return nil, ShowResult{}, err
 	}
 	var rendered strings.Builder
-	presenters.RenderShow(&rendered, result.Entries, presenters.ShowOptions{Repeats: ss.repeats(), AttachmentPaths: s.local})
+	presenters.RenderShow(&rendered, result.Entries, presenters.ShowOptions{Repeats: ss.repeats(), OmitHeadedTitle: true, AttachmentPaths: s.local})
 	entries, err := s.pagedRead(ctx, req, ss, "show", strings.TrimRight(rendered.String(), "\n"), result.FullIDs, result.SummaryIDs)
 	if err != nil {
 		return nil, ShowResult{}, err
