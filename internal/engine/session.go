@@ -1107,7 +1107,7 @@ func (s *Session) AnswerWith(instanceID, chooser, choice string, fields map[stri
 		if deferred {
 			beforeResult = answer
 		}
-		if err := s.runCommand(inst, opt.Call, opt.To, beforeResult); err != nil {
+		if err := s.runCommand(inst, opt.Call, opt.To, slices.Sorted(maps.Keys(fields)), beforeResult); err != nil {
 			if deferred {
 				inst.Store.commit(before)
 			}

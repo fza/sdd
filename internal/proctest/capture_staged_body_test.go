@@ -434,7 +434,7 @@ func TestCapture_RefusedAnswerLeavesTheStagedBodyAlone(t *testing.T) {
 	tests := []struct {
 		name, chooser, choice string
 	}{
-		{name: "an option collecting nothing", chooser: "playback", choice: "confirm"},
+		{name: "an option collecting nothing", chooser: "playback", choice: "abort"},
 		{name: "a chooser not pending", chooser: "reviseOrOverride", choice: "revise"},
 	}
 	for _, tt := range tests {

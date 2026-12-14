@@ -70,6 +70,9 @@ type Context struct {
 	// hooksJoined is whether the hooks joined findings into the current
 	// step's channel when it was last left.
 	hooksJoined bool
+	// answered names the state fields the chooser answer calling the command
+	// carried.
+	answered []string
 }
 
 // PredicateFunc is a pure check over the store (and graph): no side effects,
