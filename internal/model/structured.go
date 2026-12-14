@@ -96,6 +96,7 @@ func (g *Graph) StructuredEntry(e *Entry, repo RepoID, summaryOnly bool) types.G
 		Aliases:      append([]string(nil), e.Aliases...),
 		Class:        types.ProcedureClass(e.Class),
 		Actor:        e.Actor,
+		Preflight:    e.Preflight,
 	}
 	if e.Index != nil {
 		out.Index = &types.FactIndex{Title: e.Index.Title, Topic: e.Index.Topic.Structured()}

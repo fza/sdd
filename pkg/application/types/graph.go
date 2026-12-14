@@ -35,6 +35,7 @@ type GraphEntry struct {
 	Closes      []string
 	Supersedes  []string
 	Attachments []string
+	Preflight   string
 	// Canonical and Aliases are set on actor entries, Canonical and Class on
 	// procedures, Actor on roles.
 	Canonical string
