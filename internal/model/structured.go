@@ -88,7 +88,6 @@ func (g *Graph) StructuredEntry(e *Entry, repo RepoID, summaryOnly bool) types.G
 		Participants: append([]string(nil), e.Participants...),
 		Confidence:   types.Confidence(e.Confidence),
 		Intent:       types.Intent(e.Intent),
-		Title:        e.Title,
 		Summary:      e.Summary,
 		Lead:         e.FirstSummarySentence(),
 		Closes:       append([]string(nil), e.Closes...),
@@ -97,7 +96,6 @@ func (g *Graph) StructuredEntry(e *Entry, repo RepoID, summaryOnly bool) types.G
 		Aliases:      append([]string(nil), e.Aliases...),
 		Class:        types.ProcedureClass(e.Class),
 		Actor:        e.Actor,
-		Preflight:    e.Preflight,
 	}
 	if e.Index != nil {
 		out.Index = &types.FactIndex{Title: e.Index.Title, Topic: e.Index.Topic.Structured()}

@@ -25,10 +25,9 @@ type GraphEntry struct {
 	Topics     []TopicPath
 	Confidence Confidence
 	Intent     Intent
-	Title      string
 	Summary    string
-	// Lead is the summary's first sentence, else that of the body after its
-	// title heading; set also when Body is left out.
+	// Lead is the summary's first sentence, else the body's; set also when
+	// Body is left out.
 	Lead string
 	// Body is empty when the entry was loaded summary-only (show tree nodes).
 	Body        string
@@ -36,7 +35,6 @@ type GraphEntry struct {
 	Closes      []string
 	Supersedes  []string
 	Attachments []string
-	Preflight   string
 	// Canonical and Aliases are set on actor entries, Canonical and Class on
 	// procedures, Actor on roles.
 	Canonical string
