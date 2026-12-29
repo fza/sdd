@@ -335,6 +335,24 @@ func TestCaptureGrounding_SearchModeOwesTheSearchesAndListings(t *testing.T) {
 	requireDiagnostics(t, serve, "the reading lacks the semantic search, a keyword search (gather's terms), the listing of topic cli/ux", "call gather with instance "+instance)
 }
 
+// A topic label no live entry carries has no listing to read, so a check made
+// before the draft named it still grounds the draft.
+func TestCaptureGrounding_ANewTopicOwesNoListing(t *testing.T) {
+	world, session := newCaptureWorld(t, "grounding-new-topic", proctest.WithGrounding(sdd.GroundingPolicy{Enforce: true}))
+	world.GatherTopics = nil
+	instance := session.Start(t, "capture", nil).Instance
+	session.Gather(t, instance, captureRefID)
+
+	draft := captureDraft()
+	draft["topics"] = []any{"cli/ux", "greeting/language"}
+	serve := session.Report(t, instance, draft)
+	proctest.RequireStep(t, serve, "assemble")
+	requireDiagnostics(t, serve, "the reading lacks the listing of topic cli/ux: call gather")
+
+	draft["topics"] = []any{"greeting/language"}
+	proctest.RequireStep(t, session.Report(t, instance, draft), "playback")
+}
+
 // An entry another capture of the same dialogue wrote never counts as landed
 // for a reading that began before it.
 func TestCaptureGrounding_OwnCapturesNeverCountAsLanded(t *testing.T) {
