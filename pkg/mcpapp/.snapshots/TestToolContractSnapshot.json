@@ -9,7 +9,7 @@
           "type": "string"
         },
         "caller": {
-          "description": "set it only on a session another agent already works on, such as a subagent handed its parent's handle: a short name of your own, the same on every call. sdd sends each caller the session framing once and again when it changes; a call without caller is the session's first caller",
+          "description": "set it only on a session another agent already works on, such as a subagent handed its parent's handle: a short name of your own, the same on every call of a tool that lists caller; no other tool takes it. sdd sends each caller the session framing once and again when it changes; a call without caller is the session's first caller",
           "type": "string"
         },
         "instance": {
@@ -173,7 +173,7 @@
           "type": "string"
         },
         "caller": {
-          "description": "set it only on a session another agent already works on, such as a subagent handed its parent's handle: a short name of your own, the same on every call. sdd sends each caller the session framing once and again when it changes; a call without caller is the session's first caller",
+          "description": "set it only on a session another agent already works on, such as a subagent handed its parent's handle: a short name of your own, the same on every call of a tool that lists caller; no other tool takes it. sdd sends each caller the session framing once and again when it changes; a call without caller is the session's first caller",
           "type": "string"
         },
         "cancel_ref": {
@@ -232,7 +232,7 @@
           "type": "string"
         },
         "caller": {
-          "description": "set it only on a session another agent already works on, such as a subagent handed its parent's handle: a short name of your own, the same on every call. sdd sends each caller the session framing once and again when it changes; a call without caller is the session's first caller",
+          "description": "set it only on a session another agent already works on, such as a subagent handed its parent's handle: a short name of your own, the same on every call of a tool that lists caller; no other tool takes it. sdd sends each caller the session framing once and again when it changes; a call without caller is the session's first caller",
           "type": "string"
         },
         "instance": {
@@ -408,7 +408,7 @@
       "additionalProperties": false,
       "properties": {
         "caller": {
-          "description": "set it only on a session another agent already works on, such as a subagent handed its parent's handle: a short name of your own, the same on every call. sdd sends each caller the session framing once and again when it changes; a call without caller is the session's first caller",
+          "description": "set it only on a session another agent already works on, such as a subagent handed its parent's handle: a short name of your own, the same on every call of a tool that lists caller; no other tool takes it. sdd sends each caller the session framing once and again when it changes; a call without caller is the session's first caller",
           "type": "string"
         },
         "session": {
@@ -652,7 +652,7 @@
           "type": "string"
         },
         "caller": {
-          "description": "set it only on a session another agent already works on, such as a subagent handed its parent's handle: a short name of your own, the same on every call. sdd sends each caller the session framing once and again when it changes; a call without caller is the session's first caller",
+          "description": "set it only on a session another agent already works on, such as a subagent handed its parent's handle: a short name of your own, the same on every call of a tool that lists caller; no other tool takes it. sdd sends each caller the session framing once and again when it changes; a call without caller is the session's first caller",
           "type": "string"
         },
         "canonical": {
