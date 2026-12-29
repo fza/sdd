@@ -39,7 +39,7 @@ func TestAutonomousDialogue_GuidedShellKeepsItsWording(t *testing.T) {
 }
 
 func TestAutonomousDialogue_AgentConfirmsACapture(t *testing.T) {
-	_, session := newCaptureWorld(t, "autonomous-capture", proctest.WithAutonomousDialogue())
+	_, session := newCaptureWorld(t, "autonomous-capture", proctest.WithAutonomousDialogue(), clientActor("autonomous-capture"))
 	serve := session.Start(t, "capture", nil)
 	serve = session.Report(t, serve.Instance, captureDraft())
 	proctest.RequireStep(t, serve, "playback")
@@ -73,7 +73,7 @@ func TestAutonomousDialogue_CaptureAsksForTheBodyInline(t *testing.T) {
 }
 
 func TestAutonomousDialogue_OverrideStaysTheUsers(t *testing.T) {
-	world, session := newCaptureWorld(t, "autonomous-override", proctest.WithAutonomousDialogue())
+	world, session := newCaptureWorld(t, "autonomous-override", proctest.WithAutonomousDialogue(), clientActor("autonomous-override"))
 	world.LLM.PreflightFindings = []proctest.PreflightFinding{{Severity: "high", Category: "test-block", Observation: "Review this finding."}}
 	serve := session.Start(t, "capture", nil)
 	session.Report(t, serve.Instance, captureDraft())
@@ -86,5 +86,8 @@ func TestAutonomousDialogue_OverrideStaysTheUsers(t *testing.T) {
 	world.SetDialogue("guided")
 	session.Refresh(t)
 	serve = session.Answer(t, serve.Instance, "reviseOrOverride", "override", nil, "override it, the finding does not apply")
+	// The agent confirmed the playback, so the person confirms it before the write.
+	proctest.RequireStep(t, serve, "playback")
+	serve = session.Answer(t, serve.Instance, "playback", "confirm", nil, "capture it")
 	proctest.RequireStep(t, serve, "verifySummary")
 }

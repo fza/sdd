@@ -24,7 +24,7 @@ func deepTargets(store *engine.Store) []string {
 			targets = append(targets, id)
 		}
 	}
-	return slices.Concat(targets, workflowStoreStrings(store, "supersedes"), workflowStoreStrings(store, "closes"))
+	return slices.Concat(targets, workflowStoreStrings(store, "supersedes"), workflowStoreStrings(store, "closes"), workflowStoreStrings(store, "approves"))
 }
 
 // rankingPlan is the deep reading placed with the scores it holds: the
