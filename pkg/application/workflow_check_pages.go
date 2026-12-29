@@ -36,17 +36,27 @@ type heldCheck struct {
 // fits budget: every marked line and as many lines in doubt and by title as
 // fit. The rest stay held for later pages, which the scores that arrive
 // meanwhile place; a judge that ran keeps scoring them in the background.
-// Only the lines served count as shown.
-func (w *WorkflowSession) firstPage(instance string, result GatherResult, budget int) (GatherResult, error) {
+// Only the lines served count as shown. A check without lines to hold stays
+// whole. fresh names the entries this call served in full: the text renders
+// again here, and they are held only since its first rendering.
+func (w *WorkflowSession) firstPage(instance string, result GatherResult, budget int, fresh map[string]bool) (GatherResult, error) {
 	parts := result.check
 	lines := parts.served.Lines
 	pool := slices.Concat(lines.Doubt, lines.Titles)
+	if len(pool) == 0 {
+		return result, nil
+	}
 	titles := map[string]bool{}
 	for _, line := range lines.Titles {
 		titles[line.Entry.ID] = true
 	}
 	render := func(n int) (string, error) {
 		served := *parts.served
+		if held := parts.served.Held; held != nil {
+			printed := map[string]bool{}
+			served.Held = func(id string) bool { return printed[id] || !fresh[id] && held(id) }
+			served.Served = func(id, _ string) { printed[id] = true }
+		}
 		served.Lines = model.Lines{Bearing: lines.Bearing, Judged: lines.Judged}
 		for _, line := range pool[:n] {
 			if titles[line.Entry.ID] {
@@ -79,6 +89,21 @@ func (w *WorkflowSession) firstPage(instance string, result GatherResult, budget
 	}
 	w.checks[instance] = held
 	return result, nil
+}
+
+// KeepChecks takes over the held lines of previous, the same session before
+// a replay, whose log does not carry them. An ended capture's lines go.
+func (w *WorkflowSession) KeepChecks(previous *WorkflowSession) {
+	for instance, held := range previous.checks {
+		inst, ok := w.session.Instance(instance)
+		if !ok || inst.Status != engine.StatusRunning {
+			continue
+		}
+		if w.checks == nil {
+			w.checks = map[string]*heldCheck{}
+		}
+		w.checks[instance] = held
+	}
 }
 
 // scoreHeld has the check's judge score its unscored held lines in the

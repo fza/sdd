@@ -50,8 +50,13 @@ func (w *WorkflowSession) Gather(ctx context.Context, identity RequestIdentity, 
 		return w.checkPage(ctx, request.Instance, request.Page, budget)
 	}
 	gather := GatherRequest{SyncMode: request.SyncMode, Draft: request.Draft, Topics: request.Topics, IDs: request.IDs, Query: strings.TrimSpace(request.Query), Terms: nonEmpty(request.Terms), Wait: request.Wait, Rejudge: request.Rejudge, unattended: w.session.DialogueMode.AgentAnswers()}
+	fresh := map[string]bool{}
 	if repeats := w.repeats(); repeats != nil {
-		gather.Held, gather.Served = repeats.Held, repeats.Served
+		gather.Held = repeats.Held
+		gather.Served = func(id, body string) {
+			fresh[id] = true
+			repeats.Served(id, body)
+		}
 	}
 	client, err := w.attachedClient(ctx)
 	if err != nil {
@@ -78,21 +83,21 @@ func (w *WorkflowSession) Gather(ctx context.Context, identity RequestIdentity, 
 		return GatherResult{}, err
 	}
 	if request.Instance == "" {
-		w.session.LogRead("gather", result.FullIDs, result.SummaryIDs)
+		read := withholdPaged(&result, request.Paged, budget)
+		w.session.LogRead("gather", read, result.SummaryIDs)
 		return result, w.session.SinkErr()
 	}
-	if gather.openOnly {
-		request.Paged = false
-	} else {
+	if !gather.openOnly {
 		delete(w.checks, request.Instance)
 	}
-	if request.Paged && result.check != nil && model.ServedChars(result.Text) > budget {
-		result, err = w.firstPage(request.Instance, result, budget)
+	if request.Paged && !gather.openOnly && result.check != nil && model.ServedChars(result.Text) > budget {
+		result, err = w.firstPage(request.Instance, result, budget, fresh)
 		if err != nil {
 			return GatherResult{}, err
 		}
 	}
-	err = w.session.Record(engine.Read{Tool: "gather", Instance: request.Instance, Full: result.FullIDs, Summary: result.SummaryIDs, Grounding: result.payload})
+	read := withholdPaged(&result, request.Paged, budget)
+	err = w.session.Record(engine.Read{Tool: "gather", Instance: request.Instance, Full: read, Summary: result.SummaryIDs, Grounding: result.payload})
 	if err != nil {
 		return GatherResult{}, err
 	}
@@ -100,6 +105,29 @@ func (w *WorkflowSession) Gather(ctx context.Context, identity RequestIdentity, 
 		return GatherResult{}, err
 	}
 	return result, nil
+}
+
+// withholdPaged returns the entries of a gather that count as read in full
+// with its result. Where the text runs past budget, the surface pages it and
+// none does: they move to Withheld, for CreditOpened.
+func withholdPaged(result *GatherResult, paged bool, budget int) []string {
+	if !paged || len(result.FullIDs) == 0 || model.ServedChars(result.Text) <= budget {
+		return result.FullIDs
+	}
+	result.Withheld, result.payload.Full = result.FullIDs, nil
+	return nil
+}
+
+// CreditOpened counts the entries a paged gather withheld as read in full,
+// once the surface served its last page. An empty instance credits the
+// session alone.
+func (w *WorkflowSession) CreditOpened(ctx context.Context, identity RequestIdentity, instance string, ids []string) error {
+	w.setOperation(ctx, identity)
+	if instance == "" {
+		w.session.LogRead("gather", ids, nil)
+		return w.session.SinkErr()
+	}
+	return w.session.Record(engine.Read{Tool: "gather", Instance: instance, Full: ids, Grounding: model.ReadPayload{Full: ids}})
 }
 
 // inCapture points gather at the capture inst with draft and returns the

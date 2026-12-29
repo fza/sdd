@@ -791,6 +791,7 @@ func (s *toolSet) attach(ctx context.Context, req *mcp.CallToolRequest, session,
 			return nil, err
 		}
 		workflow.CutRepeats()
+		workflow.KeepChecks(ss.root)
 		ss.root = workflow
 	}
 	ss.playbacks = nil
@@ -1454,8 +1455,8 @@ func (s *toolSet) gather(ctx context.Context, req *mcp.CallToolRequest, args Gat
 	}
 	defer ss.mu.Unlock()
 	instance := strings.TrimSpace(args.Instance)
-	if args.Page > 1 && instance == "" {
-		serve, err := heldPage(ss, "gather", args.Page)
+	if args.Page > 1 && (instance == "" || ss.awaitsGatherPage(instance)) {
+		serve, err := s.heldPageRead(ctx, req, ss, "gather", args.Page)
 		return nil, GatherResult{Serve: serve}, err
 	}
 	result, err := ss.root.Gather(ctx, s.requestIdentity(req), sdd.WorkflowGatherRequest{
@@ -1468,7 +1469,8 @@ func (s *toolSet) gather(ctx context.Context, req *mcp.CallToolRequest, args Gat
 	if err := ss.flushServed(ctx, s.requestIdentity(req)); err != nil {
 		return nil, GatherResult{}, err
 	}
-	return nil, GatherResult{Serve: pagedText(ctx, ss, "gather", result.Text)}, nil
+	serve, err := s.pagedGather(ctx, req, ss, instance, result)
+	return nil, GatherResult{Serve: serve}, err
 }
 
 func (s *toolSet) readValue(ctx context.Context, req *mcp.CallToolRequest, args ReadValueArgs) (*mcp.CallToolResult, ReadValueResult, error) {

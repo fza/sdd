@@ -563,7 +563,7 @@ func deepReadingServesWithinTheResultBound(t *testing.T, draft string) {
 	var serve mcpserver.ServeResult
 	call(t, cs, "start_procedure", map[string]any{"session": session, "canonical": "capture"}, &serve)
 	capture := serve.Instance
-	callRaw(t, cs, "gather", map[string]any{"session": session, "instance": capture, "ids": ids})
+	openForCapture(t, cs, session, capture, ids)
 	call(t, cs, "next", map[string]any{"session": session, "instance": capture, "report": map[string]any{
 		"body": draft, "entryKind": "gap", "layer": "tactical",
 		"refs":   []map[string]any{{"id": ids[0], "kind": "related", "desc": "the entry this gap sits beside"}},

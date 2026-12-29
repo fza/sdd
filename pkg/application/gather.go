@@ -130,8 +130,11 @@ type GatherResult struct {
 	Text       string
 	FullIDs    []string
 	SummaryIDs []string
-	payload    model.ReadPayload
-	check      *checkParts
+	// Withheld are the FullIDs of a text past the call's result bound, which
+	// count as read only through WorkflowSession.CreditOpened.
+	Withheld []string
+	payload  model.ReadPayload
+	check    *checkParts
 }
 
 // checkParts are what a capture's check builds its later pages from: the

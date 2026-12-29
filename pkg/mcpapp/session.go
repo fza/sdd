@@ -38,6 +38,8 @@ type shellSession struct {
 type pageRead struct {
 	full     []string
 	unserved map[int]bool
+	// instance is the capture a gather's pages belong to.
+	instance string
 }
 
 // repeats is the no-repeat rule over what the call holds.
