@@ -100,15 +100,16 @@ On a new project it asks for:
 4. your participant name, by default your git user name
 5. who makes the choices during a session: `guided`, you confirm each step, or `auto`, your agent decides
 6. which agents to set up: Claude Code, Codex, Antigravity, or any combination
-7. how carefully sdd checks a new entry before saving it, `prose` by default
+7. how carefully sdd checks a new entry before saving it, `prose` by default; for `deep`, also where the second agent runs
 
 It then writes these files and commits them as `sdd: init .sdd/ metadata directory`:
 
 | File | What it is |
 | --- | --- |
 | `.sdd/config.yaml` | Project settings, shared through git |
-| `.sdd/config.local.yaml` | Your participant name and dialogue mode, on this machine only |
+| `.sdd/config.local.yaml` | Your participant name, dialogue mode and verifier runner, on this machine only |
 | `.claude/skills/sdd/` or `.agents/skills/sdd/` | The `sdd` skill for your agent |
+| `.claude/agents/sdd_delegate.md` or `.codex/agents/sdd_delegate.toml` | The `sdd_delegate` subagent your agent launches a delegate as, with the `sdd` server's tools, read-only tools and the web only: web search and fetch in Claude Code, live web search in Codex |
 | `.mcp.json` and `.claude/settings.json` | Claude Code: starts the `sdd` server and allows its tools |
 | `.codex/config.toml` | Codex: starts the `sdd` server |
 | `.agents/plugins/sdd/` and `~/.gemini/antigravity-cli/settings.json` | Antigravity: starts the `sdd` server as a workspace plugin and allows its tools in Antigravity CLI |

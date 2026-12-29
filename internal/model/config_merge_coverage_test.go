@@ -74,8 +74,8 @@ func setDistinctive(t *testing.T, f reflect.Value) {
 			f.SetString(closed.AllowedValues()[0])
 			return
 		}
-		// A judge duration that is not one merges as unset too.
-		if f.Type() == reflect.TypeFor[model.JudgeDuration]() {
+		// A verify duration that is not one merges as unset too.
+		if f.Type() == reflect.TypeFor[model.VerifyDuration]() || f.Type() == reflect.TypeFor[model.JudgeDuration]() {
 			f.SetString("10m")
 			return
 		}

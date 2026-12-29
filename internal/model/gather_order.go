@@ -60,13 +60,6 @@ func OrderGatherCandidates(g *Graph, candidates []GatherCandidate, reads []Groun
 	return ordered
 }
 
-func rankLast(last bool) int {
-	if last {
-		return 1
-	}
-	return 0
-}
-
 // Unsearched returns the IDs of the candidates no search of reads found:
 // those whose place in the merged order their similarity to the draft sets.
 func Unsearched(candidates []GatherCandidate, reads []GroundingRead) []string {

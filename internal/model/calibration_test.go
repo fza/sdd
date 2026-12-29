@@ -2,10 +2,38 @@ package model_test
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/networkteam/sdd/internal/model"
 )
+
+func TestAuditSample_ShowsAStableShareBlind(t *testing.T) {
+	var setAside []string
+	for i := range 100 {
+		setAside = append(setAside, fmt.Sprintf("20260101-%06d-s-tac-aaa", i))
+	}
+	audit, kept := model.AuditSample(setAside, "seed")
+	if len(audit) != 3 || len(kept) != 97 {
+		t.Fatalf("%d audited, %d kept: a 3%% share should be shown blind", len(audit), len(kept))
+	}
+	repeat, _ := model.AuditSample(setAside, "seed")
+	if !slices.Equal(audit, repeat) {
+		t.Fatal("the same reading should audit the same entries on every gather")
+	}
+	for _, id := range audit {
+		if slices.Contains(kept, id) {
+			t.Fatalf("%s is both audited and kept", id)
+		}
+	}
+	few, _ := model.AuditSample(setAside[:5], "seed")
+	if len(few) != 1 {
+		t.Fatalf("%d audited of five: any set-aside list should yield at least one sample", len(few))
+	}
+	if none, _ := model.AuditSample(nil, "seed"); none != nil {
+		t.Fatal("nothing set aside should audit nothing")
+	}
+}
 
 func TestCalibration_ReportsPrecisionPerCode(t *testing.T) {
 	topicOnly, _ := model.VerdictReasonByte(model.VerdictTopicOnly)
@@ -96,6 +124,27 @@ func TestCalibration_CountsBothSourcesAndExcludesReplayOnRequest(t *testing.T) {
 	}
 	if got := model.Calibrate(ledger.Labels("j"), nil, "j"); got != both.Thresholds {
 		t.Fatalf("Calibrate over every label = %+v, want the report's thresholds", got)
+	}
+}
+
+func TestCalibration_CountsOpenedHiddenEntries(t *testing.T) {
+	var batch model.RelevanceBatch
+	add := func(i int, verdict model.ReaderVerdict) {
+		pair := model.NewRelevancePair(fmt.Sprintf("20260101-%06d-s-tac-can", i), "20260601-000000-d-tac-sub")
+		batch.Readers = append(batch.Readers, model.ReaderRecord{Pair: pair, Verdict: verdict})
+		batch.Scores = append(batch.Scores, model.ScoreRecord{Pair: pair, Score: model.FilterScore{Judge: "j", Score: 10}})
+	}
+	topicOnly, _ := model.VerdictReasonByte(model.VerdictTopicOnly)
+	for i := range 60 {
+		add(i, model.ReaderVerdict{Code: model.ReaderDismissed, Reason: topicOnly, Audit: true})
+	}
+	for i := range 5 {
+		add(100+i, model.ReaderVerdict{OpenedHidden: true})
+	}
+	add(200, model.ReaderVerdict{Code: model.ReaderReferenced, Audit: true})
+	report := model.NewRelevanceLedger(batch).Calibration("j", false, nil)
+	if report.OpenedHidden != 5 {
+		t.Fatalf("opened hidden = %d: each opening without a finding should count", report.OpenedHidden)
 	}
 }
 

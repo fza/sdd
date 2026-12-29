@@ -19,21 +19,22 @@ import (
 // source. Bytes this sdd cannot name (an unknown reason) keep their number,
 // so every record survives a round trip.
 type relevanceJSON struct {
-	Type      string   `json:"type"`
-	A         string   `json:"a,omitempty"`
-	B         string   `json:"b,omitempty"`
-	Code      string   `json:"code,omitempty"`
-	Reason    string   `json:"reason,omitempty"`
-	Audit     bool     `json:"audit,omitempty"`
-	Floor     bool     `json:"floor,omitempty"`
-	Source    string   `json:"source,omitempty"`
-	Flipped   bool     `json:"flipped,omitempty"`
-	Relations []string `json:"relations,omitempty"`
-	Judge     string   `json:"judge,omitempty"`
-	Direction string   `json:"direction,omitempty"`
-	Score     *uint8   `json:"score,omitempty"`
-	At        string   `json:"at,omitempty"`
-	SetAside  *uint8   `json:"set_aside,omitempty"`
+	Type         string   `json:"type"`
+	A            string   `json:"a,omitempty"`
+	B            string   `json:"b,omitempty"`
+	Code         string   `json:"code,omitempty"`
+	Reason       string   `json:"reason,omitempty"`
+	Audit        bool     `json:"audit,omitempty"`
+	Floor        bool     `json:"floor,omitempty"`
+	Source       string   `json:"source,omitempty"`
+	OpenedHidden bool     `json:"opened_hidden,omitempty"`
+	Flipped      bool     `json:"flipped,omitempty"`
+	Relations    []string `json:"relations,omitempty"`
+	Judge        string   `json:"judge,omitempty"`
+	Direction    string   `json:"direction,omitempty"`
+	Score        *uint8   `json:"score,omitempty"`
+	At           string   `json:"at,omitempty"`
+	SetAside     *uint8   `json:"set_aside,omitempty"`
 }
 
 var relationNames = []struct {
@@ -58,7 +59,7 @@ func ExportRelevanceJSON(ctx context.Context, store RelevanceStore, w io.Writer)
 	encoder.SetEscapeHTML(false)
 	for _, record := range batch.Readers {
 		line := relevanceJSON{Type: "reader", A: record.Pair.A, B: record.Pair.B, Code: record.Verdict.Code.String(),
-			Reason: model.VerdictReasonCode(record.Verdict.Reason), Audit: record.Verdict.Audit, Floor: record.Verdict.Floor, Flipped: record.Verdict.Flipped}
+			Reason: model.VerdictReasonCode(record.Verdict.Reason), Audit: record.Verdict.Audit, Floor: record.Verdict.Floor, OpenedHidden: record.Verdict.OpenedHidden, Flipped: record.Verdict.Flipped}
 		if record.Verdict.Source != model.SourceLive {
 			line.Source = record.Verdict.Source.String()
 		}
@@ -158,7 +159,7 @@ func addRelevanceJSON(batch *model.RelevanceBatch, record relevanceJSON) error {
 			}
 			relations |= bit
 		}
-		batch.Readers = append(batch.Readers, model.ReaderRecord{Pair: p, Verdict: model.ReaderVerdict{Code: code, Reason: reason, Audit: record.Audit, Floor: record.Floor, Relations: relations, Source: source, Flipped: record.Flipped}})
+		batch.Readers = append(batch.Readers, model.ReaderRecord{Pair: p, Verdict: model.ReaderVerdict{Code: code, Reason: reason, Audit: record.Audit, Floor: record.Floor, Relations: relations, Source: source, OpenedHidden: record.OpenedHidden, Flipped: record.Flipped}})
 	case "score":
 		p, err := pair()
 		if err != nil {

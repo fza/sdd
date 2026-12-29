@@ -13,6 +13,7 @@ import (
 	"github.com/networkteam/sdd/internal/model"
 	"github.com/networkteam/sdd/internal/proctest"
 	"github.com/networkteam/sdd/internal/relevance"
+	test "github.com/networkteam/sdd/internal/testsupport"
 	sdd "github.com/networkteam/sdd/pkg/application"
 	"github.com/networkteam/sdd/pkg/llm"
 	"github.com/networkteam/sdd/pkg/local"
@@ -140,8 +141,21 @@ func TestCaptureDismissals_PublishFlipsAPairTheEntryJoins(t *testing.T) {
 	}
 }
 
-// The prose verifier's reading marks an entry the drafter was shown and left
+// The deep verifier's reading marks an entry the drafter was shown and left
 // unanswered as implicitly dismissed.
+func TestCaptureDismissals_DeepReadingMarksImplicitDismissals(t *testing.T) {
+	world, session := newDeepWorld(t, "dismissals-deep", sdd.VerifierPolicy{})
+	x := startDeep(t, world, session, captureDraft())
+	reading := verifierReading(t, x)
+	if line := readingLine(reading, captureRef2ID); !strings.Contains(line, "A signal no fixture session has read in full.") || !strings.Contains(line, "drafter: shown, left unanswered") {
+		t.Fatalf("the entry left unanswered should be a line naming what the drafter did, got %q:\n%s", line, reading)
+	}
+	if !strings.Contains(reading, "was shown it and left it unanswered") {
+		t.Fatalf("the verifier's instructions should describe the implicit role:\n%s", reading)
+	}
+}
+
+// The prose verifier's reading marks the same entries.
 func TestCaptureDismissals_LightReadingMarksImplicitDismissals(t *testing.T) {
 	world, session := newLightWorld(t, "dismissals-light")
 	serve := session.Start(t, "capture", nil)
@@ -168,5 +182,30 @@ func TestCaptureDismissals_AssembleOwesAVerdictOnlyForMarkedLines(t *testing.T) 
 	}
 	if strings.Contains(instructions, "every entry shown ends") {
 		t.Fatalf("the assemble step should not ask a state of every entry shown:\n%s", serve.Instructions)
+	}
+}
+
+// The deep reading names on each line an entry the drafter was shown and
+// left unanswered, the audit samples of the set-aside entries among them.
+func TestCaptureDismissals_DeepLaneMarksImplicitDismissals(t *testing.T) {
+	scorer := &test.ScriptedScorer{Scores: map[string]float64{laneRelevant: 0.9}}
+	world, session := newDeepWorld(t, "dismissals-deep-lane", sdd.VerifierPolicy{}, proctest.WithEntries(laneEntries()...),
+		proctest.WithRelevance(laneLedger(t, true)), proctest.WithPrefilter(sdd.Prefilter{Scorer: scorer, Judge: laneJudge}))
+	x := startDeep(t, world, session, captureDraft())
+	reading := verifierReading(t, x)
+	var marked int
+	for i := range 40 {
+		id := fmt.Sprintf("20260603-1200%02d-d-tac-l%02d", i, i)
+		line := readingLine(reading, id)
+		if line == "" {
+			continue
+		}
+		if !strings.Contains(line, "Low directive ") || !strings.HasSuffix(line, "drafter: shown, left unanswered") {
+			t.Fatalf("a lane entry shown and left unanswered should say so on its line, got %q:\n%s", line, reading)
+		}
+		marked++
+	}
+	if marked == 0 {
+		t.Fatalf("the lines should hold entries shown and left unanswered:\n%s", reading)
 	}
 }

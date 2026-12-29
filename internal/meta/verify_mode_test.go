@@ -25,9 +25,9 @@ func TestVerifyModeLayers(t *testing.T) {
 		{name: "unset resolves to prose", enforce: true, verifier: model.VerifierProse},
 		{name: "local below the default is ignored", local: "verify:\n  mode: grounding\n", enforce: true, verifier: model.VerifierProse},
 		{name: "global grounding", global: model.VerifyGrounding, enforce: true, verifier: model.VerifierOff},
-		{name: "committed wins over global", global: model.VerifyProse, committed: "verify:\n  mode: off\n", verifier: model.VerifierOff},
+		{name: "committed wins over global", global: model.VerifyDeep, committed: "verify:\n  mode: off\n", verifier: model.VerifierOff},
 		{name: "local may raise it", committed: "verify:\n  mode: off\n", local: "verify:\n  mode: grounding\n", enforce: true, verifier: model.VerifierOff},
-		{name: "local prose over committed grounding", committed: "verify:\n  mode: grounding\n", local: "verify:\n  mode: prose\n", enforce: true, verifier: model.VerifierProse},
+		{name: "local deep over committed prose", committed: "verify:\n  mode: prose\n", local: "verify:\n  mode: deep\n", enforce: true, verifier: model.VerifierDeep},
 		{name: "local off under global grounding is ignored", global: model.VerifyGrounding, local: "verify:\n  mode: off\n", enforce: true, verifier: model.VerifierOff},
 		{name: "local grounding under committed prose is ignored", committed: "verify:\n  mode: prose\n", local: "verify:\n  mode: grounding\n", enforce: true, verifier: model.VerifierProse},
 	}

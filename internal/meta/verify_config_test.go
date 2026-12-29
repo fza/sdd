@@ -16,13 +16,13 @@ func TestResolveConfig_AnUnknownVerifyModeLeavesTheLayerBelow(t *testing.T) {
 		t.Fatal(err)
 	}
 	var global model.BaseConfig
-	global.Verify.Mode = model.VerifyGrounding
+	global.Verify.Mode = model.VerifyDeep
 	for _, tc := range []struct {
 		name   string
 		global model.BaseConfig
 		want   model.VerifyMode
 	}{
-		{"under a global mode", global, model.VerifyGrounding},
+		{"under a global mode", global, model.VerifyDeep},
 		{"alone", model.BaseConfig{}, model.DefaultVerifyMode},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -41,11 +41,11 @@ func TestResolveConfig_AnUnknownVerifyModeLeavesTheLayerBelow(t *testing.T) {
 // fail every read: the read resolves the committed one.
 func TestResolveConfig_IgnoresALocalLoweringTheVerifier(t *testing.T) {
 	sddDir := t.TempDir()
-	err := os.WriteFile(filepath.Join(sddDir, "config.yaml"), []byte("verify:\n  mode: prose\n"), 0o644)
+	err := os.WriteFile(filepath.Join(sddDir, "config.yaml"), []byte("verify:\n  mode: deep\n"), 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = os.WriteFile(filepath.Join(sddDir, "config.local.yaml"), []byte("verify:\n  mode: grounding\n"), 0o644)
+	err = os.WriteFile(filepath.Join(sddDir, "config.local.yaml"), []byte("verify:\n  mode: prose\n"), 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestResolveConfig_IgnoresALocalLoweringTheVerifier(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a local layer lowering the mode should not fail the read: %v", err)
 	}
-	if got := cfg.Verify.ResolvedMode(); got != model.VerifyProse {
+	if got := cfg.Verify.ResolvedMode(); got != model.VerifyDeep {
 		t.Fatalf("the committed mode should resolve, got %q", got)
 	}
 }

@@ -61,6 +61,9 @@ const (
 	// DetectRescue: the finished entry references an entry a rule hid in
 	// its own check.
 	DetectRescue MissDetector = "rescue"
+	// DetectVerifier: a finding of the deep verifier rests on an entry the
+	// drafter's check hid.
+	DetectVerifier MissDetector = "verifier"
 	// DetectScan: the scan after writing found a hidden entry that
 	// duplicates or contradicts the written one.
 	DetectScan MissDetector = "scan"
@@ -281,10 +284,11 @@ func DetectionRate(checks []ReplayCheck) (rate float64, planted int) {
 }
 
 // CaptureEvidence is what a published capture shows of the entries it
-// needed: those it answers (refs, supersedes, closes) and the person's own
-// words relayed during it.
+// needed: those it answers (refs, supersedes, closes), the findings of its
+// deep verifier, and the person's own words relayed during it.
 type CaptureEvidence struct {
 	Answered []string
+	Findings []DeepFinding
 	Words    []string
 }
 
@@ -292,14 +296,19 @@ type CaptureEvidence struct {
 // judge whose scores its reading holds: the tally of its check, the margins
 // of the entries it answers above the threshold's cut, and a miss for each
 // entry a rule hid in its check that the capture still needed, recorded by
-// the first detector that saw it: rescue for an entry it answers, person for
-// one the person's words name by full or short ID.
+// the first detector that saw it: rescue for an entry it answers, verifier
+// for one a finding rests on, person for one the person's words name by
+// full or short ID.
 func CaptureProofs(entryID string, reading *Reading, evidence CaptureEvidence, at time.Time) ProofRecords {
 	var records ProofRecords
 	if reading == nil {
 		return records
 	}
 	answered := evidence.Answered
+	var basis []string
+	for _, finding := range evidence.Findings {
+		basis = append(basis, finding.Basis...)
+	}
 	named := NamedEntries(evidence.Words)
 	for _, judge := range slices.Sorted(maps.Keys(reading.scores)) {
 		held := reading.scores[judge]
@@ -317,6 +326,8 @@ func CaptureProofs(entryID string, reading *Reading, evidence CaptureEvidence, a
 				switch {
 				case slices.Contains(answered, id):
 					detector = DetectRescue
+				case slices.Contains(basis, id):
+					detector = DetectVerifier
 				case named[id] || named[ShortID(id)]:
 					detector = DetectPerson
 				}

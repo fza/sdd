@@ -241,6 +241,9 @@ func TestFramingServesHeldEntriesInFull(t *testing.T) {
 	if !strings.Contains(framing, "## Working principles") || strings.Contains(framing, "(served in full above") {
 		t.Fatalf("the framing should serve the held principles in full:\n%s", framing)
 	}
+	if got := workflow.TakeStepFullIDs(); len(got) != 0 {
+		t.Fatalf("framing lanes should hand on nothing as step serves, got %v", got)
+	}
 }
 
 // mixedViewProcedure injects a view of the repeat target's body beside a gap

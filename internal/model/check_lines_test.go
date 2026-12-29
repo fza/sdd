@@ -178,20 +178,51 @@ func TestPlaceLines_LimitsTheEntriesInDoubtOnEveryPath(t *testing.T) {
 	}
 }
 
-// A caller's mark makes a line likely bearing whatever the score; a hop keeps its flag on every class.
+// A caller's mark makes a line likely bearing with its reason, whatever the
+// score; a hop keeps its flag on every class.
 func TestPlaceLines_KeepsTheCallersMarksAndHops(t *testing.T) {
 	placed := model.PlaceLines(model.LineInput{
 		Candidates: lineCandidates("closer", "hop", "other"),
 		Scores:     map[string]uint8{"closer": 3, "hop": 40},
 		Thresholds: model.RelevanceThresholds{Valid: true, SetAside: 0.1, Relevant: 0.9},
-		Marked:     map[string]bool{"closer": true},
+		Marked:     map[string]string{"closer": "closes a target"},
 		Hops:       map[string]bool{"hop": true},
 	})
-	if len(placed.Bearing) != 1 || !placed.Bearing[0].Marked || placed.Bearing[0].Entry.ID != "closer" {
-		t.Fatalf("bearing %v: a marked candidate should be likely bearing despite a low score", lineIDs(placed.Bearing))
+	if len(placed.Bearing) != 1 || placed.Bearing[0].Reason != "closes a target" {
+		t.Fatalf("bearing %v: a marked candidate should be likely bearing with its reason despite a low score", lineIDs(placed.Bearing))
 	}
 	if !placed.Doubt[0].Hop || placed.Doubt[0].Entry.ID != "hop" {
 		t.Fatalf("doubt %v: the hop should stay in doubt with its flag", lineIDs(placed.Doubt))
+	}
+}
+
+// A seed draws a blind sample of the set-aside entries into the lines in
+// doubt, unscored, and out of the set-aside groups.
+func TestPlaceLines_ShowsTheAuditSampleBlind(t *testing.T) {
+	var ids []string
+	scores := map[string]uint8{}
+	for i := range 40 {
+		id := fmt.Sprintf("low%02d", i)
+		ids = append(ids, id)
+		scores[id] = 1
+	}
+	ids = append(ids, "mid")
+	scores["mid"] = 120
+	placed := model.PlaceLines(model.LineInput{Candidates: lineCandidates(ids...), Scores: scores, Thresholds: model.RelevanceThresholds{Valid: true, SetAside: 0.1, Relevant: 0.9}, Seed: "seed"})
+	if len(placed.Audit) == 0 {
+		t.Fatal("no audit sample: a seed should draw one from the set-aside entries")
+	}
+	for _, id := range placed.Audit {
+		if slices.Contains(setAsideIDs(placed.SetAside, model.SetAsideFiltered), id) {
+			t.Fatalf("%s: an audit sample should leave the set-aside group", id)
+		}
+		at := slices.Index(lineIDs(placed.Doubt), id)
+		if at < 0 || !placed.Doubt[at].Blind || placed.Doubt[at].Score != nil {
+			t.Fatalf("%s: an audit sample should show blind and unscored among the lines in doubt", id)
+		}
+	}
+	if len(placed.Audit)+len(setAsideIDs(placed.SetAside, model.SetAsideFiltered)) != 40 {
+		t.Fatal("the audit sample and the set-aside group should together hold every low score")
 	}
 }
 

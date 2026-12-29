@@ -125,12 +125,12 @@ func writeMarkedLine(w io.Writer, g *model.Graph, line model.Line, repeats *Repe
 		fmt.Fprintf(w, "%s  %s\n", LineMarks(line), pointer)
 		return
 	}
-	fmt.Fprint(w, MarkedLine(g, line))
+	fmt.Fprint(w, MarkedLine(g, line, ""))
 }
 
 // MarkedLine renders one line of a reading: its marks, ID, status and first
-// summary sentence, then a newer refinement.
-func MarkedLine(g *model.Graph, line model.Line) string {
+// summary sentence, a newer refinement and the note after a dash.
+func MarkedLine(g *model.Graph, line model.Line, note string) string {
 	e := line.Entry
 	var b strings.Builder
 	b.WriteString(LineMarks(line) + "  " + e.ID)
@@ -140,6 +140,9 @@ func MarkedLine(g *model.Graph, line model.Line) string {
 	b.WriteString("  " + e.FirstSummarySentence())
 	if refiner := model.NewerRefiner(g, e.ID); refiner != "" {
 		fmt.Fprintf(&b, " → refined by %s (newer)", refiner)
+	}
+	if note != "" {
+		b.WriteString(" — " + note)
 	}
 	b.WriteString("\n")
 	return b.String()

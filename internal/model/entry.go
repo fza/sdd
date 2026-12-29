@@ -22,24 +22,10 @@ const (
 // it is written with low confidence.
 const GroundingSkipped = "skipped"
 
-// VerificationSkipped marks an entry written without a verifier's verdict:
-// the user skipped a pre-flight the model did not judge.
+// VerificationSkipped marks an entry written without a verifier's
+// verdict: the user skipped the deep verifier or a pre-flight answer cut at
+// the token cap.
 const VerificationSkipped = "skipped"
-
-// VerificationSkipFailure is the cause of a verifier skip after the model
-// did not judge the draft.
-const VerificationSkipFailure = "failure"
-
-// MarkVerificationSkipped marks e as written without a verifier's verdict,
-// with low confidence.
-func MarkVerificationSkipped(e *Entry, cause string) error {
-	if cause != VerificationSkipFailure {
-		return fmt.Errorf("verification skip %q is not failure", cause)
-	}
-	e.Confidence = "low"
-	e.Verification = VerificationSkipped
-	return nil
-}
 
 type Layer string
 
@@ -492,6 +478,7 @@ type frontmatter struct {
 	Steps        yaml.Node         `yaml:"steps,omitempty"`
 	Framing      yaml.Node         `yaml:"framing,omitempty"`
 	ServeBudget  int               `yaml:"serveBudget,omitempty"`
+	Rounds       int               `yaml:"rounds,omitempty"`
 	Preflight    string            `yaml:"preflight,omitempty"`
 	Grounding    string            `yaml:"grounding,omitempty"`
 	Verification string            `yaml:"verification,omitempty"`
@@ -631,7 +618,7 @@ func ParseEntry(filename, content string) (*Entry, error) {
 	// matching how unknown frontmatter keys behave. A spec that does not
 	// decode leaves ProcedureSpec nil and is reported as a warning.
 	if e.IsProcedure() && (!fm.Params.IsZero() || !fm.State.IsZero() || !fm.Steps.IsZero() || !fm.Framing.IsZero()) {
-		spec, err := decodeProcedureSpec(&fm.Params, &fm.State, &fm.Steps, &fm.Framing, fm.ServeBudget)
+		spec, err := decodeProcedureSpec(&fm.Params, &fm.State, &fm.Steps, &fm.Framing, fm.ServeBudget, fm.Rounds)
 		if err != nil {
 			e.Warnings = append(e.Warnings, Warning{Field: ProcedureSpecWarningField, Message: err.Error()})
 		} else {
@@ -888,6 +875,7 @@ func FormatFrontmatter(e *Entry) string {
 			_ = fm.Framing.Encode(spec.Framing)
 		}
 		fm.ServeBudget = spec.ServeBudget
+		fm.Rounds = spec.Rounds
 	}
 
 	data, _ := yaml.Marshal(&fm)

@@ -61,6 +61,9 @@ type Context struct {
 	// Cap is the effective bound on the running inject's result: the spec's
 	// declaration over the query's registered default.
 	Cap serveview.Cap
+	// Arrived lists the fields the current await gate holds a delivery for
+	// that it has not consumed yet.
+	Arrived []string
 	// Commit writes engine fields holding an effect the running operation
 	// committed outside the session and logs them at once, so a later failure
 	// of the same command keeps them; set only for a command recording a

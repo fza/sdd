@@ -34,7 +34,7 @@ Use it when you notice something or settle something: "The export drops rows wit
 - The agent searches the graph and drafts one entry: its [kind](/sdd/reference/entry-kinds/), its text, and links to the entries it builds on. Under [`verify.mode`](/sdd/reference/configuration/#verify) `grounding` and above, the default included, sdd holds the draft until the agent read the related entries through `gather` and either linked or set aside, with a reason, each entry sdd marked as likely bearing on the draft. A draft links only entries the session served in full: through `show`, `gather` or a `view` printing bodies; a `view` cut for size counts none of its bodies.
 - The agent plays back the exact entry. You confirm it, ask for changes, or drop it.
 - Once you confirm, a separate model reads the draft as a stranger would and points out what is unclear. A revision is played back to you again.
-- A pre-flight check compares the entry with the graph: under `prose` with everything the reading found. A serious finding stops the write until you revise the entry or override the check. Only you can override.
+- A pre-flight check compares the entry with the graph: under `prose` with everything the reading found, under `deep` through a verifier agent that checks claims at their source. A serious finding stops the write until you revise the entry or override the check. Only you can override.
 - sdd writes the entry with a generated one-line summary and commits it. The agent checks the summary against the entry.
 
 A pre-flight answer that was cut short, or a call past `llm.timeout`, judges nothing, and the capture puts it to you:

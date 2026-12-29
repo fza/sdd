@@ -92,19 +92,20 @@ func TestDecode_ReadsASegmentWithoutSourceBitsAsLive(t *testing.T) {
 		t.Fatalf("decoded\n%+v\nwant every record unchanged and every reader live\n%+v", got, sampleBatch())
 	}
 	if !bytes.Equal(relevance.Encode(got), test.SegmentAuditOnly) {
-		t.Fatal("a live batch should encode with no source bit set")
+		t.Fatal("a live batch should encode with no source or opening bit set")
 	}
 }
 
-func TestEncodeDecode_KeepsTheReplaySource(t *testing.T) {
+func TestEncodeDecode_KeepsTheReplaySourceAndTheOpeningFlag(t *testing.T) {
 	batch := sampleBatch()
 	batch.Readers[1].Verdict.Source = model.SourceReplay
+	batch.Readers[0].Verdict.OpenedHidden = true
 	got, err := relevance.Decode(relevance.Encode(batch))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Readers[0].Verdict.Source != model.SourceLive || got.Readers[1].Verdict.Source != model.SourceReplay || !got.Readers[0].Verdict.Audit {
-		t.Fatalf("readers %+v should keep each source beside the audit bit", got.Readers)
+	if got.Readers[0].Verdict.Source != model.SourceLive || got.Readers[1].Verdict.Source != model.SourceReplay || !got.Readers[0].Verdict.Audit || !got.Readers[0].Verdict.OpenedHidden || got.Readers[1].Verdict.OpenedHidden {
+		t.Fatalf("readers %+v should keep each source and opening flag beside the audit bit", got.Readers)
 	}
 }
 

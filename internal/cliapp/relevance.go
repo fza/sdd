@@ -49,25 +49,28 @@ func projectPrefilter(cfg *model.PerRepoConfig, sink pkgllm.StatsSink, sizes pkg
 	return appPrefilter(prefilter), nil
 }
 
-// projectRanking composes the Claude host's ranking judge while
-// verify.prefilter is on and llm_prefilter is unset
-// (model.BaseConfig.ClaudeHostRanking), and whether its claude CLI is on
-// PATH. Its calls are recorded into sink.
+// projectRanking composes the ranking both readings share: the Claude host's
+// judge while verify.prefilter is on and llm_prefilter is unset
+// (model.BaseConfig.ClaudeHostRanking), whether its claude CLI is on PATH,
+// and verify.ranking_timeout. Its calls are recorded into sink.
 func projectRanking(cfg *model.PerRepoConfig, sink pkgllm.StatsSink, sizes pkgrelevance.BatchSizes) (sdd.Ranking, error) {
 	var base model.BaseConfig
 	if cfg != nil {
 		base = cfg.BaseConfig
 	}
+	ranking := sdd.Ranking{Timeout: base.Verify.ResolvedRankingTimeout()}
 	host, ok := base.ClaudeHostRanking()
 	if !base.Verify.GroundingPolicy().Prefilter || !ok {
-		return sdd.Ranking{}, nil
+		return ranking, nil
 	}
 	judge, err := factory.NewPrefilter(host, sink, sizes)
 	if err != nil {
 		return sdd.Ranking{}, err
 	}
+	ranking.ClaudeHost = appPrefilter(judge)
 	_, err = exec.LookPath("claude")
-	return sdd.Ranking{ClaudeHost: appPrefilter(judge), ClaudeCLI: err == nil}, nil
+	ranking.ClaudeCLI = err == nil
+	return ranking, nil
 }
 
 // appPrefilter is a composed judge as the application takes it; a judge

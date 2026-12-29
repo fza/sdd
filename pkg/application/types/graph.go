@@ -46,7 +46,7 @@ type GraphEntry struct {
 	// Procedure is set on procedure entries.
 	Procedure *ProcedureSpec
 	// Grounding and Verification record a skipped grounding reading and a
-	// skipped verification.
+	// skipped deep verification.
 	Grounding    string
 	Verification string
 	// Approves lists the agent-decided entries this approval vouches for.

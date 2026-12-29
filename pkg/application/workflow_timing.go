@@ -91,19 +91,8 @@ func guideRan(store *engine.Store) bool {
 	return ok && value != nil
 }
 
-// verifierPolicy is the verifier policy of the draft's kind in the capture's
-// project.
-func (w *WorkflowSession) verifierPolicy(instance string, store *engine.Store) (model.VerifierPolicy, error) {
-	runtime, err := w.targetRuntime(w.instanceProject(instance), AccessRead)
-	if err != nil {
-		return model.VerifierPolicy{}, err
-	}
-	kind, _ := workflowStoreString(store, "entryKind")
-	return runtime.verifierFor(kind), nil
-}
-
 func (w *WorkflowSession) verifierMode(ctx *engine.Context) (model.VerifierMode, error) {
-	policy, err := w.verifierPolicy(ctx.Instance, ctx.Store)
+	policy, _, err := w.deepPolicy(ctx.Instance, ctx.Store)
 	return policy.Mode, err
 }
 
@@ -115,7 +104,7 @@ func (w *WorkflowSession) registerWorkflowTiming(registry *engine.Registry) erro
 			Selector: true,
 		},
 		{
-			Doc: engine.FuncDoc{Name: "verifierOn", Doc: "The capture's project sets verify.mode prose, so pre-flight is the prose verifier over the grounding reading."},
+			Doc: engine.FuncDoc{Name: "verifierOn", Doc: "The capture's project sets verify.mode prose or deep, so pre-flight is the prose verifier over the grounding reading."},
 			Fn: func(ctx *engine.Context) (bool, error) {
 				mode, err := w.verifierMode(ctx)
 				return mode != model.VerifierOff, err

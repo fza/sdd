@@ -44,6 +44,13 @@ type ApplicationOptions struct {
 	// EntrySuffix supplies the random part of a new entry ID; nil draws it
 	// from the system's randomness (d-cpt-t8i).
 	EntrySuffix func(length int) (string, error)
+	// DelegateLauncher, when set, makes sdd itself launch and resume the agent
+	// driving each delegate child session; nil leaves the launch to the harness
+	// the dispatch handoff instructs.
+	DelegateLauncher DelegateLauncher
+	// RoundProcesses runs the rounds sdd launches, and checks and stops them
+	// later; a DelegateLauncher needs it.
+	RoundProcesses RoundProcesses
 }
 
 // Application resolves current access and dispatches protocol-neutral SDD
@@ -57,6 +64,10 @@ type Application struct {
 	clock         Clock
 	prepareSearch func(context.Context, SearchTarget) error
 	entrySuffix   func(length int) (string, error)
+	launcher      DelegateLauncher
+	processes     RoundProcesses
+	rankings      RankingStore
+	background    background
 	liveChecks    liveChecks
 }
 
@@ -70,6 +81,9 @@ func NewApplication(options ApplicationOptions) (*Application, error) {
 	if options.StagedBlobs == nil {
 		return nil, fmt.Errorf("sdd: StagedBlobStore is required")
 	}
+	if options.DelegateLauncher != nil && options.RoundProcesses == nil {
+		return nil, fmt.Errorf("sdd: a DelegateLauncher needs RoundProcesses to run the rounds it launches")
+	}
 	clock := options.Clock
 	if clock == nil {
 		clock = ClockFunc(time.Now)
@@ -78,13 +92,22 @@ func NewApplication(options ApplicationOptions) (*Application, error) {
 	if suffix == nil {
 		suffix = model.RandomSuffix
 	}
+	blobs := options.StagedBlobs
+	rankings, ok := blobs.(RankingStore)
+	if !ok {
+		memory := &memoryRankings{StagedBlobStore: blobs}
+		blobs, rankings = memory, memory
+	}
 	return &Application{
 		access:        options.Access,
 		sessions:      legacyEndStore{options.Sessions},
-		blobs:         options.StagedBlobs,
+		blobs:         blobs,
+		rankings:      rankings,
 		clock:         clock,
 		prepareSearch: options.PrepareSearch,
 		entrySuffix:   suffix,
+		launcher:      options.DelegateLauncher,
+		processes:     options.RoundProcesses,
 	}, nil
 }
 

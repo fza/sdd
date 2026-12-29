@@ -37,14 +37,14 @@ func TestCaptureKinds_AKindAtTheModeGetsNoKindFitCheck(t *testing.T) {
 	}
 }
 
-func TestCaptureKinds_AKindAboveTheModeGetsTheProseVerifier(t *testing.T) {
-	policy := sdd.VerifierPolicy{Mode: "off", Kinds: map[string]string{"gap": "prose"}}
-	world, session := newCaptureWorld(t, "kinds-above", proctest.WithGroundingEnforced(), proctest.WithVerifier(policy, 0))
+func TestCaptureKinds_AKindBelowDeepSkipsTheDeepExchange(t *testing.T) {
+	policy := sdd.VerifierPolicy{Mode: "deep", Kinds: map[string]string{"gap": "prose"}, StricterKinds: map[string][]string{"gap": {"directive"}}}
+	world, session := newCaptureWorld(t, "kinds-below-deep", proctest.WithGroundingEnforced(), proctest.WithVerifier(policy, 0))
 	_, serve := confirmedLightCapture(t, session)
 	proctest.RequireStep(t, serve, "verifySummary")
 	prompt := world.LLM.Prompts(llm.PurposePreflight)[0].UserPrompt
-	if !strings.Contains(prompt, "## Reading") || strings.Contains(prompt, "## Kind fit") {
-		t.Fatalf("a gap checked at prose above verify.mode should get the prose verifier without the kind-fit check:\n%s", prompt)
+	if !strings.Contains(prompt, "## Reading") || !strings.Contains(prompt, "## Kind fit") {
+		t.Fatalf("a gap checked at prose under deep should get the prose verifier with the kind-fit check:\n%s", prompt)
 	}
 }
 

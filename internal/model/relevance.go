@@ -186,16 +186,19 @@ func ParseReaderSource(s string) (ReaderSource, error) {
 // ReaderVerdict is a reader's record of one pair: the lattice code, the
 // reason byte of a set-aside, whether the candidate was an audit sample of
 // the prefilter's set-asides, and one the far floor had set aside (Floor),
-// the strain relation bits, the source, and whether a later entry flipped an
+// the strain relation bits, the source, whether the deep verifier opened
+// the entry its reading hid without a finding resting on it (OpenedHidden,
+// counted apart from every label), and whether a later entry flipped an
 // implicit dismissal to bearing (Flipped).
 type ReaderVerdict struct {
-	Code      ReaderCode
-	Reason    uint8
-	Audit     bool
-	Floor     bool
-	Relations uint8
-	Source    ReaderSource
-	Flipped   bool
+	Code         ReaderCode
+	Reason       uint8
+	Audit        bool
+	Floor        bool
+	Relations    uint8
+	Source       ReaderSource
+	OpenedHidden bool
+	Flipped      bool
 }
 
 // Join merges two records of one pair. The code is the higher ranked, the
@@ -205,7 +208,7 @@ type ReaderVerdict struct {
 func (v ReaderVerdict) Join(o ReaderVerdict) ReaderVerdict {
 	out := ReaderVerdict{
 		Audit: v.Audit || o.Audit, Floor: v.Floor || o.Floor, Relations: v.Relations | o.Relations, Source: min(v.Source, o.Source),
-		Flipped: v.Flipped || o.Flipped,
+		OpenedHidden: v.OpenedHidden || o.OpenedHidden, Flipped: v.Flipped || o.Flipped,
 	}
 	switch {
 	case v.Code.rank() > o.Code.rank():

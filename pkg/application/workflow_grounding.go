@@ -241,10 +241,11 @@ func contextGraph(ctx *engine.Context) func() (*model.Graph, error) {
 	return func() (*model.Graph, error) { return ctx.Graph, nil }
 }
 
-// storeCaptureRelevance writes the reader records of the capture, keyed to the
-// entry it published, and the flips of the implicit dismissals its references
-// join, into the project's relevance ledger, and the tally and misses of its
-// check into the proof records (model.CaptureProofs).
+// storeCaptureRelevance writes the reader records of the capture and of its
+// deep verifier's findings, keyed to the entry it published, and the flips
+// of the implicit dismissals its references join, into the project's
+// relevance ledger, and the tally and misses of its check into the proof
+// records (model.CaptureProofs).
 func (w *WorkflowSession) storeCaptureRelevance(ctx *engine.Context, project ProjectID, entryID string) error {
 	runtime, err := w.targetRuntime(project, AccessWrite)
 	if err != nil {
@@ -267,9 +268,33 @@ func (w *WorkflowSession) storeCaptureRelevance(ctx *engine.Context, project Pro
 	if err != nil {
 		return err
 	}
+	findings, err := storeDeep[model.DeepFinding](ctx.Store, fieldDeepFindings)
+	if err != nil {
+		return err
+	}
+	batch.Readers = append(batch.Readers, model.VerifierRelevance(entryID, ctx.Reading, findings, w.openedHidden(ctx))...)
 	if err := runtime.appendRelevance(w.ctx, batch); err != nil {
 		return err
 	}
-	evidence := model.CaptureEvidence{Answered: answered, Words: w.session.UserWords(ctx.Instance)}
+	evidence := model.CaptureEvidence{Answered: answered, Findings: findings, Words: w.session.UserWords(ctx.Instance)}
 	return runtime.appendProofs(w.ctx, model.CaptureProofs(entryID, ctx.Reading, evidence, w.app.clock.Now()))
+}
+
+// openedHidden returns the entries a verifier reading of the capture served
+// as one line that a verify delegate read in full, as its deliveries
+// reported: an ended delegate's openings count too.
+func (w *WorkflowSession) openedHidden(ctx *engine.Context) []string {
+	hidden := workflowStoreStrings(ctx.Store, fieldDeepHidden)
+	var opened []string
+	for _, fork := range w.session.Forks(ctx.Instance) {
+		if fork.Procedure != verifyProcedure {
+			continue
+		}
+		for _, id := range hidden {
+			if slices.Contains(fork.Reads, id) && !slices.Contains(opened, id) {
+				opened = append(opened, id)
+			}
+		}
+	}
+	return opened
 }

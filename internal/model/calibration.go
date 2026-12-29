@@ -1,10 +1,39 @@
 package model
 
 import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/binary"
+	"math"
 	"slices"
 	"strings"
 	"time"
 )
+
+// AuditShare is the share of the entries the deep verifier's reading hides
+// that it ranks blind among the ones it shows.
+const AuditShare = 0.03
+
+// AuditSample picks the set-aside entries shown blind: ceil(AuditShare of
+// them), chosen by a hash of seed and ID so every gather of one reading
+// picks the same ones. The rest stay hidden; both come back sorted.
+func AuditSample(setAside []string, seed string) (audit, kept []string) {
+	if len(setAside) == 0 {
+		return nil, nil
+	}
+	count := int(math.Ceil(float64(len(setAside)) * AuditShare))
+	ranked := slices.Clone(setAside)
+	rank := func(id string) uint64 {
+		sum := sha256.Sum256([]byte(seed + "\n" + id))
+		return binary.BigEndian.Uint64(sum[:8])
+	}
+	slices.SortFunc(ranked, func(a, b string) int { return cmp.Compare(rank(a), rank(b)) })
+	audit = slices.Clone(ranked[:count])
+	kept = slices.Clone(ranked[count:])
+	slices.Sort(audit)
+	slices.Sort(kept)
+	return audit, kept
+}
 
 // CalibrationRun is a background calibration run a status names
 // (application.CalibrationRun).
@@ -34,7 +63,10 @@ type CalibrationReport struct {
 	Unscored                              int
 	// Live and Replay count the labels by source; ReplayExcluded reports
 	// that the rest of the report reads the live labels alone.
-	Live, Replay   int
+	Live, Replay int
+	// OpenedHidden counts the hidden entries the deep verifier opened with
+	// no finding resting on them; it moves no threshold.
+	OpenedHidden   int
 	ReplayExcluded bool
 	// Implicit counts the implicit dismissals the ledger holds, Flipped
 	// those a later entry flipped to bearing.
@@ -59,7 +91,7 @@ type CalibrationReport struct {
 // The ranking health rule: a judge's ranking recall is the weighted share of
 // its positive labels it scores at or above RankingRecallLine. Measured from
 // RankingRecallMinimum positives on, a recall below RankingRecallBar makes
-// the judge weak, and a check it ranks doubles its lines in doubt.
+// the judge weak, and the deep reading it ranks widens its tiers.
 const (
 	RankingRecallLine    = 0.5
 	RankingRecallBar     = 0.9
@@ -145,6 +177,9 @@ func (l *RelevanceLedger) Calibration(judge string, excludeReplay bool, readable
 	}
 	report := CalibrationReport{Judge: judge, Thresholds: Calibrate(labels, steps, judge), Unscored: len(l.UnscoredReadable(judge, readable)), Live: len(live), Replay: replayed, ReplayExcluded: excludeReplay, Ranking: JudgeRankingHealth(labels)}
 	for _, verdict := range l.readers {
+		if verdict.OpenedHidden && verdict.Code != ReaderReferenced {
+			report.OpenedHidden++
+		}
 		if verdict.Code == ReaderImplicit {
 			report.Implicit++
 			if verdict.Flipped {
@@ -201,6 +236,12 @@ func (l *RelevanceLedger) Calibration(judge string, excludeReplay bool, readable
 		return strings.Compare(a.Code, b.Code)
 	})
 	return report
+}
+
+// blindPosition draws where an audit sample goes among n lines from seed.
+func blindPosition(seed, id string, n int) int {
+	sum := sha256.Sum256([]byte(seed + "\naudit\n" + id))
+	return int(binary.BigEndian.Uint64(sum[:8]) % uint64(n+1))
 }
 
 // LiveLabels returns the labels of live captures, dropping those seeded

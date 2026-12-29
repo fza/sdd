@@ -2,7 +2,6 @@ package application
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -302,16 +301,4 @@ func (w *WorkflowSession) registerAuthorship(registry *engine.Registry) error {
 		FailDetail:  w.agentLimitRule,
 		Selector:    true,
 	})
-}
-
-// attachedClient is the MCP client the session last attached through.
-func (w *WorkflowSession) attachedClient(ctx context.Context) (string, error) {
-	stored, err := w.app.sessions.Load(ctx, w.binding.SessionID)
-	if err != nil {
-		return "", err
-	}
-	if attachment := stored.Metadata.Attachment; attachment != nil {
-		return attachment.ClientName, nil
-	}
-	return "", nil
 }

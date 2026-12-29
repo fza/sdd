@@ -18,14 +18,17 @@ import (
 // PreflightEntry checks a draft without publishing it or opening staged bytes.
 // The procedure persists its findings and invalidates them when checked input changes.
 func (a *Application) PreflightEntry(ctx context.Context, identity RequestIdentity, project ProjectID, binding SessionBinding, draft EntryDraft) (PreflightEntryResult, error) {
-	return a.preflightEntry(ctx, identity, project, draft, nil)
+	return a.preflightEntry(ctx, identity, project, draft, nil, false)
 }
 
 // preflightEntry checks the draft, as the light verifier over reading where
-// the project's verifier is on. A model answer cut at the token cap, or a call
-// past its bound, returns the mechanical findings with an ErrorAnswerCut or
-// ErrorTimedOut error: the model did not judge.
-func (a *Application) preflightEntry(ctx context.Context, identity RequestIdentity, project ProjectID, draft EntryDraft, reading *captureReading) (PreflightEntryResult, error) {
+// the project's verifier is on. Where deepJudges,
+// the deep verifier judges in pre-flight's place: only the mechanical checks
+// run, and the result carries the rubric the verifier takes over. A model
+// answer cut at the token cap, or a call past its bound, returns the
+// mechanical findings with an ErrorAnswerCut or ErrorTimedOut error: the
+// model did not judge.
+func (a *Application) preflightEntry(ctx context.Context, identity RequestIdentity, project ProjectID, draft EntryDraft, reading *captureReading, deepJudges bool) (PreflightEntryResult, error) {
 	principal, runtime, err := a.resolve(ctx, identity, project, AccessWrite)
 	if err != nil {
 		return PreflightEntryResult{}, err
@@ -58,6 +61,17 @@ func (a *Application) preflightEntry(ctx context.Context, identity RequestIdenti
 		PreflightRunner: effective.options.LLM, ProcedureRegistry: registry,
 		Config: &model.PerRepoConfig{Language: effective.options.Language, Dependencies: effective.options.Dependencies},
 	})
+	if deepJudges {
+		result.Findings, err = mechanicalFindings(finder, snapshot.graph, entry)
+		if err != nil {
+			return result, err
+		}
+		result.Rubric, err = llmops.PreflightRubric(entry, snapshot.graph, effective.options.Language)
+		if err != nil {
+			return result, fmt.Errorf("pre-flight: %w", err)
+		}
+		return result, nil
+	}
 	light := effective.lightPreflight(reading, draft.Kind)
 	preflight, err := finder.Preflight(ctx, snapshot.graph, query.PreflightQuery{Entry: entry, Light: light, KindFit: effective.kindFit(draft.Kind)})
 	var unjudged ErrorCode

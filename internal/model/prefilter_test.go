@@ -53,7 +53,7 @@ func TestLabelWeight_FollowsTheReaderState(t *testing.T) {
 		"explicit dismissal": {model.ReaderVerdict{Code: model.ReaderDismissed, Reason: 1}, model.WeightDismissed},
 		"implicit dismissal": {model.ReaderVerdict{Code: model.ReaderImplicit}, model.WeightImplicit},
 		"flipped":            {model.ReaderVerdict{Code: model.ReaderImplicit, Flipped: true}, model.WeightImplicit},
-		"none":               {model.ReaderVerdict{Audit: true}, 0},
+		"none":               {model.ReaderVerdict{OpenedHidden: true}, 0},
 	}
 	for name, tc := range cases {
 		if got := model.LabelWeight(tc.verdict); got != tc.want {

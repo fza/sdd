@@ -185,40 +185,6 @@ func TestCaptureVerifier_ACutAnswerUnderSkipNeverHoldsTheWrite(t *testing.T) {
 	}
 }
 
-// A skip covers the draft it was given for: a revision pre-flight's model then
-// judges writes its own confidence.
-func TestCaptureVerifier_ACutSkipEndsWithTheDraftItCovered(t *testing.T) {
-	world, session := newLightWorld(t, "light-cut-revised")
-	serve := session.Start(t, "capture", nil)
-	instance := serve.Instance
-	session.Gather(t, instance, captureRef2ID)
-	draft := captureDraft()
-	draft["confidence"] = "high"
-	draft["verdicts"] = []any{map[string]any{"ids": []any{captureRef2ID}, "code": model.VerdictCovered}}
-	proctest.RequireStep(t, session.Report(t, instance, draft), "playback")
-	late := &model.Entry{ID: "20260603-100000-s-tac-rce", Type: model.TypeSignal, Kind: model.KindGap, Layer: model.LayerTactical,
-		Summary: "A gap that landed during the pre-flight.", Content: "A gap that landed during the pre-flight."}
-	world.LLM.DuringPreflight = func() { proctest.WriteEntry(t, world.GraphDir, late) }
-	world.LLM.PreflightErr = answerCut()
-	serve = session.Answer(t, instance, "playback", "confirm", nil, "write it")
-	proctest.RequireStep(t, serve, "preflightUnjudged")
-	serve = session.Answer(t, instance, "preflightUnjudged", "skip", nil, "skip it")
-	proctest.RequireStep(t, serve, "lateEntries")
-	world.LLM.DuringPreflight, world.LLM.PreflightErr = nil, nil
-	serve = session.Answer(t, instance, "lateEntries", "revise", map[string]any{"body": "A tactical gap: the fixture observes something new."}, "")
-	proctest.RequireStep(t, serve, "playback")
-	serve = session.Answer(t, instance, "playback", "confirm", nil, "now write it")
-	proctest.RequireStep(t, serve, "lateEntries")
-	serve = session.Answer(t, instance, "lateEntries", "setAside",
-		map[string]any{"lateVerdicts": []any{map[string]any{"ids": []any{late.ID}, "code": model.VerdictOtherScope}}}, "")
-	proctest.RequireStep(t, serve, "verifySummary")
-	serve = session.Answer(t, instance, "verifySummary", "faithful", map[string]any{"fidelityNote": "matches"}, "")
-	entryID, _ := serve.Produced["entryId"].(string)
-	if entry := proctest.LoadEntry(t, world.GraphDir, entryID); entry.Verification != "" || entry.Confidence != "high" {
-		t.Fatalf("a revision the model judged writes the entry as judged, got %q and %q", entry.Verification, entry.Confidence)
-	}
-}
-
 // preflightTimedOut is the failure a call past llm.timeout reports once the
 // factory's bound named the setting; the step text quotes it, never repeats it.
 func preflightTimedOut() error {

@@ -48,11 +48,12 @@ func RenderCalibration(w io.Writer, report model.CalibrationReport, auto Groundi
 	case !ranking.Measured:
 		fmt.Fprintf(w, "ranking recall: not measured, %d referenced labels of the %d it takes; run `sdd grounding update`\n", ranking.Positives, model.RankingRecallMinimum)
 	case ranking.Weak():
-		fmt.Fprintf(w, "ranking recall: %.2f of %d referenced labels score at or above %.1f, below the bar %.2f: the judge ranks poorly, so the graph check lists %d lines in doubt\n",
+		fmt.Fprintf(w, "ranking recall: %.2f of %d referenced labels score at or above %.1f, below the bar %.2f: the judge ranks poorly, so the graph check and the deep reading list %d lines in doubt\n",
 			ranking.Recall, ranking.Positives, model.RankingRecallLine, model.RankingRecallBar, 2*model.DoubtLines)
 	default:
 		fmt.Fprintf(w, "ranking recall: %.2f of %d referenced labels score at or above %.1f (bar %.2f)\n", ranking.Recall, ranking.Positives, model.RankingRecallLine, model.RankingRecallBar)
 	}
+	fmt.Fprintf(w, "opened hidden: %d entries the deep verifier opened from the ones its reading hid, no finding resting on them (no effect on any rule)\n", report.OpenedHidden)
 	if len(report.Steps) == 0 {
 		fmt.Fprintln(w, "drift steps: none")
 	} else {

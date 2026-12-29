@@ -102,14 +102,14 @@ func TestCLIGroundingStatusVerboseReportsTheRankingJudge(t *testing.T) {
 	if verbose.err != nil {
 		t.Fatalf("sdd grounding status --verbose: %v\n%s", verbose.err, verbose.stderr)
 	}
-	assertContainsOutput(t, "stdout", verbose.stdout, "judge: chat:gpt-5.5\n", "weights: referenced 1", "ranking recall: ")
+	assertContainsOutput(t, "stdout", verbose.stdout, "judge: chat:gpt-5.5\n", "weights: referenced 1", "opened hidden: ", "ranking recall: ")
 	if strings.Contains(verbose.stdout, "claude-haiku-5-5") {
 		t.Fatalf("--verbose should report the ranking judge alone:\n%s", verbose.stdout)
 	}
 }
 
-// A configured llm_prefilter ranks on every host: no Claude host judge is
-// reported.
+// A configured llm_prefilter ranks the deep reading too: no Claude host
+// judge is reported.
 func TestCLIGroundingStatusLeavesRankingToAConfiguredPrefilter(t *testing.T) {
 	f := newAppFixture(t)
 	f.write(t, "config/sdd/config.yaml", "participant: Global Author\nllm_prefilter:\n  model: haiku\n")

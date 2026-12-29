@@ -75,6 +75,104 @@ func readingEntry(id, summary, content string, topics ...string) *model.Entry {
 var lightDraft = &model.Entry{Type: model.TypeSignal, Kind: model.KindGap, Layer: model.LayerTactical,
 	Content: "The capture writer drops the second attachment when two share a name.", Time: time.Date(2026, 11, 9, 0, 0, 0, 0, time.UTC)}
 
+// The deep reading's header keeps every field of the light one the ID does
+// not carry, puts ID, kind and status on one line, and names a role other
+// than brief.
+func TestDeepReadingHeader(t *testing.T) {
+	target := readingEntry("20261101-090000-s-tac-tgt", "The writer keeps one attachment per name.", "Body.", "capture/attachments")
+	entry := readingEntry("20261101-100000-s-tac-ent", "Attachments with one name collide.", "Body.", "capture/attachments")
+	entry.Refs = []model.Ref{{ID: target.ID, Kind: "builds-on", Desc: "the writer it observes"}}
+	done := readingEntry("20261101-110000-s-tac-dne", "The writer keeps them all.", "Body.")
+	done.Kind = model.KindDone
+	drifted := readingEntry("20261101-120000-s-tac-drf", "An entry whose time is not its ID's.", "Body.")
+	drifted.Time = drifted.Time.Add(time.Minute)
+	graph := lightGraph(t, target, entry, done, drifted)
+	for _, tc := range []struct {
+		name  string
+		entry *model.Entry
+		want  string
+	}{
+		{"its ID carries type, layer and time", done, "ID: 20261101-110000-s-tac-dne | kind: done | Status: terminal\nSummary: The writer keeps them all.\n"},
+		{"its time is not its ID's", drifted, "ID: 20261101-120000-s-tac-drf | Type: signal, kind: gap, layer: tactical | Status: open | Time: 2026-11-01 12:01:00\nSummary: An entry whose time is not its ID's.\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := llmops.DeepReadingHeader(graph, tc.entry, model.LightRoleBrief, "")
+			if got != tc.want {
+				t.Errorf("the first line should name type, layer and time only where the ID does not, and a done entry's status in one word, got:\n%s", got)
+			}
+		})
+	}
+	const fields = "ID: 20261101-100000-s-tac-ent | kind: gap | Status: open\n" +
+		"Topics: capture/attachments\n" +
+		"Ref: builds-on 20261101-090000-s-tac-tgt (the writer it observes)\n" +
+		"Summary: Attachments with one name collide.\n"
+	for _, tc := range []struct {
+		role model.LightRole
+		code string
+		want string
+	}{
+		{role: model.LightRoleBrief, want: fields},
+		{role: model.LightRoleFull, want: fields + "Role in the reading: read in full\n"},
+		{role: "declared target", want: fields + "Role in the reading: declared target\n"},
+		{role: model.LightRoleSetAside, code: model.VerdictCovered, want: fields + "Role in the reading: set aside (code: " + model.VerdictCovered + ")\n"},
+		{role: model.LightRoleImplicit, want: fields + "Role in the reading: implicitly dismissed\n"},
+	} {
+		t.Run(string(tc.role), func(t *testing.T) {
+			got := llmops.DeepReadingHeader(graph, entry, tc.role, tc.code)
+			if got != tc.want {
+				t.Errorf("the header should keep every field on its compact lines and name only a role other than brief, got:\n%s", got)
+			}
+		})
+	}
+}
+
+// Every block serves its entry in full under its header.
+func TestDeepReadingBlock(t *testing.T) {
+	entry := readingEntry("20261101-090000-s-tac-cls", "The writer drops attachments.", "The gap's body.", "capture/attachments")
+	graph := lightGraph(t, entry)
+	block := llmops.DeepReadingBlock(graph, entry, model.LightRoleSetAside, model.VerdictCovered)
+	want := "---\n\n" + llmops.DeepReadingHeader(graph, entry, model.LightRoleSetAside, model.VerdictCovered) + "\nThe gap's body."
+	if block.ID != entry.ID || block.Text != want {
+		t.Errorf("the block should hold the entry's header and its whole body, got:\n%s", block.Text)
+	}
+}
+
+// The closing block lists what the reading does not serve: the marked lines
+// with why sdd marked them and what the drafter did, the lines in doubt, the
+// lower ranks and one count per set-aside reason.
+func TestDeepLinesBlock(t *testing.T) {
+	marked := readingEntry("20261101-090000-s-tac-mrk", "The writer drops attachments.", "Body.", "capture/attachments")
+	doubt := readingEntry("20261101-100000-s-tac-dbt", "Staging keeps every handle.", "Body.", "capture/staging")
+	title := readingEntry("20261101-110000-s-tac-ttl", "Summaries drift on long bodies. More text.", "Body.", "capture/summary")
+	graph := lightGraph(t, marked, doubt, title)
+	block := llmops.DeepLinesBlock(graph, model.Lines{
+		Bearing:  []model.Line{{Entry: marked, Marked: true, Reason: "top score"}},
+		Doubt:    []model.Line{{Entry: doubt}},
+		Lower:    []model.Line{{Entry: title}},
+		Counted:  []string{"20261101-120000-s-tac-cnt"},
+		SetAside: []model.GatherSetAside{{Reason: "below the threshold", IDs: []string{"20261101-130000-s-tac-a11", "20261101-140000-s-tac-a22"}}},
+	}, func(id string) string {
+		if id == marked.ID {
+			return "drafter: read"
+		}
+		return ""
+	})
+	if block.ID != llmops.DeepListedID {
+		t.Fatalf("block %q should name what it lists", block.ID)
+	}
+	for _, want := range []string{
+		"## marked for you (1)", "top score · drafter: read", "## in doubt (1)", doubt.ID,
+		"## lower ranks (1)", title.ID + "  Summaries drift on long bodies.\n", "+1 more, not listed", "## set aside (2)", "2 below the threshold",
+	} {
+		if !strings.Contains(block.Text, want) {
+			t.Errorf("the block lacks %q:\n%s", want, block.Text)
+		}
+	}
+	if strings.Contains(block.Text, "20261101-130000-s-tac-a11") {
+		t.Errorf("a set-aside entry should only be counted:\n%s", block.Text)
+	}
+}
+
 func TestPreflightLight_CarriesTheReadingWithHeadersAndAxes(t *testing.T) {
 	full := readingEntry("20261101-100000-s-tac-ful", "Attachments with one name collide.", "The writer keeps only one attachment per name.", "capture/attachments")
 	brief := readingEntry("20261101-110000-s-tac-brf", "Staging keeps every handle.", "Long body never served.", "capture/staging")
@@ -233,8 +331,8 @@ func TestPreflightLight_ExcerptsAnOversizedEntry(t *testing.T) {
 
 func TestPreflightLight_RefusesADraftLargerThanTheCall(t *testing.T) {
 	_, err := llmops.PreflightLight(t.Context(), &lightRunner{}, lightDraft, lightGraph(t), "", llmops.LightReading{}, 1000, nil)
-	if err == nil || !strings.Contains(err.Error(), "llm.context_tokens") {
-		t.Fatalf("a draft larger than one call should be refused naming a larger window, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "llm.context_tokens") || !strings.Contains(err.Error(), "verify.mode: deep") {
+		t.Fatalf("a draft larger than one call should be refused naming a larger window or deep, got %v", err)
 	}
 }
 
@@ -352,5 +450,36 @@ func TestPreflightLight_DistinctObservationsOnASharedBasisStay(t *testing.T) {
 	}
 	if strains != result.Calls {
 		t.Fatalf("each call's distinct observation on the shared basis should stay, got %d of %d: %+v", strains, result.Calls, result.Findings)
+	}
+}
+
+// The deep reading's ref fit renders each ref with the applicability lines
+// pre-flight reads beneath its target, and says why where it has none.
+func TestDeepRefFit(t *testing.T) {
+	done := &model.Entry{ID: "20261101-110000-s-tac-don", Type: model.TypeSignal, Kind: model.KindDone, Layer: model.LayerTactical}
+	graph := model.NewGraph([]*model.Entry{done})
+	refined := model.FitRef(graph, model.Ref{ID: done.ID, Kind: model.RefKindRefines})
+	missing := model.FitRef(graph, model.Ref{ID: "20261101-130000-s-tac-gon", Kind: model.RefKindRelated})
+	legacy := model.FitRef(graph, model.Ref{ID: done.ID, Kind: model.RefKindUnknown})
+	rendered, err := llmops.DeepRefFit([]model.RefFit{refined, missing, legacy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var admissible []string
+	for _, kind := range refined.Admissible {
+		admissible = append(admissible, string(kind))
+	}
+	for _, want := range []string{
+		"\n## Ref fit\n",
+		"refs[0] " + done.ID + " (refines)\nAdmissible ref kinds for this target (terminal-done): " + strings.Join(admissible, ", ") + "\nChosen ref kind: refines — inapplicable: " + refined.Cell.Note + ".",
+		"refs[1] 20261101-130000-s-tac-gon (related)\nIts target resolves in neither this graph nor a dependency.\n",
+		"refs[2] " + done.ID + " (unknown)\nIts kind is outside the capturable set.\n",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Errorf("the ref fit should render %q:\n%s", want, rendered)
+		}
+	}
+	if empty, err := llmops.DeepRefFit(nil); err != nil || empty != "" {
+		t.Fatalf("a draft without refs should render no ref fit, got %q, %v", empty, err)
 	}
 }

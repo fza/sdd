@@ -11,6 +11,9 @@ type ProcedureSpec struct {
 	// ServeBudget is the declared worst-case serve total in bytes; zero
 	// takes the engine's default.
 	ServeBudget int `yaml:"serveBudget,omitempty"`
+	// Rounds is a task's round cap: the most interim deliveries its delegate
+	// makes; zero declares none.
+	Rounds int `yaml:"rounds,omitempty"`
 }
 
 // ProcedureVar declares one param or state field. Type is a type expression
@@ -28,19 +31,24 @@ type ProcedureVar struct {
 // ProcedureStep is one node of a procedure's step graph. Collect names state
 // fields, a trailing ? marking one optional.
 type ProcedureStep struct {
-	ID          string                `yaml:"id"`
-	Collect     []string              `yaml:"collect,omitempty"`
-	Inject      []ProcedureInject     `yaml:"inject,omitempty"`
-	Render      string                `yaml:"render,omitempty"`
-	Chooser     Chooser               `yaml:"chooser,omitempty"`
-	Options     []ProcedureOption     `yaml:"options,omitempty"`
-	Guard       string                `yaml:"guard,omitempty"`
-	Op          string                `yaml:"op,omitempty"`
-	Transitions []ProcedureTransition `yaml:"transitions,omitempty"`
-	Goal        string                `yaml:"goal,omitempty"`
-	ServeDelta  []string              `yaml:"serveDelta,omitempty"`
-	Delegable   bool                  `yaml:"delegable,omitempty"`
-	Unattended  *ProcedureUnattended  `yaml:"unattended,omitempty"`
+	ID            string                `yaml:"id"`
+	Collect       []string              `yaml:"collect,omitempty"`
+	Inject        []ProcedureInject     `yaml:"inject,omitempty"`
+	Render        string                `yaml:"render,omitempty"`
+	Chooser       Chooser               `yaml:"chooser,omitempty"`
+	Options       []ProcedureOption     `yaml:"options,omitempty"`
+	Guard         string                `yaml:"guard,omitempty"`
+	Op            string                `yaml:"op,omitempty"`
+	Transitions   []ProcedureTransition `yaml:"transitions,omitempty"`
+	Goal          string                `yaml:"goal,omitempty"`
+	ServeDelta    []string              `yaml:"serveDelta,omitempty"`
+	Delegable     bool                  `yaml:"delegable,omitempty"`
+	Unattended    *ProcedureUnattended  `yaml:"unattended,omitempty"`
+	Deliver       []string              `yaml:"deliver,omitempty"`
+	Await         []string              `yaml:"await,omitempty"`
+	AwaitAny      []string              `yaml:"awaitAny,omitempty"`
+	DelegateEnded string                `yaml:"delegateEnded,omitempty"`
+	DelegateGone  string                `yaml:"delegateGone,omitempty"`
 }
 
 // ProcedureUnattended bounds an autonomous session at a user chooser step:
@@ -79,10 +87,13 @@ type ProcedureOption struct {
 	Dispatch *ProcedureDispatch `yaml:"dispatch,omitempty"`
 }
 
-// ProcedureDispatch seeds a dispatched child: child field <- parent field.
+// ProcedureDispatch wires a dispatched child: Seed and Send map child field
+// <- parent field, Receive parent field <- child field.
 type ProcedureDispatch struct {
 	Procedure string            `yaml:"procedure,omitempty"`
 	Seed      map[string]string `yaml:"seed,omitempty"`
+	Receive   map[string]string `yaml:"receive,omitempty"`
+	Send      map[string]string `yaml:"send,omitempty"`
 }
 
 // ProcedureTransition is one ordered transition; Otherwise marks the

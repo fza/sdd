@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/networkteam/sdd/internal/model"
+	"github.com/networkteam/sdd/internal/presenters"
 	"github.com/networkteam/sdd/pkg/llm"
 )
 
@@ -77,13 +78,13 @@ func PreflightLight(ctx context.Context, runner llm.Runner, entry *model.Entry, 
 	}
 	room := budgetChars - len(base.SystemPrompt) - len(base.UserPrompt) - len(rules) - len("\n\n## Reading\n\n")*2
 	if room <= 0 {
-		return nil, fmt.Errorf("the draft with its rules and referenced entries needs %d characters, more than the %d one prose verifier call holds: raise llm.context_tokens to a larger window",
+		return nil, fmt.Errorf("the draft with its rules and referenced entries needs %d characters, more than the %d one prose verifier call holds: raise llm.context_tokens to a larger window, or set verify.mode: deep",
 			len(base.SystemPrompt)+len(base.UserPrompt)+len(rules), budgetChars)
 	}
 	items := lightItems(entry, graph, reading)
 	calls, err := model.PlanLightCalls(room, items, overlapRank(entry.Content))
 	if err != nil {
-		return nil, fmt.Errorf("sizing the prose verifier's pre-flight: %w; raise llm.context_tokens to a larger window", err)
+		return nil, fmt.Errorf("sizing the prose verifier's pre-flight: %w; raise llm.context_tokens to a larger window, or set verify.mode: deep", err)
 	}
 	if len(calls) == 0 {
 		calls = []model.LightCall{{}}
@@ -217,6 +218,62 @@ func ReadingHeader(graph *model.Graph, e *model.Entry, role model.LightRole, cod
 	writeReadingContext(&b, graph, e)
 	writeReadingRole(&b, role, code)
 	return b.String()
+}
+
+// DeepReadingHeader is ReadingHeader as the deep verifier's reading serves
+// it: ID, kind and status share one line, with type, layer and time only
+// where the ID does not carry them, and a brief, the role most of its
+// entries hold, has no role line.
+func DeepReadingHeader(graph *model.Graph, e *model.Entry, role model.LightRole, code string) string {
+	var b strings.Builder
+	writeDeepFirstLine(&b, e, graph.DerivedStatus(e))
+	writeReadingContext(&b, graph, e)
+	writeAgentMark(&b, graph, e)
+	if role != model.LightRoleBrief {
+		writeReadingRole(&b, role, code)
+	}
+	return b.String()
+}
+
+// DeepReadingBlock is e's block of the deep verifier's reading, served in
+// full: its DeepReadingHeader, then its body.
+func DeepReadingBlock(graph *model.Graph, e *model.Entry, role model.LightRole, code string) model.DeepReadingBlock {
+	return model.DeepReadingBlock{ID: e.ID, Text: "---\n\n" + DeepReadingHeader(graph, e, role, code) + "\n" + e.Content}
+}
+
+// deepStatus is derivedStatusForPrompt with a done entry's status in one
+// word: its line names the kind already.
+func deepStatus(s model.Status) string {
+	if s.Kind == model.StatusNone {
+		return "terminal"
+	}
+	return derivedStatusForPrompt(s)
+}
+
+func writeDeepFirstLine(b *strings.Builder, e *model.Entry, status model.Status) {
+	parts, err := model.ParseID(e.ID)
+	if err == nil && model.TypeFromAbbrev[parts.TypeCode] == e.Type && model.LayerFromAbbrev[parts.LayerCode] == e.Layer &&
+		e.Time.Format("20060102-150405") == parts.Timestamp {
+		fmt.Fprintf(b, "ID: %s | kind: %s | Status: %s\n", e.ID, e.Kind, deepStatus(status))
+		return
+	}
+	fmt.Fprintf(b, "ID: %s | Type: %s, kind: %s, layer: %s | Status: %s | Time: %s\n", e.ID, e.Type, e.Kind, e.Layer, deepStatus(status), e.Time.Format("2006-01-02 15:04:05"))
+}
+
+// writeAgentMark states who decided e when an agent did, and where the
+// unapproved agent reasoning it rests on starts.
+func writeAgentMark(b *strings.Builder, graph *model.Graph, e *model.Entry) {
+	if e.AgentDecided() {
+		fmt.Fprintf(b, "Decided by: an agent alone, run by %s\n", e.RunBy)
+	}
+	writeApproval(b, e)
+	if mark := graph.AgentMark(e.ID); mark.Hops > 0 {
+		roots := make([]string, 0, len(mark.Roots))
+		for _, root := range mark.Roots {
+			roots = append(roots, model.ShortID(root))
+		}
+		fmt.Fprintf(b, "Agent-reasoned via %s, %d step(s) back: no person approved the agent reasoning it rests on\n", strings.Join(roots, " and "), mark.Hops)
+	}
 }
 
 // writeApproval states who approved e (model.Entry.Approved) and who stated
@@ -424,4 +481,99 @@ func joinInts(values []int) string {
 		parts[i] = fmt.Sprint(v)
 	}
 	return strings.Join(parts, ", ")
+}
+
+// DeepListedID names the deep reading's closing block, which lists the
+// entries the reading does not serve.
+const DeepListedID = "the entries the reading lists without serving them"
+
+// DeepLinesBlock lists every entry the verifier's start does not serve as a
+// line of the shared placement: the marked ones with why sdd marked them, the
+// lines in doubt, the lower ranks and one count per set-aside reason. drafter
+// names what the drafter did with an entry, empty for nothing.
+func DeepLinesBlock(g *model.Graph, lines model.Lines, drafter func(id string) string) model.DeepReadingBlock {
+	var b strings.Builder
+	b.WriteString("---\n\nMarks: `!` marked for you, `.87` the judge's score, `?` not judged, `~ref` one reference from a target. Open any line with show when it bears on the draft; a finding may rest on it.\n")
+	note := func(line model.Line) string {
+		var parts []string
+		if line.Marked {
+			parts = append(parts, line.Reason)
+		}
+		if did := drafter(line.Entry.ID); did != "" {
+			parts = append(parts, did)
+		}
+		return strings.Join(parts, " · ")
+	}
+	if len(lines.Bearing) > 0 {
+		fmt.Fprintf(&b, "\n## marked for you (%d)\n\nEach names why sdd marked it and what the drafter did with it. Open every one that bears on the draft: the drafter learns which you opened.\n\n", len(lines.Bearing))
+		for _, line := range lines.Bearing {
+			b.WriteString(presenters.MarkedLine(g, line, note(line)))
+		}
+	}
+	if len(lines.Doubt) > 0 {
+		fmt.Fprintf(&b, "\n## in doubt (%d)\n\n", len(lines.Doubt))
+		for _, line := range lines.Doubt {
+			b.WriteString(presenters.MarkedLine(g, line, note(line)))
+		}
+	}
+	if len(lines.Lower) > 0 || len(lines.Counted) > 0 {
+		fmt.Fprintf(&b, "\n## lower ranks (%d)\n\n", len(lines.Lower))
+		for _, line := range lines.Lower {
+			fmt.Fprintf(&b, "  %s  %s\n", line.Entry.ID, line.Entry.FirstSummarySentence())
+		}
+		if len(lines.Counted) > 0 {
+			fmt.Fprintf(&b, "  +%d more, not listed\n", len(lines.Counted))
+		}
+	}
+	setAside := 0
+	for _, group := range lines.SetAside {
+		setAside += len(group.IDs)
+	}
+	if setAside > 0 {
+		fmt.Fprintf(&b, "\n## set aside (%d)\n\n", setAside)
+		for _, group := range lines.SetAside {
+			fmt.Fprintf(&b, "  %d %s\n", len(group.IDs), group.Reason)
+		}
+	}
+	return model.DeepReadingBlock{ID: DeepListedID, Text: strings.TrimRight(b.String(), "\n")}
+}
+
+// DeepRankingNote heads the verifier's reading with what ranked the entries
+// placed by rank, with counts, and the doubled tiers of a widened reading;
+// empty when the rank placed none.
+func DeepRankingNote(sources model.RankingSources, judge string, widened bool) string {
+	var b strings.Builder
+	b.WriteString("\n## Ranking\n\nRanking source: ")
+	switch sources.Kind() {
+	case "":
+		return ""
+	case "judge":
+		fmt.Fprintf(&b, "judge %s, %d entries.", judge, sources.Judged)
+	case "searches":
+		fmt.Fprintf(&b, "the capture's searches against the final draft, %d entries: no judge scored them.", sources.Searched)
+	case "similarity":
+		fmt.Fprintf(&b, "similarity to the draft, %d entries: no judge scored them.", sources.Similar)
+	case "listed order":
+		fmt.Fprintf(&b, "listed order, %d entries: no judge scored them and no embedding ranked them.", sources.Listed)
+	default:
+		var parts []string
+		if sources.Judged > 0 {
+			parts = append(parts, fmt.Sprintf("%d by judge %s", sources.Judged, judge))
+		}
+		if sources.Searched > 0 {
+			parts = append(parts, fmt.Sprintf("%d by the capture's searches against the final draft", sources.Searched))
+		}
+		if sources.Similar > 0 {
+			parts = append(parts, fmt.Sprintf("%d by similarity to the draft", sources.Similar))
+		}
+		if sources.Listed > 0 {
+			parts = append(parts, fmt.Sprintf("%d in listed order", sources.Listed))
+		}
+		fmt.Fprintf(&b, "mixed, %s.", strings.Join(parts, ", "))
+	}
+	if widened {
+		fmt.Fprintf(&b, " The judge's ranking recall is below the bar, so the reading lists %d lines in doubt.", 2*model.DoubtLines)
+	}
+	b.WriteString("\n")
+	return b.String()
 }

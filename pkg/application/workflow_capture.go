@@ -28,7 +28,7 @@ const fieldPreflightSkip = "preflightSkip"
 // recordPreflightSkip records the user's skip after pre-flight's model answer
 // was cut or timed out, under the verify.skip of a verifier that cannot run.
 func (w *WorkflowSession) recordPreflightSkip(ctx *engine.Context) error {
-	policy, err := w.verifierPolicy(ctx.Instance, ctx.Store)
+	policy, _, err := w.deepPolicy(ctx.Instance, ctx.Store)
 	if err != nil {
 		return err
 	}
@@ -43,7 +43,7 @@ func (w *WorkflowSession) recordPreflightSkip(ctx *engine.Context) error {
 			return errors.New("a high finding is open, and a skip leaves it standing: revise the draft")
 		}
 	}
-	return ctx.Store.WriteEngine(fieldPreflightSkip, model.VerificationSkipFailure)
+	return ctx.Store.WriteEngine(fieldPreflightSkip, model.DeepSkipFailure)
 }
 
 var captureDraftFields = []string{"body", "entryKind", "layer", "refs", "topics", "index", "confidence", "intent", "attachments", "participants", "supersedes", "closes", "approves", "reason", "canonical", "class", "procedureSpec", "aliases", "roleActor", "involvement", "focusActors", "focusWhen", "captureBranch", "skipGrounding"}
@@ -72,7 +72,11 @@ func (w *WorkflowSession) runWorkflowPreflight(ctx *engine.Context) error {
 	if err := w.markDraft(ctx, &draft, true); err != nil {
 		return err
 	}
-	result, err := w.app.preflightEntry(w.ctx, w.identity, target.Project, draft, instanceReading(ctx))
+	deepJudges, err := w.deepJudgesPreflight(ctx)
+	if err != nil {
+		return err
+	}
+	result, err := w.app.preflightEntry(w.ctx, w.identity, target.Project, draft, instanceReading(ctx), deepJudges)
 	err = w.withSessionBindingTargetError(err, fromBinding)
 	if target.Branch == "" {
 		err = withBaseTargetError("", err)
@@ -116,6 +120,14 @@ func (w *WorkflowSession) runWorkflowPreflight(ctx *engine.Context) error {
 	if err != nil {
 		return err
 	}
+	var rubric any
+	if result.Rubric != "" {
+		rubric = result.Rubric
+	}
+	err = ctx.Store.WriteEngine(fieldPreflightRubric, rubric)
+	if err != nil {
+		return err
+	}
 	if err := ctx.Store.WriteEngine("preflightOverride", nil); err != nil {
 		return err
 	}
@@ -125,6 +137,13 @@ func (w *WorkflowSession) runWorkflowPreflight(ctx *engine.Context) error {
 func (w *WorkflowSession) prepareWorkflowNewEntry(ctx *engine.Context) (map[string]string, error) {
 	if err := w.verifyCapturePreflight(ctx); err != nil {
 		return nil, err
+	}
+	current, err := w.deepVerdictCurrent(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !current {
+		return nil, fmt.Errorf("capture requires a current deep verdict or skip for its current input")
 	}
 	branch, _ := workflowStoreString(ctx.Store, "resolvedCaptureBranch")
 	if branch == "" {
@@ -222,7 +241,7 @@ func (w *WorkflowSession) capturePreflightState(ctx *engine.Context) (bool, bool
 	if err != nil {
 		return false, false, err
 	}
-	current, accepted, unjudged := false, false, false
+	current, accepted, mechanicalOnly, unjudged := false, false, false, false
 	checkedBranch := ""
 	selected := workflowStoreStrings(ctx.Store, "attachments")
 	staged := make(map[string]string)
@@ -267,6 +286,8 @@ func (w *WorkflowSession) capturePreflightState(ctx *engine.Context) (bool, bool
 				unjudged = writes[fieldPreflightCut] != nil || writes[fieldPreflightTimeout] != nil
 				current, accepted = !unjudged, true
 				checkedBranch, _ = writes["resolvedCaptureBranch"].(string)
+				rubric, _ := writes[fieldPreflightRubric].(string)
+				mechanicalOnly = rubric != ""
 				encoded, err := json.Marshal(writes["findings"])
 				if err != nil {
 					return false, false, err
@@ -293,6 +314,12 @@ func (w *WorkflowSession) capturePreflightState(ctx *engine.Context) (bool, bool
 	}
 	if !current {
 		return false, false, nil
+	}
+	if mechanicalOnly {
+		judges, err := w.deepJudgesPreflight(ctx)
+		if err != nil || !judges {
+			return false, false, err
+		}
 	}
 	target, _ := w.effectiveTargetFor(w.instanceProject(ctx.Instance), ctx.Store)
 	if target.Branch == "" {

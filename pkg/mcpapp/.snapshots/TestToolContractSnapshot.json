@@ -381,7 +381,7 @@
         },
         "report": {
           "additionalProperties": true,
-          "description": "state fields per the served report_schema, or a chooser answer object {chooser, choice, userWords?, reason?, fields?}. Omit report, retry_ref and cancel_ref together to take the move on from where it stands, once what held it has changed",
+          "description": "state fields per the served report_schema, or a chooser answer object {chooser, choice, userWords?, reason?, fields?}. Omit report, retry_ref and cancel_ref together to pick up a delivery a waiting step was served as awaiting",
           "type": "object"
         },
         "reread": {
@@ -587,6 +587,61 @@
           },
           "description": "state already collected by this instance — values persist across handover; do not re-derive them",
           "type": "object"
+        },
+        "dispatches": {
+          "description": "delegate handoffs this call owes: a delegate forked into its own child session, or sent its next input — follow each one's instructions",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "agent": {
+                "description": "the subagent definition sdd init installs per harness to launch the delegate as",
+                "type": "string"
+              },
+              "continue_prompt": {
+                "description": "the prompt continuing a delegate that worked an earlier round",
+                "type": "string"
+              },
+              "effort": {
+                "description": "the effort the harness launches that subagent with; unset leaves the harness's own",
+                "type": "string"
+              },
+              "instance": {
+                "description": "the delegate's task instance in its child session; absent when sdd launched the delegate",
+                "type": "string"
+              },
+              "instructions": {
+                "type": "string"
+              },
+              "model": {
+                "description": "the model the harness launches that subagent with; unset leaves the harness's own",
+                "type": "string"
+              },
+              "procedure": {
+                "type": "string"
+              },
+              "prompt": {
+                "description": "the whole prompt of a fresh-context delegate",
+                "type": "string"
+              },
+              "runner": {
+                "description": "set when sdd launched the delegate itself: the runner its round runs with, in the background",
+                "type": "string"
+              },
+              "session": {
+                "description": "the delegate's child session handle; absent when sdd launched the delegate",
+                "type": "string"
+              }
+            },
+            "required": [
+              "procedure",
+              "instructions"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
         },
         "execution": {
           "description": "execution hint for this instance; fork-preferred means the procedure is a task best run in a disposable forked context",
@@ -1402,6 +1457,61 @@
                 "description": "state already collected by this instance — values persist across handover; do not re-derive them",
                 "type": "object"
               },
+              "dispatches": {
+                "description": "delegate handoffs this call owes: a delegate forked into its own child session, or sent its next input — follow each one's instructions",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "agent": {
+                      "description": "the subagent definition sdd init installs per harness to launch the delegate as",
+                      "type": "string"
+                    },
+                    "continue_prompt": {
+                      "description": "the prompt continuing a delegate that worked an earlier round",
+                      "type": "string"
+                    },
+                    "effort": {
+                      "description": "the effort the harness launches that subagent with; unset leaves the harness's own",
+                      "type": "string"
+                    },
+                    "instance": {
+                      "description": "the delegate's task instance in its child session; absent when sdd launched the delegate",
+                      "type": "string"
+                    },
+                    "instructions": {
+                      "type": "string"
+                    },
+                    "model": {
+                      "description": "the model the harness launches that subagent with; unset leaves the harness's own",
+                      "type": "string"
+                    },
+                    "procedure": {
+                      "type": "string"
+                    },
+                    "prompt": {
+                      "description": "the whole prompt of a fresh-context delegate",
+                      "type": "string"
+                    },
+                    "runner": {
+                      "description": "set when sdd launched the delegate itself: the runner its round runs with, in the background",
+                      "type": "string"
+                    },
+                    "session": {
+                      "description": "the delegate's child session handle; absent when sdd launched the delegate",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "procedure",
+                    "instructions"
+                  ],
+                  "type": "object"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
               "execution": {
                 "description": "execution hint for this instance; fork-preferred means the procedure is a task best run in a disposable forked context",
                 "type": "string"
@@ -2189,6 +2299,61 @@
           "description": "state already collected by this instance — values persist across handover; do not re-derive them",
           "type": "object"
         },
+        "dispatches": {
+          "description": "delegate handoffs this call owes: a delegate forked into its own child session, or sent its next input — follow each one's instructions",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "agent": {
+                "description": "the subagent definition sdd init installs per harness to launch the delegate as",
+                "type": "string"
+              },
+              "continue_prompt": {
+                "description": "the prompt continuing a delegate that worked an earlier round",
+                "type": "string"
+              },
+              "effort": {
+                "description": "the effort the harness launches that subagent with; unset leaves the harness's own",
+                "type": "string"
+              },
+              "instance": {
+                "description": "the delegate's task instance in its child session; absent when sdd launched the delegate",
+                "type": "string"
+              },
+              "instructions": {
+                "type": "string"
+              },
+              "model": {
+                "description": "the model the harness launches that subagent with; unset leaves the harness's own",
+                "type": "string"
+              },
+              "procedure": {
+                "type": "string"
+              },
+              "prompt": {
+                "description": "the whole prompt of a fresh-context delegate",
+                "type": "string"
+              },
+              "runner": {
+                "description": "set when sdd launched the delegate itself: the runner its round runs with, in the background",
+                "type": "string"
+              },
+              "session": {
+                "description": "the delegate's child session handle; absent when sdd launched the delegate",
+                "type": "string"
+              }
+            },
+            "required": [
+              "procedure",
+              "instructions"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
         "execution": {
           "description": "execution hint for this instance; fork-preferred means the procedure is a task best run in a disposable forked context",
           "type": "string"
@@ -2599,6 +2764,61 @@
           },
           "description": "state already collected by this instance — values persist across handover; do not re-derive them",
           "type": "object"
+        },
+        "dispatches": {
+          "description": "delegate handoffs this call owes: a delegate forked into its own child session, or sent its next input — follow each one's instructions",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "agent": {
+                "description": "the subagent definition sdd init installs per harness to launch the delegate as",
+                "type": "string"
+              },
+              "continue_prompt": {
+                "description": "the prompt continuing a delegate that worked an earlier round",
+                "type": "string"
+              },
+              "effort": {
+                "description": "the effort the harness launches that subagent with; unset leaves the harness's own",
+                "type": "string"
+              },
+              "instance": {
+                "description": "the delegate's task instance in its child session; absent when sdd launched the delegate",
+                "type": "string"
+              },
+              "instructions": {
+                "type": "string"
+              },
+              "model": {
+                "description": "the model the harness launches that subagent with; unset leaves the harness's own",
+                "type": "string"
+              },
+              "procedure": {
+                "type": "string"
+              },
+              "prompt": {
+                "description": "the whole prompt of a fresh-context delegate",
+                "type": "string"
+              },
+              "runner": {
+                "description": "set when sdd launched the delegate itself: the runner its round runs with, in the background",
+                "type": "string"
+              },
+              "session": {
+                "description": "the delegate's child session handle; absent when sdd launched the delegate",
+                "type": "string"
+              }
+            },
+            "required": [
+              "procedure",
+              "instructions"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
         },
         "execution": {
           "description": "execution hint for this instance; fork-preferred means the procedure is a task best run in a disposable forked context",

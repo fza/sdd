@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 
 	"github.com/networkteam/sdd/pkg/llm"
@@ -14,6 +15,8 @@ import (
 // for one application operation.
 type ProjectRuntime struct {
 	options ProjectRuntimeOptions
+	// rankings holds the deep reading's ranking passes, begun at gather.
+	rankings *rankingJobs
 }
 
 type ProjectRuntimeOptions struct {
@@ -37,7 +40,7 @@ type ProjectRuntimeOptions struct {
 	SearchIndex SearchIndexStore
 	LLM         llm.Runner
 	Finalizers  []MutationFinalizer
-	// Ranking sets the ranking judge of a Claude host apart from Prefilter;
+	// Ranking sets the deep verifier's ranking judge apart from Prefilter;
 	// the zero value ranks with Prefilter.
 	Ranking Ranking
 	// Proofs keeps the proof records that gate the hiding rules; nil keeps
@@ -71,6 +74,18 @@ type ProjectRuntimeOptions struct {
 	// ContextTokens is llm.context_tokens, the model window a prose verifier
 	// call is sized from; 0 keeps the fixed default budget.
 	ContextTokens int
+	// Checkout is the project checkout the deep verifier's weighing rule looks
+	// a cited path up in, and its findings' cited files; nil finds none.
+	Checkout fs.FS
+	// Commits looks up the commits the deep verifier's findings cite; nil
+	// finds none.
+	Commits CommitLookup
+}
+
+// CommitLookup returns the message of a commit in the project checkout's
+// repository.
+type CommitLookup interface {
+	CommitMessage(ctx context.Context, hash string) (message string, found bool, err error)
 }
 
 func NewProjectRuntime(options ProjectRuntimeOptions) (*ProjectRuntime, error) {
@@ -92,7 +107,7 @@ func NewProjectRuntime(options ProjectRuntimeOptions) (*ProjectRuntime, error) {
 			Graph:  options.Graph, Finalizers: options.Finalizers,
 		}
 	}
-	return &ProjectRuntime{options: options}, nil
+	return &ProjectRuntime{options: options, rankings: &rankingJobs{}}, nil
 }
 
 func (r *ProjectRuntime) Project() ProjectRef {

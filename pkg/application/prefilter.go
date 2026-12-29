@@ -217,9 +217,10 @@ func judgeLive(ctx context.Context, prefilter Prefilter, subject string, pending
 // scoredPairs is what one scoring of pending candidates got: a score byte
 // per answered candidate, how many were too long for one call, how many the
 // judge cannot read, and how many calls left unanswered with their distinct
-// failures, broken those other than running out of time or being stopped.
-// floored reports that every call carried the far entries; marks then hold
-// each answered candidate's score beside the floor its own call measured.
+// failures, broken those other than running out of time or being stopped;
+// late marks a ranking collected before every pass ended. floored reports
+// that every call carried the far entries; marks then hold each answered
+// candidate's score beside the floor its own call measured.
 type scoredPairs struct {
 	fresh      map[string]uint8
 	marks      map[string]floorMark
@@ -229,6 +230,7 @@ type scoredPairs struct {
 	unanswered int
 	failures   []string
 	broken     []string
+	late       bool
 }
 
 // floorMark is a candidate's score and the line its call's far entries set.

@@ -161,6 +161,9 @@ type WorkflowServe struct {
 	// reported judgments that persist across a handover (d-cpt-0tm). Empty on
 	// door, next, and base-junction serves, which stay unchanged.
 	Collected map[string]any
+	// Dispatches are the delegate handoffs this operation owes the harness:
+	// a fork, or a delegate sent its next input.
+	Dispatches []*WorkflowDispatch
 	// Parked is set when an autonomous session parked the move for a person.
 	Parked *WorkflowParked
 }
@@ -271,6 +274,17 @@ type WorkflowSession struct {
 	laneFull    []string
 	framingFull map[string][]string
 	framing     bool
+	// stepFull collects the entries the verify reading page serves whole, until
+	// TakeStepFullIDs hands them on.
+	stepFull []string
+	// task is a delegate session's one task instance, whose end ends the
+	// session as the shell's does a dialogue's.
+	task string
+	// held are the sessions the current operation holds in memory, which its
+	// deliveries reach directly.
+	held map[SessionID]*WorkflowSession
+	// filled are the delegates the current operation sent their next input.
+	filled []engine.Link
 }
 
 func (a *Application) OpenWorkflow(ctx context.Context, identity RequestIdentity, project ProjectID, request WorkflowOpenRequest) (*WorkflowSession, *WorkflowServe, error) {
@@ -282,6 +296,10 @@ func (a *Application) OpenWorkflow(ctx context.Context, identity RequestIdentity
 		return nil, nil, fmt.Errorf("sdd: resolved participant is required to open a workflow")
 	}
 	principal, runtime, err := a.resolve(ctx, identity, info.Project.ID, AccessRead)
+	if err != nil {
+		return nil, nil, err
+	}
+	err = runtime.options.Verifier.clientRefusal(request.ClientName)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -305,7 +323,7 @@ func (a *Application) OpenWorkflow(ctx context.Context, identity RequestIdentity
 		return nil, nil, err
 	}
 	w.session = w.engine.NewSession(string(id), info.Participant, w.sink, engine.WithDialogue(model.DialogueMode(dialogue.Mode), dialogue.Source),
-		engine.WithQuestionTool(model.QuestionTool(request.ClientName)))
+		engine.WithQuestionTool(model.QuestionTool(request.ClientName)), engine.WithCourier(&workflowCourier{workflow: w}), engine.WithStepDone(w.stepDone))
 	if !w.Autonomous() || w.assisted() {
 		if w.parked, err = a.parkedBlock(ctx, identity, info.Project.ID, id, w.assisted()); err != nil {
 			return nil, nil, err
@@ -358,6 +376,10 @@ func (a *Application) LoadWorkflow(ctx context.Context, identity RequestIdentity
 	if end := stored.Metadata.Ended; end != nil {
 		return nil, endedSessionError(stored.Metadata, *end)
 	}
+	err = a.sessionClientRefusal(ctx, identity, runtime, stored.Events, request.ClientName)
+	if err != nil {
+		return nil, err
+	}
 	stored, err = a.stampAttachment(ctx, principal, request, stored)
 	if err != nil {
 		return nil, err
@@ -401,12 +423,18 @@ func (a *Application) replayWorkflow(ctx context.Context, identity RequestIdenti
 		client = attachment.ClientName
 	}
 	w.session, err = w.engine.ReplaySession(string(stored.Metadata.ID), stored.Metadata.Participant, events, resolve, w.sink,
-		engine.WithQuestionTool(model.QuestionTool(client)))
+		engine.WithQuestionTool(model.QuestionTool(client)), engine.WithCourier(&workflowCourier{workflow: w}), engine.WithStepDone(w.stepDone))
 	if err != nil {
 		return nil, fmt.Errorf("replaying session %s: %w", stored.Metadata.ID, err)
 	}
 	if err := w.followDialogue(ctx, identity, runtime); err != nil {
 		return nil, err
+	}
+	if w.session.NonInteractive() {
+		if instances := w.session.Instances(); len(instances) > 0 {
+			w.task = instances[0].ID
+		}
+		return w, nil
 	}
 	if err := w.ensureShell(); err != nil {
 		return nil, err
@@ -561,6 +589,10 @@ func (w *WorkflowSession) assisted() bool {
 // which is the act that wrote the terminal record. A finished session is spent —
 // the door opens a new one rather than re-serving it, and no move may carry it on.
 func (w *WorkflowSession) Finished() bool {
+	if w.task != "" {
+		inst, ok := w.session.Instance(w.task)
+		return ok && inst.Status != engine.StatusRunning
+	}
 	inst, ok := w.session.Instance(w.shell)
 	return ok && inst.Status != engine.StatusRunning
 }
@@ -594,6 +626,9 @@ func (w *WorkflowSession) Start(ctx context.Context, identity RequestIdentity, r
 	if parent == "" {
 		parent = w.shell
 	}
+	if startsDelegate(spec) {
+		return nil, fmt.Errorf("%s runs as a delegate: answering the option whose dispatch names it forks it, so it is never started by hand", spec.Canonical)
+	}
 	if err := w.refuseNamelessCapture(spec, request.ClientName); err != nil {
 		return nil, err
 	}
@@ -606,6 +641,7 @@ func (w *WorkflowSession) Start(ctx context.Context, identity RequestIdentity, r
 	}
 	// A move that publishes an entry into another project, named or derived
 	// from its parent, is refused at its start when it may not write there,
+	// or when this client cannot run the verifier that project checks with,
 	// not after the dialogue it costs.
 	target := project
 	if derived := w.instanceProject(parent); target == "" && derived != w.project {
@@ -613,6 +649,10 @@ func (w *WorkflowSession) Start(ctx context.Context, identity RequestIdentity, r
 	}
 	if target != "" && publishesEntry(spec) {
 		err = w.authorizeTarget(target, AccessWrite)
+		if err != nil {
+			return nil, err
+		}
+		err = w.refuseClientIn(ctx, target)
 		if err != nil {
 			return nil, err
 		}
@@ -637,7 +677,7 @@ func (w *WorkflowSession) Advance(ctx context.Context, identity RequestIdentity,
 		}
 	}
 	if request.Instance == "" || inputs > 1 {
-		return nil, fmt.Errorf("instance and at most one of report, retry_ref or cancel_ref are required; none takes the move on from where it stands")
+		return nil, fmt.Errorf("instance and at most one of report, retry_ref or cancel_ref are required; none picks up what was delivered")
 	}
 	if request.Report != nil && len(request.Report) == 0 {
 		return nil, fmt.Errorf("report must not be empty")
@@ -650,6 +690,13 @@ func (w *WorkflowSession) Advance(ctx context.Context, identity RequestIdentity,
 	if err := w.setLabel(request.Label); err != nil {
 		return nil, err
 	}
+	if err := w.failedRounds(ctx, identity, request.Instance); err != nil {
+		return nil, err
+	}
+	if err := w.idleDelegates(ctx, identity, request.Instance); err != nil {
+		return nil, err
+	}
+	live := w.liveChildren(request.Instance)
 	var (
 		serve   *engine.Serve
 		err     error
@@ -658,6 +705,11 @@ func (w *WorkflowSession) Advance(ctx context.Context, identity RequestIdentity,
 	)
 	chooser, hasChooser := request.Report["chooser"].(string)
 	choice, hasChoice := request.Report["choice"].(string)
+	if request.Report != nil {
+		if err := w.applyDeepProposal(request); err != nil {
+			return nil, err
+		}
+	}
 	if inputs == 0 {
 		serve, err = w.session.Poll(request.Instance)
 	} else if request.CancelRef != 0 {
@@ -706,6 +758,24 @@ func (w *WorkflowSession) Advance(ctx context.Context, identity RequestIdentity,
 	if err := w.session.SinkErr(); err != nil {
 		return nil, err
 	}
+	if err := w.endGoneDelegates(ctx, identity, request.Instance, live); err != nil {
+		return nil, err
+	}
+	exchanged := len(w.session.Exchange(request.Instance))
+	forked, err := w.forkOnAnswer(ctx, identity, request.Instance, serve.Dispatches)
+	if err != nil {
+		return nil, err
+	}
+	if forked != nil && len(w.session.Exchange(request.Instance)) > exchanged {
+		// The delegate delivered while it was forked: this call picks it up.
+		serve, err = w.session.Poll(request.Instance)
+		if err != nil {
+			return w.operationOutcome(err)
+		}
+	}
+	if err := w.concludeEndedForks(ctx, identity); err != nil {
+		return nil, err
+	}
 	result, err := w.publicServe(serve)
 	if err != nil {
 		return nil, err
@@ -716,7 +786,18 @@ func (w *WorkflowSession) Advance(ctx context.Context, identity RequestIdentity,
 	if landed != "" {
 		result.Instructions = strings.TrimSpace(result.Instructions + "\n\n" + landed)
 	}
+	result.Dispatches, err = w.filledDispatches(ctx, identity)
+	if forked != nil {
+		result.Dispatches = append([]*WorkflowDispatch{forked}, result.Dispatches...)
+	}
+	if err != nil {
+		return result, err
+	}
 	if serve.Status != engine.StatusRunning {
+		if serve.Instance == w.task {
+			result.Instructions = delegateEndNote(serve)
+			return result, nil
+		}
 		// The shell ending is the dialogue ending: its serve carries the way on
 		// rather than a spent position with nothing to do. Any other instance
 		// ending lands the dialogue back on the shell.
@@ -827,6 +908,9 @@ func (w *WorkflowSession) Abandon(ctx context.Context, identity RequestIdentity,
 		return WorkflowAbandonResult{}, codedRefusal(err)
 	}
 	if err := w.session.SinkErr(); err != nil {
+		return WorkflowAbandonResult{}, err
+	}
+	if err := w.concludeEndedForks(ctx, identity); err != nil {
 		return WorkflowAbandonResult{}, err
 	}
 	base, err := w.ServeShell(ctx, identity)
@@ -1193,6 +1277,15 @@ func (w *WorkflowSession) FramingFullIDs(block string) []string {
 	return w.framingFull[block]
 }
 
+// TakeStepFullIDs returns the entries the verify reading page served whole
+// since the last call, and forgets them: the lane carrying the page holds
+// them (ServeText's covers).
+func (w *WorkflowSession) TakeStepFullIDs() []string {
+	ids := w.stepFull
+	w.stepFull = nil
+	return ids
+}
+
 // CutRepeats applies the no-repeat rule to the step serves the session
 // renders, as the MCP surface serves them: an injected entry chain or
 // view prints an entry the call proves it holds as its pointer, and tags
@@ -1314,44 +1407,72 @@ func (a *Application) parkedBlock(ctx context.Context, identity RequestIdentity,
 // Ending a session is a participant act, and holding the handle is what
 // authorizes it (d-cpt-aen).
 func (a *Application) AbandonWorkflowSession(ctx context.Context, identity RequestIdentity, request WorkflowResumeRequest, reason string) (WorkflowAbandonResult, error) {
+	return a.abandonSession(ctx, identity, request, reason, true)
+}
+
+// abandonSession is the teardown by handle. Every delegate the session still
+// has live goes down with it; a delegate session torn down by its own handle
+// releases its fork in the dispatching session when releaseParent is set.
+// A launched round still running in it is stopped last.
+func (a *Application) abandonSession(ctx context.Context, identity RequestIdentity, request WorkflowResumeRequest, reason string, releaseParent bool) (WorkflowAbandonResult, error) {
 	if request.SessionID == "" {
 		return WorkflowAbandonResult{}, fmt.Errorf("sdd: session ID is required")
 	}
-	result, err := a.abandonOnce(ctx, identity, request, reason)
+	result, w, err := a.abandonOnce(ctx, identity, request, reason)
 	if isSessionConflict(err) {
-		result, err = a.abandonOnce(ctx, identity, request, reason)
+		result, w, err = a.abandonOnce(ctx, identity, request, reason)
 		if isSessionConflict(err) {
 			return WorkflowAbandonResult{}, fmt.Errorf("%w; %s", err, reorientSuffix)
 		}
 	}
-	return result, err
+	if err != nil {
+		return WorkflowAbandonResult{}, err
+	}
+	for _, live := range w.session.LiveForks() {
+		if err := a.endDelegate(ctx, identity, SessionID(live.Fork.Child.Session), "the dispatching session was abandoned"); err != nil {
+			return result, err
+		}
+	}
+	if lineage := w.session.Lineage; lineage != nil && releaseParent {
+		for _, inst := range w.session.Instances() {
+			child := engine.Link{Session: string(request.SessionID), Instance: inst.ID}
+			if err := a.releaseFork(ctx, identity, *lineage, child, "the delegate session was abandoned"); err != nil {
+				return result, err
+			}
+		}
+	}
+	_, _, stored, err := a.resolveSession(ctx, identity, request.SessionID)
+	if err != nil {
+		return result, err
+	}
+	return result, a.stopRounds(ctx, request.SessionID, stored.Events)
 }
 
 // abandonOnce replays the stored log, abandons its running instances and
 // records the end in one append. Another attach appending since the load
-// fails that append as a session conflict, which AbandonWorkflowSession
-// retries once on a fresh load (20260914-113737-d-cpt-qst bounds the retry).
-func (a *Application) abandonOnce(ctx context.Context, identity RequestIdentity, request WorkflowResumeRequest, reason string) (WorkflowAbandonResult, error) {
+// fails that append as a session conflict, which abandonSession retries
+// once on a fresh load (20260914-113737-d-cpt-qst bounds the retry).
+func (a *Application) abandonOnce(ctx context.Context, identity RequestIdentity, request WorkflowResumeRequest, reason string) (WorkflowAbandonResult, *WorkflowSession, error) {
 	_, runtime, stored, err := a.resolveSession(ctx, identity, request.SessionID)
 	if err != nil {
-		return WorkflowAbandonResult{}, err
+		return WorkflowAbandonResult{}, nil, err
 	}
 	if end := stored.Metadata.Ended; end != nil {
-		return WorkflowAbandonResult{}, endedSessionError(stored.Metadata, *end)
+		return WorkflowAbandonResult{}, nil, endedSessionError(stored.Metadata, *end)
 	}
 	w, err := a.newWorkflow(ctx, identity, runtime.options.Project.ID, sessionBindingFrom(stored), stored.Metadata.Branch)
 	if err != nil {
-		return WorkflowAbandonResult{}, err
+		return WorkflowAbandonResult{}, nil, err
 	}
 	events, err := decodeWorkflowEvents(stored.Events)
 	if err != nil {
-		return WorkflowAbandonResult{}, err
+		return WorkflowAbandonResult{}, nil, err
 	}
 	sink := &bufferSink{}
 	resolve := func(canonical string) (*engine.Spec, error) { return w.loadProcedure(canonical) }
 	w.session, err = w.engine.ReplaySession(string(request.SessionID), stored.Metadata.Participant, events, resolve, sink)
 	if err != nil {
-		return WorkflowAbandonResult{}, fmt.Errorf("replaying session %s: %w", request.SessionID, err)
+		return WorkflowAbandonResult{}, nil, fmt.Errorf("replaying session %s: %w", request.SessionID, err)
 	}
 	result := WorkflowAbandonResult{Abandoned: true, Session: stored.Metadata.ID, Label: w.session.Label}
 	for _, inst := range w.session.Instances() {
@@ -1360,7 +1481,7 @@ func (a *Application) abandonOnce(ctx context.Context, identity RequestIdentity,
 		}
 		if !request.Person {
 			if err := w.session.RefuseUnattendedAbandon(inst.ID); err != nil {
-				return WorkflowAbandonResult{}, codedRefusal(err)
+				return WorkflowAbandonResult{}, nil, codedRefusal(err)
 			}
 		}
 		if inst.Spec.Class != model.ProcedureClassShell {
@@ -1370,7 +1491,7 @@ func (a *Application) abandonOnce(ctx context.Context, identity RequestIdentity,
 			}
 		}
 		if err := w.session.Abandon(inst.ID, reason); err != nil {
-			return WorkflowAbandonResult{}, codedRefusal(err)
+			return WorkflowAbandonResult{}, nil, codedRefusal(err)
 		}
 	}
 	now := a.now().UTC().Round(0)
@@ -1379,20 +1500,20 @@ func (a *Application) abandonOnce(ctx context.Context, identity RequestIdentity,
 	metadata.Ended = &SessionEnd{Act: SessionAbandoned, EndedAt: now, Reason: strings.TrimSpace(reason)}
 	endPayload, err := json.Marshal(metadata.Ended)
 	if err != nil {
-		return WorkflowAbandonResult{}, err
+		return WorkflowAbandonResult{}, nil, err
 	}
 	appendData := SessionAppend{Metadata: &metadata, Events: []StoredEvent{{CodecVersion: SessionCodecVersion, Code: SessionEndedEventCode, Payload: endPayload}}}
 	for _, event := range sink.events {
 		payload, marshalErr := json.Marshal(event)
 		if marshalErr != nil {
-			return WorkflowAbandonResult{}, marshalErr
+			return WorkflowAbandonResult{}, nil, marshalErr
 		}
 		appendData.Events = append(appendData.Events, StoredEvent{CodecVersion: SessionCodecVersion, Code: WorkflowEventCode, Payload: payload})
 	}
 	if _, err := a.sessions.Append(ctx, request.SessionID, stored.Version, appendData); err != nil {
-		return WorkflowAbandonResult{}, err
+		return WorkflowAbandonResult{}, nil, err
 	}
-	return result, nil
+	return result, w, nil
 }
 
 // bufferSink collects engine events instead of persisting each, so a teardown
@@ -1571,6 +1692,13 @@ func (w *WorkflowSession) publicServe(serve *engine.Serve) (*WorkflowServe, erro
 	inst, ok := w.session.Instance(serve.Instance)
 	if ok && inst.Spec.Class == model.ProcedureClassTask {
 		result.Execution = ExecutionForkPreferred
+	}
+	if ok && w.cutRepeats && inst.Spec.Canonical == verifyProcedure && serve.Step == verifyReadStep {
+		full, err := verifyPageFullIDs(inst.Store)
+		if err != nil {
+			return nil, err
+		}
+		w.stepFull = append(w.stepFull, full...)
 	}
 	return result, nil
 }
@@ -1807,14 +1935,15 @@ func (w *WorkflowSession) appendCaughtUp(pending *engine.Event, encode func() ([
 	return err
 }
 
-// catchUp folds the events another attach of the session (another serve)
-// logged past the version this holder saw, the way replay folds them, and
-// moves the holder to the stored version. pending is the engine event being
-// appended, already applied in memory: when a folded event names its
-// instance, the holder computed that instance on a state the other attach
-// changed, and catchUp refuses as the conflict it is. A transition an
-// operation the folded events opened would have refused is refused alike
-// (Readmit). An ended session surfaces typed.
+// catchUp folds the events another attach of the session (another serve,
+// a delegate delivering) logged past the version
+// this holder saw, the way replay folds them, and moves the holder to the
+// stored version. pending is the engine event being appended, already applied
+// in memory: when a folded event names its instance,
+// the holder computed that instance on a state the other attach changed, and
+// catchUp refuses as the conflict it is. A transition an operation the folded
+// events opened would have refused is refused alike (Readmit). An ended
+// session surfaces typed.
 func (w *WorkflowSession) catchUp(pending *engine.Event) error {
 	_, _, stored, err := w.app.resolveSession(w.ctx, w.identity, w.ID())
 	if err != nil {
@@ -1898,7 +2027,8 @@ func (w *WorkflowSession) appendStoredEventsOnce(events []StoredEvent) error {
 			// dialogue — whether the user answered conclude or a quiescent session
 			// auto-concluded on leave — so the terminal record lands in the same
 			// append as the act it records (d-cpt-rw7). Written once, never revised.
-			if event.Instance == w.shell && metadata.Ended == nil {
+			ends := event.Instance == w.shell || (w.task != "" && event.Instance == w.task)
+			if ends && metadata.Ended == nil {
 				metadata.Ended = &SessionEnd{Act: SessionConcluded, EndedAt: now}
 			}
 		}

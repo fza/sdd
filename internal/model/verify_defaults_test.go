@@ -10,9 +10,11 @@ import (
 func TestEffectiveConfigValues_ShowVerifyDefaults(t *testing.T) {
 	values := verifyValuesByKey(model.EffectiveConfigValues(model.BaseConfig{}, nil, nil))
 	for key, want := range map[string]string{
-		"verify.mode":      "prose",
-		"verify.skip":      "failure",
-		"verify.prefilter": "true",
+		"verify.mode":          "prose",
+		"verify.prefilter":     "true",
+		"verify.runner":        "subagent",
+		"verify.claude.model":  "sonnet",
+		"verify.claude.effort": "medium",
 	} {
 		if got := values[key]; got.Value != want || got.Source != model.ConfigSourceDefault {
 			t.Errorf("%s = %+v, want the default %s", key, got, want)
@@ -83,7 +85,28 @@ func TestGroundingPolicy_AutoCalibrateOnByDefault(t *testing.T) {
 	}
 }
 
-// Without an llm_prefilter block a reading under a Claude host ranks with
+// verify.ranking_timeout bounds the deep reading's ranking pass: 45s by
+// default, a set duration wins, and a value that is no duration is ignored.
+func TestVerifyConfig_RankingTimeout(t *testing.T) {
+	if got := (model.VerifyConfig{}).ResolvedRankingTimeout(); got != model.DefaultRankingTimeout || got.String() != "45s" {
+		t.Fatalf("default ranking timeout %s, want 45s", got)
+	}
+	if got := (model.VerifyConfig{RankingTimeout: "20s"}).ResolvedRankingTimeout(); got.String() != "20s" {
+		t.Fatalf("set ranking timeout %s, want 20s", got)
+	}
+	bad := model.VerifyConfig{RankingTimeout: "soon"}
+	if got := bad.ResolvedRankingTimeout(); got != model.DefaultRankingTimeout {
+		t.Fatalf("an unreadable ranking timeout %s should leave the default", got)
+	}
+	if bad.KnownValues().RankingTimeout != "" {
+		t.Fatal("KnownValues should clear an unreadable ranking timeout")
+	}
+	if got := verifyValuesByKey(model.EffectiveConfigValues(model.BaseConfig{}, nil, nil))["verify.ranking_timeout"]; got.Value != "45s" || got.Source != model.ConfigSourceDefault {
+		t.Fatalf("verify.ranking_timeout = %+v, want the default 45s", got)
+	}
+}
+
+// Without an llm_prefilter block both readings under a Claude host rank with
 // Haiku through the claude CLI; any llm_prefilter value leaves ranking to the
 // configured prefilter.
 func TestClaudeHostRanking(t *testing.T) {

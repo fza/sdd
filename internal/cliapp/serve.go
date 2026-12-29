@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -450,6 +451,7 @@ func buildLocalApplication(ctx context.Context, cmd *cli.Command, graphDir, sddD
 	if err != nil {
 		return nil, "", sdd.RequestIdentity{}, err
 	}
+	workRoot := filepath.Dir(sddDir)
 	runtime, err := sdd.NewProjectRuntime(sdd.ProjectRuntimeOptions{
 		Project: sdd.ProjectRef{ID: project, DisplayName: displayName}, DefaultBranch: cfg.DefaultBranch, Language: language,
 		Dependencies: dependencies, Graph: localadapter.BranchReadStore{GraphStore: graph, Branches: targets, DefaultBranch: cfg.DefaultBranch}, Targets: targets, Branches: targets, Base: targets,
@@ -458,6 +460,7 @@ func buildLocalApplication(ctx context.Context, cmd *cli.Command, graphDir, sddD
 		Ranking: ranking, Proofs: proofs, CalibrationRuns: calibrationRuns,
 		HandEdits: localadapter.GitHandEdits{GraphDir: graphDir},
 		Grounding: groundingPolicy(cfg), Verifier: verifierPolicy(cfg), ContextTokens: cfg.LLM.ContextTokens,
+		Checkout: os.DirFS(workRoot), Commits: git.CLI{Dir: workRoot},
 	})
 	if err != nil {
 		return nil, "", sdd.RequestIdentity{}, err
@@ -489,16 +492,26 @@ func buildLocalApplication(ctx context.Context, cmd *cli.Command, graphDir, sddD
 			// so binary-shipped base facts embed once per machine in the base
 			// store, not once per connected repo.
 			memberIndex := localadapter.NewPersistentSearchIndexStore(sdd.ProjectID(cache.RepoID), cacheRoot, index.RepoKey(cache.RepoID, cache.Dir))
+			// A connected repository's checkout and commits back the files and
+			// commits a deep verifier cites there.
 			return sdd.NewProjectRuntime(sdd.ProjectRuntimeOptions{
 				Project: sdd.ProjectRef{ID: sdd.ProjectID(cache.RepoID), DisplayName: string(cache.RepoID)}, Graph: memberGraph,
 				Language: dependencyCfg.Language, Dependencies: dependencyCfg.Dependencies,
 				Embedder: memberEmbedder, SearchIndex: optionalSearchIndex(memberEmbedder, memberIndex), LLM: runner,
 				ExcludeEmbeddedFromIndex: true,
 				Verifier:                 verifierPolicy(dependencyCfg),
+				Checkout:                 os.DirFS(cache.Dir), Commits: git.CLI{Dir: cache.Dir},
 			})
 		}},
 	}
-	application, err := sdd.NewApplication(sdd.ApplicationOptions{Access: access, Sessions: sessions, StagedBlobs: blobs})
+	rounds, err := newRoundProcesses(cmd)
+	if err != nil {
+		return nil, "", sdd.RequestIdentity{}, err
+	}
+	application, err := sdd.NewApplication(sdd.ApplicationOptions{
+		Access: access, Sessions: sessions, StagedBlobs: blobs,
+		DelegateLauncher: headlessLauncher{project: project, workRoot: workRoot, cfg: cfg}, RoundProcesses: rounds,
+	})
 	if err != nil {
 		return nil, "", sdd.RequestIdentity{}, err
 	}

@@ -1506,14 +1506,17 @@ func TestInit_SharedAgentsDir_InstallDedupeAndDropPrune(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(pruned) != 0 {
-		t.Errorf("dropping codex while antigravity stays must not prune shared dir, got %+v", pruned)
+	for _, r := range pruned {
+		if r.InstallDir == filepath.Join(repo, ".agents", "skills") {
+			t.Errorf("dropping codex while antigravity stays must not prune shared dir, got %+v", r)
+		}
 	}
 	if _, err := os.Stat(sharedSkill); err != nil {
 		t.Fatalf("shared skill deleted while antigravity still active: %v", err)
 	}
 
 	// Now drop antigravity too (down to claude alone): .agents/skills/ is pruned.
+	pruned = nil
 	if err := h.Init(context.Background(), &command.InitCmd{
 		RepoRoot:            repo,
 		UserHome:            home,

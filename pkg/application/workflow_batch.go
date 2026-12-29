@@ -122,16 +122,3 @@ func (w *WorkflowSession) registerBatch(registry *engine.Registry) error {
 		},
 	})
 }
-
-func answeredOption(spec *engine.Spec, chooser, choice string) *engine.Option {
-	step := spec.StepByID[chooser]
-	if step == nil {
-		return nil
-	}
-	for i := range step.Options {
-		if step.Options[i].Choice == choice {
-			return &step.Options[i]
-		}
-	}
-	return nil
-}

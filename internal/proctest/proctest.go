@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,6 +21,7 @@ import (
 	"testing"
 
 	"github.com/networkteam/sdd/internal/model"
+	test "github.com/networkteam/sdd/internal/testsupport"
 	sdd "github.com/networkteam/sdd/pkg/application"
 	"github.com/networkteam/sdd/pkg/llm"
 	"github.com/networkteam/sdd/pkg/llm/embed"
@@ -165,13 +167,18 @@ type config struct {
 	grounding     sdd.GroundingPolicy
 	verifier      sdd.VerifierPolicy
 	contextTokens int
+	launcher      sdd.DelegateLauncher
+	clock         sdd.Clock
+	checkout      fs.FS
 	relevance     sdd.RelevanceStore
 	prefilter     sdd.Prefilter
 	events        sdd.EventStore
 	proofs        sdd.ProofStore
 	ranking       sdd.Ranking
 	embedder      embed.Embedder
+	searchIndex   sdd.SearchIndexStore
 	noEmbedder    bool
+	staged        func(sdd.StagedBlobStore) sdd.StagedBlobStore
 }
 
 // Option configures NewWorld.
@@ -213,6 +220,23 @@ func WithVerifier(policy sdd.VerifierPolicy, contextTokens int) Option {
 		c.verifier = policy
 		c.contextTokens = contextTokens
 	}
+}
+
+// WithDelegateLauncher makes the world's application launch delegates
+// through launcher, as a composition with headless launches does.
+func WithDelegateLauncher(launcher sdd.DelegateLauncher) Option {
+	return func(c *config) { c.launcher = launcher }
+}
+
+// WithClock makes clock the world's time source.
+func WithClock(clock sdd.Clock) Option {
+	return func(c *config) { c.clock = clock }
+}
+
+// WithCheckout gives the world's project a checkout the deep verifier's
+// weighing rule and its findings look cited paths up in.
+func WithCheckout(checkout fs.FS) Option {
+	return func(c *config) { c.checkout = checkout }
 }
 
 // WithGrounding sets the world project's whole grounding policy.
@@ -261,9 +285,20 @@ var flatEmbedder = embed.EmbedderFunc{Space: "test:flat", Run: func(_ context.Co
 	return result, nil
 }}
 
-// WithRanking sets the ranking judge the world's project gives a Claude host.
+// WithRanking gives the world's project the deep reading's ranking.
 func WithRanking(ranking sdd.Ranking) Option {
 	return func(c *config) { c.ranking = ranking }
+}
+
+// WithStagedStore has the application work on view's view of the world's
+// staged store; World.Staged stays the store itself.
+func WithStagedStore(view func(sdd.StagedBlobStore) sdd.StagedBlobStore) Option {
+	return func(c *config) { c.staged = view }
+}
+
+// WithSearch sets up search by meaning over the embedder and index.
+func WithSearch(embedder embed.Embedder, index sdd.SearchIndexStore) Option {
+	return func(c *config) { c.embedder, c.searchIndex = embedder, index }
 }
 
 // WithFinalizers configures required completion after publication.
@@ -357,9 +392,12 @@ type World struct {
 	Sessions sdd.SessionStore
 	// SessionsDir holds the session logs Sessions writes, <session>.jsonl.
 	SessionsDir string
+	// Rounds runs the rounds a world with a delegate launcher launches.
+	Rounds *test.RoundProcesses
 
 	options        sdd.ApplicationOptions
 	runtimeOptions sdd.ProjectRuntimeOptions
+	sessions       *test.ProcessSessions
 	dropped        map[string]bool
 }
 
@@ -453,7 +491,7 @@ func NewWorld(t *testing.T, opts ...Option) *World {
 	script := &LLMScript{Summary: "A generated summary."}
 	options := sdd.ProjectRuntimeOptions{
 		Project: sdd.ProjectRef{ID: "proctest"}, DefaultBranch: "main",
-		Graph: graph, LLM: script, Finalizers: cfg.finalizers, Grounding: cfg.grounding, Verifier: cfg.verifier, Relevance: cfg.relevance, Prefilter: cfg.prefilter, Events: cfg.events, ContextTokens: cfg.contextTokens,
+		Graph: graph, LLM: script, Finalizers: cfg.finalizers, Grounding: cfg.grounding, Verifier: cfg.verifier, Checkout: cfg.checkout, Relevance: cfg.relevance, Prefilter: cfg.prefilter, Events: cfg.events, ContextTokens: cfg.contextTokens,
 		Proofs: cfg.proofs, Ranking: cfg.ranking,
 	}
 	if !cfg.noEmbedder {
@@ -461,6 +499,9 @@ func NewWorld(t *testing.T, opts ...Option) *World {
 			cfg.embedder = flatEmbedder
 		}
 		options.Embedder, options.SearchIndex = cfg.embedder, localadapter.NewMemorySearchIndexStore()
+		if cfg.searchIndex != nil {
+			options.SearchIndex = cfg.searchIndex
+		}
 	}
 	var dropped map[string]bool
 	if len(cfg.branchDirs) > 0 {
@@ -477,10 +518,23 @@ func NewWorld(t *testing.T, opts ...Option) *World {
 		options.Graph = branchReadStore{GraphStore: graph, targets: targets}
 		options.Branches = targets
 	}
+	runtime, err := sdd.NewProjectRuntime(options)
+	if err != nil {
+		t.Fatal(err)
+	}
 	world := &World{Identity: sdd.RequestIdentity{Subject: "tester"}, GraphDir: cfg.graphDir, LLM: script, Sessions: sessions, SessionsDir: sessionsDir, dropped: dropped,
 		StagedBlobDir: stagedBlobDir, Staged: blobs, GatherQuery: "the fixture graph", GatherTerms: []string{"fixture"}, GatherTopics: fixtureTopics(cfg.entries), runtimeOptions: options}
+	var staged sdd.StagedBlobStore = blobs
+	if cfg.staged != nil {
+		staged = cfg.staged(blobs)
+	}
 	world.options = sdd.ApplicationOptions{
-		Access: &accessResolver{participant: cfg.participant, dialogue: cfg.dialogue}, Sessions: sessions, StagedBlobs: blobs,
+		Access: &accessResolver{runtime: runtime, participant: cfg.participant, dialogue: cfg.dialogue}, Sessions: sessions, StagedBlobs: staged, DelegateLauncher: cfg.launcher, Clock: cfg.clock,
+	}
+	if cfg.launcher != nil {
+		world.Rounds = test.NewRoundProcesses(t)
+		world.options.RoundProcesses = world.Rounds
+		world.Rounds.Runs(world.options, world.Identity)
 	}
 	world.Restart(t)
 	return world
@@ -488,15 +542,21 @@ func NewWorld(t *testing.T, opts ...Option) *World {
 
 // Restart replaces the world's application and project runtime with fresh
 // ones over the same stores, as a server that started anew, holding nothing
-// in memory.
+// in memory; the application it replaces writes nothing more.
 func (w *World) Restart(t *testing.T) {
 	t.Helper()
-	runtime, err := sdd.NewProjectRuntime(w.runtimeOptions)
-	if err != nil {
-		t.Fatal(err)
+	if w.sessions != nil {
+		w.sessions.Kill()
+		runtime, err := sdd.NewProjectRuntime(w.runtimeOptions)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.options.Access.(*accessResolver).runtime = runtime
 	}
-	w.options.Access.(*accessResolver).runtime = runtime
-	application, err := sdd.NewApplication(w.options)
+	w.sessions = &test.ProcessSessions{SessionStore: w.options.Sessions}
+	options := w.options
+	options.Sessions = w.sessions
+	application, err := sdd.NewApplication(options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -583,6 +643,13 @@ func (s *Session) StartChild(t *testing.T, canonical string, params map[string]a
 		t.Fatal(err)
 	}
 	return serve
+}
+
+// StartChildErr starts a procedure under a spawning parent and returns the
+// error a refused start or launch gives.
+func (s *Session) StartChildErr(t *testing.T, canonical string, params map[string]any, parent string) (*sdd.WorkflowServe, error) {
+	t.Helper()
+	return s.WF.Start(t.Context(), s.World.Identity, sdd.WorkflowStartRequest{Canonical: canonical, Params: params, Parent: parent, ClientName: s.Client})
 }
 
 // Report sends state fields to the instance's current step.
@@ -712,6 +779,17 @@ func LoadEntry(t *testing.T, graphDir, id string) *model.Entry {
 		t.Fatal(err)
 	}
 	return entry
+}
+
+// Delegate opens a delegate child session by the handle its dispatch
+// carried, as the launched delegate does.
+func (w *World) Delegate(t *testing.T, dispatch *sdd.WorkflowDispatch) *Session {
+	t.Helper()
+	workflow, err := w.App.RefreshWorkflow(t.Context(), w.Identity, dispatch.Session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Session{World: w, WF: workflow, ID: dispatch.Session}
 }
 
 // fixtureTopics are the topics a world's check lists by default: the

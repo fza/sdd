@@ -4,8 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
 	mcpserver "github.com/networkteam/sdd/pkg/mcpapp"
 )
 
@@ -41,13 +39,4 @@ func TestNamelessClient_InAutoModeIsRefusedOnlyACapture(t *testing.T) {
 	if text, isError := callOutcome(t, cs, "abandon", map[string]any{"session": door.Session, "reason": "done"}); isError {
 		t.Errorf("abandon should serve a nameless client, got %s", text)
 	}
-}
-
-func callOutcome(t *testing.T, cs *mcp.ClientSession, tool string, args map[string]any) (string, bool) {
-	t.Helper()
-	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: args})
-	if err != nil {
-		t.Fatalf("%s: %v", tool, err)
-	}
-	return contentText(res), res.IsError
 }

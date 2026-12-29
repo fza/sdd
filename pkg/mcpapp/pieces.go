@@ -36,12 +36,14 @@ func heldLine(names []string) string {
 }
 
 // composeInstructions serves the step's lanes: a lane the call holds becomes
-// its pointer, the rest serve in full.
+// its pointer, the rest serve in full. A lane carrying an entry the verify
+// reading page served whole holds that entry too.
 func composeInstructions(ss *shellSession, serve *sdd.WorkflowServe) string {
 	lanes := serve.InstructionLanes
 	if len(lanes) == 0 {
 		return serve.Instructions
 	}
+	pageFull := ss.root.TakeStepFullIDs()
 	var fresh, held []string
 	for _, lane := range lanes {
 		name := "lane " + lane.Name
@@ -49,7 +51,7 @@ func composeInstructions(ss *shellSession, serve *sdd.WorkflowServe) string {
 		if lane.Authored {
 			served = ss.root.ServeAuthoredText(name, lane.Text)
 		} else {
-			served = ss.root.ServeText(name, lane.Text, nil)
+			served = ss.root.ServeText(name, lane.Text, carried(pageFull, lane.Text))
 		}
 		if served.Held {
 			held = append(held, name)
@@ -65,6 +67,16 @@ func composeInstructions(ss *shellSession, serve *sdd.WorkflowServe) string {
 		text += "\n\n" + heldLine(held)
 	}
 	return serve.ComposeInstructions(text)
+}
+
+func carried(ids []string, text string) []string {
+	var in []string
+	for _, id := range ids {
+		if strings.Contains(text, id) {
+			in = append(in, id)
+		}
+	}
+	return in
 }
 
 // composeFraming serves the framing blocks per block: a graph write that

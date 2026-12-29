@@ -225,12 +225,17 @@ func (h *Handler) Init(ctx context.Context, cmd *command.InitCmd) error {
 			// render another project relies on — the recorded list still updates
 			// below, leaving the shared render in place.
 			if effectiveScope == model.ScopeProject {
-				dropped, err := model.DroppedSkillTargets(recordedAgents, effectiveAgents, effectiveScope, cmd.RepoRoot, cmd.UserHome)
+				skills, definitions, err := model.DroppedInstallTargets(recordedAgents, effectiveAgents, effectiveScope, cmd.RepoRoot, cmd.UserHome)
 				if err != nil {
-					return fmt.Errorf("resolving dropped skill targets: %w", err)
+					return fmt.Errorf("resolving dropped agent targets: %w", err)
 				}
-				if len(dropped) > 0 {
-					if err := h.pruneAgentSkills(ctx, dropped, effectiveScope, cmd, &touched); err != nil {
+				if len(skills) > 0 {
+					if err := h.pruneAgentSkills(ctx, skills, effectiveScope, cmd, &touched); err != nil {
+						return err
+					}
+				}
+				if len(definitions) > 0 {
+					if err := h.pruneAgentDefinitions(ctx, definitions, effectiveScope, cmd, &touched); err != nil {
 						return err
 					}
 				}
@@ -366,8 +371,9 @@ func (h *Handler) Init(ctx context.Context, cmd *command.InitCmd) error {
 	}
 
 	// Install (or refresh) the embedded skill bundle, deduplicating agents that
-	// share an install directory (such as codex and antigravity on project scope).
-	skillTargets, err := model.DeduplicateSkillTargets(effectiveAgents, effectiveScope, cmd.RepoRoot, cmd.UserHome)
+	// share an install directory (such as codex and antigravity on project
+	// scope) unless they carry agent definitions of their own.
+	skillTargets, err := model.SkillInstallTargets(effectiveAgents, effectiveScope, cmd.RepoRoot, cmd.UserHome)
 	if err != nil {
 		return fmt.Errorf("resolving skill install targets: %w", err)
 	}
@@ -617,6 +623,44 @@ func (h *Handler) pruneAgentSkills(ctx context.Context, dropped []model.AgentTar
 			_ = os.Remove(status.InstallDir)
 		}
 
+		if cmd.OnAgentSkillsPruned != nil && result.TouchedAnything() {
+			cmd.OnAgentSkillsPruned(result)
+		}
+	}
+	return nil
+}
+
+// pruneAgentDefinitions removes the subagent definitions of dropped targets
+// whose skill directory another target still uses, under pruneAgentSkills'
+// rule: unmodified files go, edited ones stay unless --force.
+func (h *Handler) pruneAgentDefinitions(ctx context.Context, dropped []model.AgentTarget, scope model.Scope, cmd *command.InitCmd, touched *[]string) error {
+	for _, target := range dropped {
+		status, err := h.reader.SkillStatus(ctx, query.SkillStatusQuery{
+			Target:   target,
+			Scope:    scope,
+			RepoRoot: cmd.RepoRoot,
+			UserHome: cmd.UserHome,
+		})
+		if err != nil {
+			return fmt.Errorf("classifying %s agent definitions for prune: %w", target, err)
+		}
+		agentDir, err := model.AgentDefinitionDir(target, scope, cmd.RepoRoot, cmd.UserHome)
+		if err != nil {
+			return fmt.Errorf("resolving %s agent definition dir: %w", target, err)
+		}
+
+		var files []prunable
+		for _, e := range status.Entries {
+			if filepath.Dir(e.AbsPath) != agentDir || e.Status == model.SkillStatusMissing {
+				continue
+			}
+			files = append(files, prunable{absPath: e.AbsPath, modified: e.Status == model.SkillStatusModified})
+		}
+
+		result, err := removePrunable(files, target, agentDir, cmd.Force, touched)
+		if err != nil {
+			return err
+		}
 		if cmd.OnAgentSkillsPruned != nil && result.TouchedAnything() {
 			cmd.OnAgentSkillsPruned(result)
 		}
@@ -1013,6 +1057,7 @@ func writeLocalSettings(sddDir string, cmd *command.InitCmd) error {
 	settings := []struct{ key, value string }{
 		{"participant", cmd.Participant},
 		{"dialogue.mode", string(cmd.DialogueMode)},
+		{"verify.runner", string(cmd.VerifierRunner)},
 	}
 	configLocalPath := filepath.Join(sddDir, "config.local.yaml")
 	for _, setting := range settings {

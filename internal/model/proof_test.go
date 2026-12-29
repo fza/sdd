@@ -126,7 +126,7 @@ func TestDetectionRate(t *testing.T) {
 	}
 }
 
-func TestCaptureProofs_TalliesTheCheckAndRecordsRescueMisses(t *testing.T) {
+func TestCaptureProofs_TalliesTheCheckAndRecordsRescueAndVerifierMisses(t *testing.T) {
 	reading := &model.Reading{}
 	reading.Fold(model.ReadPayload{Prefilter: &model.PrefilterPayload{
 		Judge: "j", Subject: "s", Cut: 100,
@@ -134,7 +134,8 @@ func TestCaptureProofs_TalliesTheCheckAndRecordsRescueMisses(t *testing.T) {
 		SetAside: []string{"t1", "t2"}, Below: []string{"f1", "f2"},
 		Hiding: []model.RuleMark{{Rule: model.RuleThreshold, Step: model.StepFull, Would: 2}, {Rule: model.RuleFarFloor, Step: model.StepNarrowed, Would: 3}},
 	}})
-	records := model.CaptureProofs("e", reading, model.CaptureEvidence{Answered: []string{"t2", "ref", "close"}}, proofTime)
+	findings := []model.DeepFinding{{Basis: []string{"f2", "t2"}}}
+	records := model.CaptureProofs("e", reading, model.CaptureEvidence{Answered: []string{"t2", "ref", "close"}, Findings: findings}, proofTime)
 	if len(records.Tallies) != 1 {
 		t.Fatalf("tallies %+v: one per judge", records.Tallies)
 	}
@@ -157,8 +158,8 @@ func TestCaptureProofs_TalliesTheCheckAndRecordsRescueMisses(t *testing.T) {
 			t.Fatalf("miss %+v should name capture, judge and time", miss)
 		}
 	}
-	if len(got) != 1 || got["t2"] != model.DetectRescue {
-		t.Fatalf("misses %+v: a referenced hidden entry is a rescue, once", records.Misses)
+	if len(got) != 2 || got["t2"] != model.DetectRescue || got["f2"] != model.DetectVerifier {
+		t.Fatalf("misses %+v: a referenced hidden entry is a rescue, one a finding rests on a verifier miss, each once", records.Misses)
 	}
 }
 

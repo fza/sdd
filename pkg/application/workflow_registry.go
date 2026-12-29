@@ -45,6 +45,7 @@ func (w *WorkflowSession) buildRegistry() (*engine.Registry, error) {
 		w.registerWorkflowTiming,
 		w.registerAuthorship,
 		w.registerBatch,
+		w.registerWorkflowDeep,
 		w.registerWorkflowRecheck,
 	} {
 		if err := register(registry); err != nil {
@@ -294,7 +295,7 @@ func (w *WorkflowSession) registerWorkflowWrites(registry *engine.Registry) erro
 	}
 	if err := registry.RegisterCommand(engine.Command{
 		Doc: engine.FuncDoc{Name: "preflightEntry", Doc: "Checks the current capture draft before publication and records its findings, or the cut or timeout of its model's call.",
-			Reads: captureDraftFields, Writes: []string{"findings", "resolvedCaptureBranch", "preflightOverride", "preflightCalls", "preflightExcerpted", fieldPreflightCut, fieldPreflightTimeout, fieldPreflightSkip}},
+			Reads: captureDraftFields, Writes: []string{"findings", "resolvedCaptureBranch", "preflightOverride", "preflightCalls", "preflightExcerpted", fieldPreflightRubric, fieldPreflightCut, fieldPreflightTimeout, fieldPreflightSkip}},
 		GraphIndependent: true,
 		Fn:               w.runWorkflowPreflight,
 	}); err != nil {
@@ -424,7 +425,10 @@ func (w *WorkflowSession) draftFromStore(store *engine.Store) EntryDraft {
 	}
 	skip, _ := store.Get("skipGrounding")
 	draft.SkipGrounding, _ = skip.(bool)
-	draft.VerificationSkip, _ = workflowStoreString(store, fieldPreflightSkip)
+	draft.VerificationSkip = deepSkipCause(store)
+	if skip, _ := workflowStoreString(store, fieldPreflightSkip); skip != "" {
+		draft.VerificationSkip = skip
+	}
 	if index, ok := workflowStoreDocument(store, "index"); ok {
 		title, _ := index["title"].(string)
 		topic, _ := index["topic"].(string)

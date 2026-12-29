@@ -85,10 +85,10 @@ func TestUnknownConfigKeysReportsAMisplacedVerifyValue(t *testing.T) {
 	if err := os.MkdirAll(sddDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(sddDir, "config.yaml"), []byte("verify:\n  mode: prose\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(sddDir, "config.yaml"), []byte("verify:\n  mode: deep\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(localPath, []byte("verify:\n  mode: grounding\n"), 0o644); err != nil {
+	if err := os.WriteFile(localPath, []byte("verify:\n  mode: prose\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	f := finders.New(finders.Options{Repos: repos.NewRegistry(repos.Locations{ConfigPath: filepath.Join(dir, "global.yaml"), CacheRoot: filepath.Join(dir, "cache")})})

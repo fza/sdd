@@ -263,7 +263,15 @@ type Session struct {
 	// QuestionTool says how the agent puts a choice to its person
 	// (model.QuestionTool); empty reads as the neutral wording.
 	QuestionTool string
+	// Lineage names the dispatching instance of a delegate child session; nil
+	// on every session a user dialogue opened.
+	Lineage *Link
 
+	courier  Courier
+	stepDone StepDone
+	// received holds the IDs of accepted deliveries, so a repeated one lands
+	// once.
+	received  map[string]bool
 	engine    *Engine
 	sink      EventSink
 	now       func() time.Time
@@ -360,12 +368,16 @@ func (e *Engine) NewSession(id, participant string, sink EventSink, opts ...Sess
 		now:         time.Now,
 		instances:   map[string]*Instance{},
 		reads:       map[string]ReadDepth{},
+		received:    map[string]bool{},
 	}
 	for _, o := range opts {
 		o(s)
 	}
 	if sink != nil {
 		meta := map[string]any{"participant": participant}
+		if s.Lineage != nil {
+			meta["parent"] = linkData(*s.Lineage)
+		}
 		// A guided session's header stays as it always was; an absent mode
 		// reads back as guided.
 		if s.DialogueMode.AgentAnswers() {
@@ -566,6 +578,18 @@ func (s *Session) ReadDepthOf(id string) ReadDepth {
 	return s.reads[id]
 }
 
+// fullReads lists the entries served in full, sorted.
+func (s *Session) fullReads() []string {
+	var ids []string
+	for id, depth := range s.reads {
+		if depth == ReadFull {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
 // Reorient records the consumer's request for the session's position and
 // makes the call in flight serve every piece in full.
 func (s *Session) Reorient() {
@@ -647,6 +671,9 @@ func (s *Session) Start(spec *Spec, params map[string]any, parent string) (*Serv
 	defer s.endProgression()
 	if len(spec.Steps) == 0 {
 		return nil, fmt.Errorf("procedure %s: no steps", spec.Canonical)
+	}
+	if err := s.startDelegateCheck(spec); err != nil {
+		return nil, err
 	}
 	if parent != "" {
 		if _, ok := s.instances[parent]; !ok {
@@ -730,23 +757,15 @@ func (s *Session) seedFromParent(inst *Instance, parent string) (map[string]any,
 		return nil, nil // the pending seed was declared for a different child procedure
 	}
 
+	values, err := seedValues(p, inst.Spec)
+	if err != nil {
+		return nil, err
+	}
 	seed := make(map[string]any)
-	for _, childField := range slices.Sorted(maps.Keys(p.dispatchSeed)) {
-		parentField := p.dispatchSeed[childField]
-		if _, declared := inst.Spec.State[childField]; !declared {
-			target := "not declared"
-			if _, isParam := inst.Spec.Params[childField]; isParam {
-				target = "declared under params, not state"
-			}
-			return nil, fmt.Errorf("dispatch seed %q ← parent %q cannot land: field %q is %s in %s; a seeded field must be declared state", childField, parentField, childField, target, inst.Spec.Canonical)
-		}
+	for childField, v := range values {
 		if inst.Store.Has(childField) {
 			continue // already set on this instance — never overwrite
 		}
-		if !p.Store.Has(parentField) {
-			continue // the parent has no evidence to hand down under this name
-		}
-		v, _ := p.Store.Get(parentField)
 		seed[childField] = v
 	}
 
@@ -757,6 +776,28 @@ func (s *Session) seedFromParent(inst *Instance, parent string) (map[string]any,
 		return nil, fmt.Errorf("seeding from parent %s: %w", parent, err)
 	}
 	return seed, nil
+}
+
+// seedValues reads the values the parent's armed dispatch seed hands to a
+// child of spec: one per seed mapping whose parent field holds a value.
+func seedValues(p *Instance, spec *Spec) (map[string]any, error) {
+	values := make(map[string]any)
+	for _, childField := range slices.Sorted(maps.Keys(p.dispatchSeed)) {
+		parentField := p.dispatchSeed[childField]
+		if _, declared := spec.State[childField]; !declared {
+			target := "not declared"
+			if _, isParam := spec.Params[childField]; isParam {
+				target = "declared under params, not state"
+			}
+			return nil, fmt.Errorf("dispatch seed %q ← parent %q cannot land: field %q is %s in %s; a seeded field must be declared state", childField, parentField, childField, target, spec.Canonical)
+		}
+		if !p.Store.Has(parentField) {
+			continue // the parent has no evidence to hand down under this name
+		}
+		v, _ := p.Store.Get(parentField)
+		values[childField] = v
+	}
+	return values, nil
 }
 
 // recordDispatchSeed sets the parent instance's dispatch context to exactly
@@ -770,12 +811,17 @@ func (s *Session) seedFromParent(inst *Instance, parent string) (map[string]any,
 // Not consume-once: a junction that fans out several children — evaluate
 // recording several findings — seeds each until another option changes it.
 func recordDispatchSeed(inst *Instance, opt *Option) {
-	if opt.Dispatch != nil && len(opt.Dispatch.Seed) > 0 {
+	if opt.Dispatch != nil {
 		inst.dispatchSeed = opt.Dispatch.Seed
+		inst.dispatchReceive = opt.Dispatch.Receive
+		inst.dispatchSend = opt.Dispatch.Send
 		inst.dispatchProcedure = opt.Dispatch.Procedure
+		inst.forkPending = len(opt.Dispatch.Receive)+len(opt.Dispatch.Send) > 0
 		return
 	}
 	inst.dispatchSeed = nil
+	inst.dispatchReceive = nil
+	inst.dispatchSend = nil
 	inst.dispatchProcedure = ""
 }
 
@@ -800,6 +846,9 @@ func (s *Session) Report(instanceID string, fields map[string]any) (*Serve, erro
 	if len(fields) == 0 {
 		return nil, fmt.Errorf("empty report — send state fields or a chooser answer")
 	}
+	if err := rejectDeliveryOnly(inst.Spec, fields); err != nil {
+		return nil, err
+	}
 
 	written, err := inst.Store.WriteState(fields)
 	if err != nil {
@@ -817,6 +866,12 @@ func (s *Session) Report(instanceID string, fields map[string]any) (*Serve, erro
 	if err := s.checkSink(); err != nil {
 		return nil, err
 	}
+	if err := s.sendFills(inst, written); err != nil {
+		return nil, err
+	}
+	if err := s.endGoneForks(inst, written); err != nil {
+		return nil, err
+	}
 	s.clearCancellation(inst.ID)
 	if inst.currentStep().Op == "" {
 		inst.interactionStep = inst.Step
@@ -826,40 +881,6 @@ func (s *Session) Report(instanceID string, fields map[string]any) (*Serve, erro
 		return nil, err
 	}
 	return s.serve(inst)
-}
-
-// Poll cascades the instance from where it stands without writing anything,
-// then serves it: a gate the dialogue mode or the config opened since passes,
-// any other step serves again.
-func (s *Session) Poll(instanceID string) (*Serve, error) {
-	if err := s.checkProgression(); err != nil {
-		return nil, err
-	}
-	defer s.endProgression()
-	inst, ok := s.instances[instanceID]
-	if !ok {
-		return nil, fmt.Errorf("no instance %q", instanceID)
-	}
-	if inst.Status != StatusRunning {
-		return nil, fmt.Errorf("instance %s has ended (%s)", instanceID, inst.Outcome)
-	}
-	if inst.foreign {
-		return nil, foreignMoveRefusal(inst)
-	}
-	if err := s.cascade(inst); err != nil {
-		return nil, err
-	}
-	return s.serve(inst)
-}
-
-// UserWords returns the person's words relayed with the instance's answers,
-// in order: what the person said during the move.
-func (s *Session) UserWords(instanceID string) []string {
-	inst, ok := s.instances[instanceID]
-	if !ok {
-		return nil
-	}
-	return slices.Clone(inst.userWords)
 }
 
 // Answer resolves the pending chooser at the instance's current step: the
@@ -990,13 +1011,25 @@ func (s *Session) AnswerWith(instanceID, chooser, choice string, fields map[stri
 			return nil, err
 		}
 	}
+	// The option's command judges the answer first, so a refused answer
+	// sends its delegate nothing.
+	if err := s.sendFills(inst, slices.Sorted(maps.Keys(fields))); err != nil {
+		return nil, err
+	}
 	if err := s.transitionTo(inst, opt.To, false); err != nil {
 		return nil, err
 	}
 	if err := s.cascade(inst); err != nil {
 		return nil, err
 	}
-	return s.serve(inst)
+	sv, err := s.serve(inst)
+	if err != nil {
+		return nil, err
+	}
+	if opt.Dispatch != nil {
+		sv.Dispatches = opt.Dispatch.Procedure
+	}
+	return sv, nil
 }
 
 // Serve re-serves the instance's current position without advancing it —
@@ -1138,6 +1171,13 @@ func (s *Session) applyEvent(ev Event, resolve SpecResolver) error {
 			s.DialogueMode = model.DialogueMode(mode)
 			s.DialogueSource, _ = ev.Data["dialogueSource"].(string)
 		}
+		if parent, ok := ev.Data["parent"].(map[string]any); ok {
+			lineage := linkFrom(parent)
+			s.Lineage = &lineage
+		}
+
+	case EventForked, EventForkEnded, EventDelivered, EventReceived:
+		return s.applyDeliveryEvent(ev)
 
 	case EventLabeled:
 		if l, ok := ev.Data["label"].(string); ok {
@@ -1288,6 +1328,12 @@ func (s *Session) applyEvent(ev Event, resolve SpecResolver) error {
 			return err
 		}
 		to, _ := ev.Data["to"].(string)
+		switch consumed := ev.Data["consumed"].(type) {
+		case []string:
+			inst.consume(consumed)
+		case []any:
+			inst.consume(asStrings(consumed))
+		}
 		switch {
 		case IsEndTarget(to):
 			// The paired completed/abandoned event carries the terminal

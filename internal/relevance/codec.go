@@ -36,6 +36,7 @@ const (
 	recordStep   = 'd'
 	flagAudit    = 1
 	flagReplay   = 2
+	flagOpened   = 4
 	flagFlipped  = 8
 	flagFloor    = 16
 )
@@ -67,6 +68,9 @@ func Encode(batch model.RelevanceBatch) []byte {
 		var flags byte
 		if record.Verdict.Audit {
 			flags |= flagAudit
+		}
+		if record.Verdict.OpenedHidden {
+			flags |= flagOpened
 		}
 		if record.Verdict.Flipped {
 			flags |= flagFlipped
@@ -129,7 +133,7 @@ func Decode(data []byte) (model.RelevanceBatch, error) {
 				return model.RelevanceBatch{}, err
 			}
 			batch.Readers = append(batch.Readers, model.ReaderRecord{Pair: pair, Verdict: model.ReaderVerdict{
-				Code: model.ReaderCode(tail[0]), Reason: tail[1], Audit: tail[2]&flagAudit != 0, Floor: tail[2]&flagFloor != 0, Relations: tail[3], Source: readerSource(tail[2]), Flipped: tail[2]&flagFlipped != 0,
+				Code: model.ReaderCode(tail[0]), Reason: tail[1], Audit: tail[2]&flagAudit != 0, Floor: tail[2]&flagFloor != 0, Relations: tail[3], Source: readerSource(tail[2]), OpenedHidden: tail[2]&flagOpened != 0, Flipped: tail[2]&flagFlipped != 0,
 			}})
 		case recordScore:
 			pair, err := readPair(reader, ids)

@@ -220,7 +220,7 @@ func readTag(read GroundingRead) string {
 // llm_prefilter is unset: Haiku through the claude CLI.
 const DefaultRankingModel = "claude-haiku-5-5"
 
-// ClaudeHostRanking is the prefilter block the reading ranks with on a
+// ClaudeHostRanking is the prefilter block both readings rank with on a
 // Claude host (ClaudeClient). False once llm_prefilter sets any value: then
 // the configured prefilter ranks, whatever the host.
 func (b BaseConfig) ClaudeHostRanking() (LLMPrefilterConfig, bool) {

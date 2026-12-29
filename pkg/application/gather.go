@@ -328,9 +328,9 @@ func (a *Application) gatherOn(ctx context.Context, runtime *ProjectRuntime, sel
 	for _, id := range pass.below {
 		below[id] = true
 	}
-	marked := map[string]bool{}
+	marked := map[string]string{}
 	for _, candidate := range split.Relevant {
-		marked[candidate.Entry.ID] = true
+		marked[candidate.Entry.ID] = ""
 	}
 	// A graph check shows no set-aside entry blind: no seed.
 	lines := model.PlaceLines(model.LineInput{

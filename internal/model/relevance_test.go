@@ -235,6 +235,14 @@ func TestParseReaderSource_RoundTripsAndReadsEmptyAsLive(t *testing.T) {
 	}
 }
 
+func TestReaderVerdictJoin_AnOpeningLeavesTheReadersLabel(t *testing.T) {
+	dismissed := model.ReaderVerdict{Code: model.ReaderDismissed, Reason: 1}
+	got := dismissed.Join(model.ReaderVerdict{OpenedHidden: true})
+	if got.Code != model.ReaderDismissed || got.Reason != 1 || !got.OpenedHidden {
+		t.Fatalf("join = %+v: an opening should keep the dismissal and add its flag", got)
+	}
+}
+
 // A replaced score stands even below the old one, in either direction; the
 // judge's other pairs and other judges keep theirs.
 func TestRelevanceLedger_ReplaceScoresReplacesTheJudgesScoresOfItsPairs(t *testing.T) {

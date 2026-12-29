@@ -4,7 +4,6 @@
 package proctest_test
 
 import (
-	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -14,8 +13,6 @@ import (
 	"github.com/networkteam/sdd/internal/proctest"
 	test "github.com/networkteam/sdd/internal/testsupport"
 	sdd "github.com/networkteam/sdd/pkg/application"
-	"github.com/networkteam/sdd/pkg/llm"
-	"github.com/networkteam/sdd/pkg/llm/embed"
 )
 
 // keptWorld is a capture world whose judge is scorer, over the capture
@@ -39,22 +36,6 @@ func keptWorld(t *testing.T, connID string, scorer *test.ScriptedScorer) (*proct
 		proctest.WithEmbedder(kappaEmbedder()), proctest.WithEntries(entries...))
 	world.GatherTopics = nil
 	return world, session
-}
-
-// kappaEmbedder places every text holding kappa on one axis and the rest on
-// the other.
-func kappaEmbedder() embed.Embedder {
-	return embed.EmbedderFunc{Space: "test:kappa", Run: func(_ context.Context, request embed.Request) (embed.Result, error) {
-		result := embed.Result{Identity: llm.Identity{Provider: "test", Model: "kappa"}}
-		for _, text := range request.Texts {
-			vector := []float32{0.05, 1}
-			if strings.Contains(strings.ToLower(text), "kappa") {
-				vector = []float32{1, 0.05}
-			}
-			result.Vectors = append(result.Vectors, vector)
-		}
-		return result, nil
-	}}
 }
 
 func keptDraft(body string) map[string]any {

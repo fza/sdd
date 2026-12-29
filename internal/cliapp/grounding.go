@@ -23,7 +23,7 @@ func groundingCmd() *cli.Command {
 				Usage: "Show the labels, the ranking judge's calibration and the hiding rules' steps, proofs and misses",
 				Flags: []cli.Flag{
 					&cli.BoolFlag{Name: "exclude-replay", Usage: "Calibrate on the labels of live captures alone, leaving out those seeded from replayed ones"},
-					&cli.BoolFlag{Name: "verbose", Usage: "Show the ranking judge's full calibration: label weights and kinds, thresholds, ranking recall, drift steps and precision per reason code"},
+					&cli.BoolFlag{Name: "verbose", Usage: "Show the ranking judge's full calibration: label weights and kinds, thresholds, ranking recall, drift steps, opened hidden entries and precision per reason code"},
 				},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					application, project, identity, err := workingApplication(ctx, cmd)

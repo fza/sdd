@@ -17,7 +17,7 @@ func TestRenderShow_EnvelopeNamesAGroundingBypass(t *testing.T) {
 	}
 }
 
-// An entry written without the verifier's verdict names the skip in the
+// An entry written without the deep verifier's verdict names the skip in the
 // show envelope.
 func TestRenderShow_EnvelopeNamesASkippedVerification(t *testing.T) {
 	e := entry("20260410-100000-s-tac-vsk", withContent("An unverified gap."), withConfidence("low"))

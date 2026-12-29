@@ -18,6 +18,7 @@ const (
 	VerifyOff       VerifyMode = "off"
 	VerifyGrounding VerifyMode = "grounding"
 	VerifyProse     VerifyMode = "prose"
+	VerifyDeep      VerifyMode = "deep"
 )
 
 // DefaultVerifyMode is the mode an unset verify.mode resolves to.
@@ -25,7 +26,7 @@ const DefaultVerifyMode = VerifyProse
 
 // AllowedValues lists the modes, loosest first.
 func (VerifyMode) AllowedValues() []string {
-	return closedValues(VerifyOff, VerifyGrounding, VerifyProse)
+	return closedValues(VerifyOff, VerifyGrounding, VerifyProse, VerifyDeep)
 }
 
 // ParseVerifyMode reads a mode, refusing one outside the set.
@@ -45,6 +46,8 @@ func (m VerifyMode) Settings() (enforce bool, verifier VerifierMode) {
 		return true, VerifierOff
 	case VerifyProse:
 		return true, VerifierProse
+	case VerifyDeep:
+		return true, VerifierDeep
 	}
 	return false, VerifierOff
 }
@@ -56,30 +59,119 @@ type VerifierMode string
 const (
 	VerifierOff   VerifierMode = "off"
 	VerifierProse VerifierMode = "prose"
+	VerifierDeep  VerifierMode = "deep"
 )
 
-// VerifierSkip is when a pre-flight the model did not judge, its answer cut
-// at the token cap or its call timed out, may be skipped, ordered from the
-// loosest to the strictest.
+// VerifierSkip is when the deep exchange, or a pre-flight answer cut at the
+// token cap, may be skipped, ordered from the loosest to the strictest.
 type VerifierSkip string
 
 const (
+	VerifierSkipWeighed VerifierSkip = "weighed"
 	VerifierSkipFailure VerifierSkip = "failure"
 	VerifierSkipNever   VerifierSkip = "never"
 )
 
 // AllowedValues lists the skips, loosest first.
 func (VerifierSkip) AllowedValues() []string {
-	return closedValues(VerifierSkipFailure, VerifierSkipNever)
+	return closedValues(VerifierSkipWeighed, VerifierSkipFailure, VerifierSkipNever)
+}
+
+// VerifierRunner is what runs a deep verifier session: the drafting agent's
+// harness as a subagent, or sdd through a headless claude or an external
+// driver.
+type VerifierRunner string
+
+const (
+	VerifierRunnerSubagent VerifierRunner = "subagent"
+	VerifierRunnerClaude   VerifierRunner = "claude"
+	VerifierRunnerDriver   VerifierRunner = "driver"
+)
+
+func (VerifierRunner) AllowedValues() []string {
+	return closedValues(VerifierRunnerSubagent, VerifierRunnerClaude, VerifierRunnerDriver)
+}
+
+// VerifierDriver is the external command a driver runner runs per round.
+type VerifierDriver struct {
+	Command string   `yaml:"command,omitempty"`
+	Args    []string `yaml:"args,omitempty"`
+}
+
+// VerifierAgent is the model and effort the deep verifier runs with, passed
+// to the claude CLI or subagent tool as written; an empty value leaves the
+// agent's own default. A driver's command picks its own.
+type VerifierAgent struct {
+	Model  string `yaml:"model,omitempty"`
+	Effort string `yaml:"effort,omitempty"`
+}
+
+// DefaultVerifierClaude is the verifier agent's default: the alias sonnet,
+// which every Claude harness accepts.
+var DefaultVerifierClaude = VerifierAgent{Model: "sonnet", Effort: "medium"}
+
+// DefaultVerifierRoundTimeout bounds one round of a delegate sdd launches
+// while verify.round_timeout is unset: long enough for a verifier reading
+// several pages, short enough that a stalled one surfaces while the user
+// still waits.
+const DefaultVerifierRoundTimeout = 10 * time.Minute
+
+// DefaultVerifierIdleTimeout is how long a capture waits on a verify
+// delegate that makes no call while verify.idle_timeout is unset.
+const DefaultVerifierIdleTimeout = 10 * time.Minute
+
+// DefaultRankingTimeout bounds the deep reading's ranking pass while
+// verify.ranking_timeout is unset: a chat judge's slowest measured call
+// and one retry of it fit.
+const DefaultRankingTimeout = 45 * time.Second
+
+// ResolvedRankingTimeout is how long the deep reading waits for its ranking
+// judge, from the pass's start: verify.ranking_timeout, else
+// DefaultRankingTimeout.
+func (c VerifyConfig) ResolvedRankingTimeout() time.Duration {
+	if d, ok := c.RankingTimeout.Duration(); ok {
+		return d
+	}
+	return DefaultRankingTimeout
+}
+
+// ClaudeEffort is a level the claude CLI's --effort takes.
+type ClaudeEffort string
+
+func (ClaudeEffort) AllowedValues() []string {
+	return []string{"low", "medium", "high", "xhigh", "max"}
+}
+
+// ClaudeAgent is the verify.claude block: a VerifierAgent whose effort the
+// claude CLI must take.
+type ClaudeAgent struct {
+	Model  string       `yaml:"model,omitempty"`
+	Effort ClaudeEffort `yaml:"effort,omitempty"`
+}
+
+// VerifierAgent returns the block as the policy carries it.
+func (a ClaudeAgent) VerifierAgent() VerifierAgent {
+	return VerifierAgent{Model: a.Model, Effort: string(a.Effort)}
 }
 
 // VerifyConfig is the `verify` block. Mode and skip are policy: the
 // user-global and the committed config set them, the committed value wins,
-// and the machine-local config may only tighten them. Pointers tell an unset
-// grounding key from one a layer sets.
+// and the machine-local config may only tighten them. The runner, the
+// per-agent model and effort and the round and idle timeouts, Go durations,
+// describe the machine, so the machine-local value wins; the driver runs a command, so
+// only the user-global and machine-local layers set it. Pointers tell an
+// unset grounding key from one a layer sets.
 type VerifyConfig struct {
-	Mode VerifyMode   `yaml:"mode,omitempty"`
-	Skip VerifierSkip `yaml:"skip,omitempty"`
+	Mode         VerifyMode     `yaml:"mode,omitempty"`
+	Skip         VerifierSkip   `yaml:"skip,omitempty"`
+	Runner       VerifierRunner `yaml:"runner,omitempty"`
+	Driver       VerifierDriver `yaml:"driver,omitempty"`
+	Claude       ClaudeAgent    `yaml:"claude,omitempty"`
+	RoundTimeout VerifyDuration `yaml:"round_timeout,omitempty"`
+	IdleTimeout  VerifyDuration `yaml:"idle_timeout,omitempty"`
+	// RankingTimeout bounds the deep reading's ranking pass
+	// (ResolvedRankingTimeout).
+	RankingTimeout VerifyDuration `yaml:"ranking_timeout,omitempty"`
 	// JudgeTimeout and JudgeMinimum bound the ranking judge of a graph
 	// check (ResolvedJudgeTimeout, ResolvedJudgeMinimum).
 	JudgeTimeout  JudgeDuration `yaml:"judge_timeout,omitempty"`
@@ -94,14 +186,26 @@ type VerifyConfig struct {
 	Kinds map[Kind]VerifyMode `yaml:"kinds,omitempty"`
 }
 
+// cappedKinds are checked at most at prose while Kinds names no kind: they
+// make no claim a deep check can test, or a deep run costs more than it finds.
+var cappedKinds = []Kind{KindDone, KindActor, KindRole, KindFocus, KindAnnotation, KindInsight, KindQuestion, KindActivity, KindProcedure}
+
 // ModeFor is the mode a draft of kind is checked at: the mode Kinds names
-// for it, else Mode.
+// for it, else Mode. While Kinds names no kind, cappedKinds take at most
+// prose.
 func (c VerifyConfig) ModeFor(kind Kind) VerifyMode {
 	c = c.KnownValues()
-	if named, ok := c.Kinds[kind]; ok {
-		return named
+	mode := c.ResolvedMode()
+	if len(c.Kinds) > 0 {
+		if named, ok := c.Kinds[kind]; ok {
+			return named
+		}
+		return mode
 	}
-	return c.ResolvedMode()
+	if slices.Contains(cappedKinds, kind) && strictness(mode) > strictness(VerifyProse) {
+		return VerifyProse
+	}
+	return mode
 }
 
 // StricterKinds lists the kinds checked more strictly than kind: those an
@@ -143,24 +247,46 @@ func (Kind) AllowedValues() []string {
 
 // VerifierPolicy is the resolved verifier configuration of one project.
 type VerifierPolicy struct {
-	Mode VerifierMode
-	Skip VerifierSkip
+	Mode         VerifierMode
+	Skip         VerifierSkip
+	Runner       VerifierRunner
+	Driver       VerifierDriver
+	Claude       VerifierAgent
+	RoundTimeout time.Duration
+	IdleTimeout  time.Duration
 }
 
 // VerifierPolicy resolves the block's verifier keys against the defaults.
 func (c VerifyConfig) VerifierPolicy() VerifierPolicy {
 	c = c.KnownValues()
 	_, mode := c.ResolvedMode().Settings()
-	return VerifierPolicy{Mode: mode, Skip: c.Skip}.WithDefaults()
+	timeout, _ := c.RoundTimeout.Duration()
+	idle, _ := c.IdleTimeout.Duration()
+	return VerifierPolicy{
+		Mode: mode, Skip: c.Skip, Runner: c.Runner, Driver: c.Driver,
+		Claude: c.Claude.VerifierAgent(), RoundTimeout: timeout, IdleTimeout: idle,
+	}.WithDefaults()
 }
 
-// WithDefaults fills the unset values: off, skip on failure.
+// WithDefaults fills the unset values: off, skip on failure, a subagent
+// runner, the default verifier model and effort, and the default round and
+// idle timeouts.
 func (p VerifierPolicy) WithDefaults() VerifierPolicy {
 	if p.Mode == "" {
 		p.Mode = VerifierOff
 	}
 	if p.Skip == "" {
 		p.Skip = VerifierSkipFailure
+	}
+	if p.Runner == "" {
+		p.Runner = VerifierRunnerSubagent
+	}
+	p.Claude = mergeVerifierAgent(DefaultVerifierClaude, p.Claude)
+	if p.RoundTimeout <= 0 {
+		p.RoundTimeout = DefaultVerifierRoundTimeout
+	}
+	if p.IdleTimeout <= 0 {
+		p.IdleTimeout = DefaultVerifierIdleTimeout
 	}
 	return p
 }
@@ -174,6 +300,21 @@ func (c VerifyConfig) KnownValues() VerifyConfig {
 	}
 	if !isClosedValue(c.Skip) {
 		c.Skip = ""
+	}
+	if !isClosedValue(c.Runner) {
+		c.Runner = ""
+	}
+	if !isClosedValue(c.Claude.Effort) {
+		c.Claude.Effort = ""
+	}
+	if !c.RoundTimeout.Known() {
+		c.RoundTimeout = ""
+	}
+	if !c.IdleTimeout.Known() {
+		c.IdleTimeout = ""
+	}
+	if !c.RankingTimeout.Known() {
+		c.RankingTimeout = ""
 	}
 	if !c.JudgeTimeout.Known() {
 		c.JudgeTimeout = ""
@@ -198,6 +339,22 @@ func isClosedValue[S interface {
 	ClosedValues
 }](value S) bool {
 	return slices.Contains(value.AllowedValues(), string(value))
+}
+
+// VerifyDuration is a verify.round_timeout, idle_timeout or ranking_timeout
+// value: a duration such as 10m.
+type VerifyDuration string
+
+// Known reports whether the value is unset or a positive duration.
+func (r VerifyDuration) Known() bool {
+	_, ok := r.Duration()
+	return r == "" || ok
+}
+
+// Duration is the value as a positive duration; false when it is none.
+func (r VerifyDuration) Duration() (time.Duration, bool) {
+	d, err := time.ParseDuration(string(r))
+	return d, err == nil && d > 0
 }
 
 // JudgeDuration is a verify.judge_timeout value: a duration such as 1m, or
@@ -261,10 +418,21 @@ func ignoredVerifyValues(c VerifyConfig) []IgnoredSetting {
 	}{
 		{"verify.mode", string(c.Mode), c.Mode.AllowedValues()},
 		{"verify.skip", string(c.Skip), c.Skip.AllowedValues()},
+		{"verify.runner", string(c.Runner), c.Runner.AllowedValues()},
+		{"verify.claude.effort", string(c.Claude.Effort), c.Claude.Effort.AllowedValues()},
 	} {
 		if setting.value != "" && !slices.Contains(setting.allowed, setting.value) {
 			ignored = append(ignored, IgnoredSetting{Key: setting.key, Reason: fmt.Sprintf("%q is not %s", setting.value, oneOf(setting.allowed))})
 		}
+	}
+	if !c.RoundTimeout.Known() {
+		ignored = append(ignored, IgnoredSetting{Key: "verify.round_timeout", Reason: fmt.Sprintf("%q is no positive duration such as 10m", c.RoundTimeout)})
+	}
+	if !c.IdleTimeout.Known() {
+		ignored = append(ignored, IgnoredSetting{Key: "verify.idle_timeout", Reason: fmt.Sprintf("%q is no positive duration such as 10m", c.IdleTimeout)})
+	}
+	if !c.RankingTimeout.Known() {
+		ignored = append(ignored, IgnoredSetting{Key: "verify.ranking_timeout", Reason: fmt.Sprintf("%q is no positive duration such as 45s", c.RankingTimeout)})
 	}
 	if !c.JudgeTimeout.Known() {
 		ignored = append(ignored, IgnoredSetting{Key: "verify.judge_timeout", Reason: fmt.Sprintf("%q is no duration such as 1m, nor 0", c.JudgeTimeout)})
@@ -292,6 +460,27 @@ func mergeVerifyConfig(base, overlay VerifyConfig) VerifyConfig {
 	}
 	if overlay.Skip != "" {
 		out.Skip = overlay.Skip
+	}
+	if overlay.Runner != "" {
+		out.Runner = overlay.Runner
+	}
+	if overlay.Driver.Command != "" {
+		out.Driver = overlay.Driver
+	}
+	if overlay.Claude.Model != "" {
+		out.Claude.Model = overlay.Claude.Model
+	}
+	if overlay.Claude.Effort != "" {
+		out.Claude.Effort = overlay.Claude.Effort
+	}
+	if overlay.RoundTimeout != "" {
+		out.RoundTimeout = overlay.RoundTimeout
+	}
+	if overlay.IdleTimeout != "" {
+		out.IdleTimeout = overlay.IdleTimeout
+	}
+	if overlay.RankingTimeout != "" {
+		out.RankingTimeout = overlay.RankingTimeout
 	}
 	if overlay.JudgeTimeout != "" {
 		out.JudgeTimeout = overlay.JudgeTimeout
@@ -327,6 +516,16 @@ func knownVerifyLayer(layer *PerRepoConfig) *PerRepoConfig {
 	return &known
 }
 
+func mergeVerifierAgent(base, overlay VerifierAgent) VerifierAgent {
+	if overlay.Model != "" {
+		base.Model = overlay.Model
+	}
+	if overlay.Effort != "" {
+		base.Effort = overlay.Effort
+	}
+	return base
+}
+
 // LayerSetting is an ignored setting with the layer it stands in.
 type LayerSetting struct {
 	Source ConfigValueSource
@@ -335,9 +534,10 @@ type LayerSetting struct {
 
 // HonoredVerifyLayers drops the known verify values a layer may not set where
 // it stands: a machine-local value loosening what the user-global and
-// committed layers set. A read resolves the rest and warns of each one it
-// dropped, so one misplaced value never stops sdd for everyone reading the
-// layer (20260921-174543-d-cpt-tv9); a write refuses it
+// committed layers set, a driver in the committed config, a driver runner no
+// layer names a command for. A read resolves the rest and warns of each one
+// it dropped, so one misplaced value never stops sdd for everyone reading
+// the layer (20260921-174543-d-cpt-tv9); a write refuses it
 // (VerifyKeyRefusal). files names the file behind each layer; each reason
 // names the key and the files it judges.
 func HonoredVerifyLayers(global BaseConfig, committed, local *PerRepoConfig, files map[ConfigValueSource]string) (BaseConfig, *PerRepoConfig, *PerRepoConfig, []LayerSetting) {
@@ -350,7 +550,7 @@ func HonoredVerifyLayers(global BaseConfig, committed, local *PerRepoConfig, fil
 			return global, committed, local, dropped
 		}
 		problem := problems[0]
-		source, ok := dropVerifyValue(problem.key, local)
+		source, ok := dropVerifyValue(problem.key, &global, committed, local)
 		if !ok {
 			return global, committed, local, dropped
 		}
@@ -360,8 +560,11 @@ func HonoredVerifyLayers(global BaseConfig, committed, local *PerRepoConfig, fil
 
 // dropVerifyValue clears the value a verify layer problem under key stands
 // on, in the layer holding it; false when no layer holds one to clear.
-func dropVerifyValue(key string, local *PerRepoConfig) (ConfigValueSource, bool) {
+func dropVerifyValue(key string, global *BaseConfig, committed, local *PerRepoConfig) (ConfigValueSource, bool) {
 	switch {
+	case key == "verify.driver" && committed != nil:
+		committed.Verify.Driver = VerifierDriver{}
+		return ConfigSourceProject, true
 	case key == "verify.mode" && local != nil:
 		local.Verify.Mode = ""
 		return ConfigSourceLocal, true
@@ -376,6 +579,18 @@ func dropVerifyValue(key string, local *PerRepoConfig) (ConfigValueSource, bool)
 		local.Verify.Kinds = maps.Clone(local.Verify.Kinds)
 		delete(local.Verify.Kinds, kind)
 		return ConfigSourceLocal, true
+	case key == "verify.runner":
+		switch {
+		case local != nil && local.Verify.Runner != "":
+			local.Verify.Runner = ""
+			return ConfigSourceLocal, true
+		case committed != nil && committed.Verify.Runner != "":
+			committed.Verify.Runner = ""
+			return ConfigSourceProject, true
+		case global.Verify.Runner != "":
+			global.Verify.Runner = ""
+			return ConfigSourceGlobal, true
+		}
 	}
 	return "", false
 }
@@ -420,8 +635,12 @@ func verifyLayerProblems(global BaseConfig, committed, local *PerRepoConfig, fil
 		}{ConfigSourceLocal, local.BaseConfig})
 	}
 	for _, layer := range layers {
-		for _, unknown := range ignoredVerifyValues(layer.cfg.Verify) {
+		verify := layer.cfg.Verify
+		for _, unknown := range ignoredVerifyValues(verify) {
 			refuse(unknown.Key, fmt.Errorf("%s: %s %s", layerFile(layer.source, files), unknown.Key, unknown.Reason))
+		}
+		if layer.source == ConfigSourceProject && verify.Driver.Command != "" {
+			refuse("verify.driver", fmt.Errorf("%s: verify.driver is refused in the committed config, since its command would run on every contributor's machine; set it in the user-global or the machine-local config", layerFile(layer.source, files)))
 		}
 	}
 	shared := MergeBaseConfig(global, BaseConfig{})
@@ -442,7 +661,10 @@ func verifyLayerProblems(global BaseConfig, committed, local *PerRepoConfig, fil
 			refuse("verify.skip", fmt.Errorf("%s: verify.skip %s is refused in the machine-local config, which may only tighten the %s the shared layers set toward never; loosen it in %s",
 				layerFile(ConfigSourceLocal, files), skip, lowerSkip, sharedVerifyFile(global, committed, "skip", files)))
 		}
-		resolved := MergeBaseConfig(shared, local.BaseConfig)
+	}
+	resolved := MergeBaseConfig(shared, BaseConfig{})
+	if local != nil {
+		resolved = MergeBaseConfig(resolved, local.BaseConfig)
 		for _, kind := range append(SignalKindValues(), DecisionKindValues()...) {
 			lower, raised := shared.Verify.ModeFor(kind), resolved.Verify.ModeFor(kind)
 			if strictness(raised) < strictness(lower) {
@@ -450,6 +672,9 @@ func verifyLayerProblems(global BaseConfig, committed, local *PerRepoConfig, fil
 					layerFile(ConfigSourceLocal, files), kind, raised, lower, kind))
 			}
 		}
+	}
+	if policy := resolved.Verify.VerifierPolicy(); policy.Runner == VerifierRunnerDriver && policy.Driver.Command == "" {
+		refuse("verify.runner", fmt.Errorf("verify.runner driver needs verify.driver.command, which neither the user-global nor the machine-local config sets; set it in %s", layerFile(ConfigSourceLocal, files)))
 	}
 	return problems
 }
@@ -482,6 +707,39 @@ func sharedVerifyFile(global BaseConfig, committed *PerRepoConfig, key string, f
 		return layerFile(ConfigSourceGlobal, files)
 	}
 	return layerFile(ConfigSourceProject, files)
+}
+
+// VerifierRunnerChoices are the runners `sdd init` offers for the deep
+// verifier: subagent first as the default, then claude where agents names
+// it, and driver only where a layer already configures a driver command.
+func VerifierRunnerChoices(agents []AgentTarget, driver VerifierDriver) []VerifierRunner {
+	choices := []VerifierRunner{VerifierRunnerSubagent}
+	for _, agent := range agents {
+		runner := VerifierRunner(agent)
+		if runner == VerifierRunnerClaude && !slices.Contains(choices, runner) {
+			choices = append(choices, runner)
+		}
+	}
+	if driver.Command != "" {
+		choices = append(choices, VerifierRunnerDriver)
+	}
+	return choices
+}
+
+// VerifierRunnerAsked reports whether `sdd init` asks for the runner:
+// only under mode deep, and only while no layer sets one.
+func VerifierRunnerAsked(mode VerifyMode, recorded VerifyConfig) bool {
+	return mode == VerifyDeep && recorded.Runner == ""
+}
+
+// SubagentAgent is the agent block a subagent runner launches the deep
+// verifier with under the MCP client clientName: Claude's for a ClaudeClient,
+// none for any other client, whose subagent tool takes the harness's own.
+func (p VerifierPolicy) SubagentAgent(clientName string) VerifierAgent {
+	if ClaudeClient(clientName) {
+		return p.Claude
+	}
+	return VerifierAgent{}
 }
 
 // ResolvedMode is the block's mode, DefaultVerifyMode when unset or unknown.

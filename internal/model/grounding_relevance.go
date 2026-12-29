@@ -101,6 +101,36 @@ func SplitByLedger(candidates []GatherCandidate, subject string, ledger *Relevan
 	return split
 }
 
+// VerifierRelevance returns the reader records the deep verifier adds to a
+// published capture: the entry each
+// finding rests on is referenced from the entry written, as an audit sample
+// when the reading showed it as one or when the verifier opened it from the
+// entries its reading hid, a miss for the drift rule, or for the far floor
+// that had set it aside. A hidden entry opened
+// with no finding resting on it only carries the OpenedHidden flag.
+func VerifierRelevance(entryID string, reading *Reading, findings []DeepFinding, openedHidden []string) []ReaderRecord {
+	var records []ReaderRecord
+	seen := map[string]bool{}
+	for _, finding := range findings {
+		for _, id := range finding.Basis {
+			if id == "" || id == entryID || seen[id] {
+				continue
+			}
+			seen[id] = true
+			verdict := reading.audited(id, ReaderVerdict{Code: ReaderReferenced, Audit: slices.Contains(openedHidden, id)})
+			records = append(records, ReaderRecord{Pair: NewRelevancePair(entryID, id), Verdict: verdict})
+		}
+	}
+	for _, id := range openedHidden {
+		if id == "" || id == entryID || seen[id] {
+			continue
+		}
+		seen[id] = true
+		records = append(records, ReaderRecord{Pair: NewRelevancePair(entryID, id), Verdict: ReaderVerdict{OpenedHidden: true}})
+	}
+	return records
+}
+
 // PairFlips returns the flips a published entry earns: for every two
 // entries it answers (refs, supersedes, closes) whose pair the ledger holds
 // as an unflipped implicit dismissal, a record flipping it to bearing. The

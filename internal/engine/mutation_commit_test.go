@@ -43,7 +43,7 @@ func TestRetryContinuesPastACommittedEffect(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			spec, err := engine.LoadSpec(commitEntry(t, briefLoopMachine), registry)
+			spec, err := engine.LoadSpec(delegateEntry(t, "briefloop", "move", briefLoopMachine), registry)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -86,15 +86,4 @@ func TestRetryContinuesPastACommittedEffect(t *testing.T) {
 			}
 		})
 	}
-}
-
-func commitEntry(t *testing.T, machine string) *model.Entry {
-	t.Helper()
-	content := "---\ntype: decision\nlayer: prc\nkind: procedure\ncanonical: briefloop\nclass: move\n" +
-		machine + "\n---\n\nA synthetic brief exchange.\n"
-	entry, err := model.ParseEntry("20261109-120000-d-prc-dlg.md", content)
-	if err != nil {
-		t.Fatalf("fixture entry: %v", err)
-	}
-	return entry
 }

@@ -68,7 +68,7 @@ type NextArgs struct {
 	Instance  string `json:"instance" jsonschema:"instance handle from start_procedure"`
 	// Report carries either state fields for the current step (per the served
 	// report_schema) or a chooser answer {chooser, choice, userWords?, reason?, fields?}.
-	Report map[string]any `json:"report,omitempty" jsonschema:"state fields per the served report_schema, or a chooser answer object {chooser, choice, userWords?, reason?, fields?}. Omit report, retry_ref and cancel_ref together to take the move on from where it stands, once what held it has changed"`
+	Report map[string]any `json:"report,omitempty" jsonschema:"state fields per the served report_schema, or a chooser answer object {chooser, choice, userWords?, reason?, fields?}. Omit report, retry_ref and cancel_ref together to pick up a delivery a waiting step was served as awaiting"`
 	Label  string         `json:"label,omitempty" jsonschema:"update the session's subject label when the dialogue's subject has sharpened"`
 }
 
@@ -200,10 +200,28 @@ type ServeResult struct {
 	OpenThreads      string                  `json:"open_threads,omitempty" jsonschema:"this dialogue's own open threads, carried on the session shell's serves. Other dialogues are never listed here"`
 	Base             *BaseServe              `json:"base_junction,omitempty" jsonschema:"the session shell's current serve — where the dialogue lands now that this move has ended"`
 	Collected        map[string]string       `json:"collected,omitempty" jsonschema:"state already collected by this instance — values persist across handover; do not re-derive them"`
+	Dispatches       []DispatchResult        `json:"dispatches,omitempty" jsonschema:"delegate handoffs this call owes: a delegate forked into its own child session, or sent its next input — follow each one's instructions"`
 	Parked           bool                    `json:"parked,omitempty" jsonschema:"set when the move is parked at step for a person; nothing was written"`
 	Reason           string                  `json:"reason,omitempty" jsonschema:"why the move is parked"`
 	Resume           string                  `json:"resume,omitempty" jsonschema:"the call a person resumes the parked move with"`
 	ResultQuestion
+}
+
+// DispatchResult is one delegate handoff: the child handles a delegate
+// receives, the prompts that carry them, and what to do this round. The
+// dispatching session's own handle is never part of it, and a delegate sdd
+// launched itself hands over neither handles nor prompts.
+type DispatchResult struct {
+	Session        string `json:"session,omitempty" jsonschema:"the delegate's child session handle; absent when sdd launched the delegate"`
+	Instance       string `json:"instance,omitempty" jsonschema:"the delegate's task instance in its child session; absent when sdd launched the delegate"`
+	Procedure      string `json:"procedure"`
+	Prompt         string `json:"prompt,omitempty" jsonschema:"the whole prompt of a fresh-context delegate"`
+	ContinuePrompt string `json:"continue_prompt,omitempty" jsonschema:"the prompt continuing a delegate that worked an earlier round"`
+	Instructions   string `json:"instructions"`
+	Agent          string `json:"agent,omitempty" jsonschema:"the subagent definition sdd init installs per harness to launch the delegate as"`
+	Model          string `json:"model,omitempty" jsonschema:"the model the harness launches that subagent with; unset leaves the harness's own"`
+	Effort         string `json:"effort,omitempty" jsonschema:"the effort the harness launches that subagent with; unset leaves the harness's own"`
+	Runner         string `json:"runner,omitempty" jsonschema:"set when sdd launched the delegate itself: the runner its round runs with, in the background"`
 }
 
 // BaseServe is the session shell's serve as nested into landing responses
@@ -818,6 +836,12 @@ func (s *toolSet) abandonSession(ctx context.Context, req *mcp.CallToolRequest, 
 // caller needs re-serving, so its call serves every piece in full (d-cpt-aen).
 func (s *toolSet) resumeSession(ctx context.Context, req *mcp.CallToolRequest, args ResumeSessionArgs) (*mcp.CallToolResult, ResumeSessionResult, error) {
 	identity := s.requestIdentity(req)
+	if id := sdd.SessionID(strings.TrimSpace(args.Session)); id != "" {
+		err := s.app.RefuseClient(ctx, identity, id, mcpClientName(req.Session))
+		if err != nil {
+			return nil, ResumeSessionResult{}, err
+		}
+	}
 	ss, err := s.attachedSession(ctx, req, args.Session, nil)
 	if err != nil {
 		return nil, ResumeSessionResult{}, err
@@ -1390,6 +1414,12 @@ func (s *toolSet) serveResultBody(ctx context.Context, req *mcp.CallToolRequest,
 			chooser.Options = append(chooser.Options, ChooserOptionResult{Choice: option.Choice, Collect: option.Collect})
 		}
 		res.PendingChooser = chooser
+	}
+	for _, dispatch := range serve.Dispatches {
+		res.Dispatches = append(res.Dispatches, DispatchResult{
+			Session: string(dispatch.Session), Instance: dispatch.Instance, Procedure: dispatch.Procedure,
+			Prompt: dispatch.Prompt, ContinuePrompt: dispatch.ContinuePrompt, Instructions: dispatch.Instructions, Agent: dispatch.Agent, Model: dispatch.Model, Effort: dispatch.Effort, Runner: dispatch.Runner,
+		})
 	}
 	framing, err := ss.root.Framing(ctx, s.requestIdentity(req))
 	if err != nil {

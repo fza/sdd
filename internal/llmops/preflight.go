@@ -135,9 +135,67 @@ func namesAnyKind(text string, kinds []model.KindTest) bool {
 	return false
 }
 
+// PreflightRubric renders the rules pre-flight would judge entry by, for a
+// judge that runs in its place: the deep verifier (20261109-010000-d-prc-vfy).
+// It carries the check the entry's shape selects with the universal rubrics,
+// the active contracts and the prose verifier's axes over a reading. It
+// leaves out the rules whose guard the entry fails; the entry with its
+// referenced, closed and superseded entries, which the verifier's reading
+// pages carry; and what only pre-flight's model reads: its role, its answer
+// format, its severity scale and its reading's layout. It also leaves out
+// what code decides before the verifier reads: the contracts code enforces,
+// and the rules the Rubric guard drops. The ref-kind vocabulary comes as a
+// pointer to its fact.
+func PreflightRubric(entry *model.Entry, graph *model.Graph, configuredLanguage string) (string, error) {
+	ct := selectCheckType(entry, graph)
+	fact, _, err := graph.FactBody(basefacts.RefKindsFactID)
+	if err != nil {
+		return "", fmt.Errorf("loading ref-kind vocabulary fact: %w", err)
+	}
+	pctx := assembleContext(entry, graph, ct, configuredLanguage)
+	pctx.RefKindFact = fact
+	pctx.ActiveContracts = formatContracts(slices.DeleteFunc(graph.Contracts(), func(c *model.Entry) bool {
+		return model.CodeEnforcesContract(c.ID)
+	}))
+	pctx.rubric = true
+	for _, field := range []*string{&pctx.ProposedEntry, &pctx.ReferencedEntries, &pctx.ClosedEntries, &pctx.SupersededEntries} {
+		if *field != "" {
+			*field = readingMark
+		}
+	}
+	req, err := renderPreflightPrompt(ct, pctx)
+	if err != nil {
+		return "", fmt.Errorf("rendering pre-flight prompt: %w", err)
+	}
+	tmpl, err := parsedPreflightTemplates()
+	if err != nil {
+		return "", err
+	}
+	var axes strings.Builder
+	err = tmpl.ExecuteTemplate(&axes, "light_axes", lightAxes{Rubric: true})
+	if err != nil {
+		return "", fmt.Errorf("rendering the prose verifier axes: %w", err)
+	}
+	return req.SystemPrompt + "\n\n" + dropSectionsHolding(req.UserPrompt, readingMark) + "\n\n" + strings.TrimSpace(axes.String()), nil
+}
+
 // lightAxes is what the prose verifier's axes render for: one part of a split
-// reading, or a whole one.
-type lightAxes struct{ Partial bool }
+// reading, or the rubric.
+type lightAxes struct{ Partial, Rubric bool }
+
+// readingMark stands in for an entry the rubric leaves to the reading pages,
+// so the sections carrying one drop whole.
+const readingMark = "\x1ereading\x1e"
+
+func dropSectionsHolding(prompt, mark string) string {
+	var kept []string
+	for section := range strings.SplitSeq(prompt, "\n## ") {
+		if !strings.Contains(section, mark) {
+			kept = append(kept, section)
+		}
+	}
+	return strings.TrimSpace(strings.Join(kept, "\n## "))
+}
 
 // --- internal helpers ---
 
@@ -235,8 +293,51 @@ type preflightContext struct {
 	// load is failable). The ref-meta consistency rubric renders it instead of
 	// restating the kinds, so the vocabulary is defined once.
 	RefKindVocabulary string
-	KindFit           *model.KindFit
+	// RefKindFact is the ID of the ref-kind fact's live head, which the rules
+	// page names in place of the vocabulary.
+	RefKindFact string
+
+	// rubric marks the rules page PreflightRubric renders: the guard methods
+	// below then hold only when the entry meets the guard. Pre-flight's own
+	// prompt carries every rule and lets its model apply the guards.
+	rubric       bool
+	entry        *model.Entry
+	closedKinds  []model.Kind
+	unusualClose bool
+	KindFit      *model.KindFit
 }
+
+// ProposedKind guards a rule on the proposed entry's kind and, when layers
+// are given, its layer.
+func (p *preflightContext) ProposedKind(kind string, layers ...string) bool {
+	if !p.rubric {
+		return true
+	}
+	return string(p.entry.Kind) == kind && (len(layers) == 0 || slices.Contains(layers, string(p.entry.Layer)))
+}
+
+// ClosesKind guards a rule on the kind of an entry the proposed entry closes.
+func (p *preflightContext) ClosesKind(kinds ...string) bool {
+	if !p.rubric {
+		return true
+	}
+	return slices.ContainsFunc(p.closedKinds, func(k model.Kind) bool { return slices.Contains(kinds, string(k)) })
+}
+
+// Rubric reports the rules page PreflightRubric renders. Rules that code
+// decides before the verifier reads render only outside it.
+func (p *preflightContext) Rubric() bool { return p.rubric }
+
+// HasRefs guards a rule on the proposed entry carrying refs.
+func (p *preflightContext) HasRefs() bool { return !p.rubric || len(p.entry.Refs) > 0 }
+
+// UnusualCloses guards a rule on the proposed entry closing at least one
+// entry outside the standard close patterns (model.StandardClose), or one
+// that does not resolve.
+func (p *preflightContext) UnusualCloses() bool { return !p.rubric || p.unusualClose }
+
+// Settled guards a rule on the proposed entry being a settled directive.
+func (p *preflightContext) Settled() bool { return !p.rubric || p.entry.IsSettled() }
 
 // selectCheckType determines the pre-flight check type from entry properties and graph context.
 // Dispatch is kind-aware: the same structural shape (signal with closes) routes to different
@@ -326,6 +427,7 @@ func assembleContext(entry *model.Entry, graph *model.Graph, ct checkType, confi
 	pctx := &preflightContext{
 		ProposedEntry:      formatProposedEntryForPreflight(entry),
 		ConfiguredLanguage: configuredLanguage,
+		entry:              entry,
 	}
 
 	// Referenced entries. Each carries its derived status (active / closed /
@@ -355,7 +457,7 @@ func assembleContext(entry *model.Entry, graph *model.Graph, ct checkType, confi
 			if !ok {
 				continue
 			}
-			parts = append(parts, formatReferencedEntry(owner, e)+refApplicabilityLines(owner, ref, e))
+			parts = append(parts, formatReferencedEntry(owner, e)+refApplicabilityLines(model.FitRef(graph, ref)))
 			if rr := owner.ResolveRef(e.ID); rr.IsStale() {
 				if head, ok := owner.ByID[rr.Head()]; ok {
 					parts = append(parts, "(live head of "+ref.ID+")\n"+formatReferencedEntry(owner, head))
@@ -374,10 +476,14 @@ func assembleContext(entry *model.Entry, graph *model.Graph, ct checkType, confi
 		var parts []string
 		for _, id := range entry.Closes {
 			e, ok := graph.ByID[id]
+			if !ok || !model.StandardClose(entry.Type, entry.Kind, e.Type, e.Kind) {
+				pctx.unusualClose = true
+			}
 			if !ok {
 				continue
 			}
 			parts = append(parts, FormatEntryForPrompt(e))
+			pctx.closedKinds = append(pctx.closedKinds, e.Kind)
 		}
 		if len(parts) > 0 {
 			pctx.ClosedEntries = strings.Join(parts, "\n\n---\n\n")
@@ -397,21 +503,7 @@ func assembleContext(entry *model.Entry, graph *model.Graph, ct checkType, confi
 		}
 	}
 
-	// Active contracts (always included). Sorted by full ID so the rendered
-	// block is byte-identical across captures whenever the contract set is
-	// unchanged. Contracts live in the cached universal system preamble (d-tac-fah),
-	// so a non-deterministic order would silently break prompt-cache reuse even
-	// when nothing about the contract set changed — this sort is the byte-stability
-	// invariant, not a cosmetic ordering.
-	contracts := graph.Contracts()
-	if len(contracts) > 0 {
-		sort.Slice(contracts, func(i, j int) bool { return contracts[i].ID < contracts[j].ID })
-		var parts []string
-		for _, c := range contracts {
-			parts = append(parts, FormatEntryForPrompt(c))
-		}
-		pctx.ActiveContracts = strings.Join(parts, "\n\n---\n\n")
-	}
+	pctx.ActiveContracts = formatContracts(graph.Contracts())
 
 	// Active aspirations (for aspiration-capture check — the constellation
 	// the new aspiration is joining, used to detect tensions).
@@ -427,6 +519,18 @@ func assembleContext(entry *model.Entry, graph *model.Graph, ct checkType, confi
 	}
 
 	return pctx
+}
+
+// formatContracts renders the active contracts as entry blocks sorted by full
+// ID: they live in the cached universal system preamble (d-tac-fah), so an
+// unstable order would break prompt-cache reuse while the set is unchanged.
+func formatContracts(contracts []*model.Entry) string {
+	sort.Slice(contracts, func(i, j int) bool { return contracts[i].ID < contracts[j].ID })
+	parts := make([]string, 0, len(contracts))
+	for _, c := range contracts {
+		parts = append(parts, FormatEntryForPrompt(c))
+	}
+	return strings.Join(parts, "\n\n---\n\n")
 }
 
 // formatProposedEntryForPreflight renders the proposed entry plus its stored
@@ -460,20 +564,27 @@ func formatReferencedEntry(graph *model.Graph, e *model.Entry) string {
 // nothing (the mechanical check rejects them), and a template failure
 // degrades to no lines rather than blocking capture — the templates are
 // embedded, so neither is expected.
-func refApplicabilityLines(graph *model.Graph, ref model.Ref, target *model.Entry) string {
-	class := model.ClassifyRefTarget(target, graph.DerivedStatus(target))
-	cell, ok := model.RefKindApplicability(ref.Kind, class)
-	if !ok {
+func refApplicabilityLines(fit model.RefFit) string {
+	if !fit.Capturable {
 		return ""
 	}
-	kinds := model.AdmissibleRefKinds(class)
-	names := make([]string, len(kinds))
-	for i, k := range kinds {
+	lines, err := refApplicability(fit)
+	if err != nil {
+		return ""
+	}
+	return "\n" + lines
+}
+
+// refApplicability renders a resolved, capturable fit through the
+// ref_applicability template.
+func refApplicability(fit model.RefFit) (string, error) {
+	names := make([]string, len(fit.Admissible))
+	for i, k := range fit.Admissible {
 		names[i] = string(k)
 	}
 	tmpl, err := parsedPreflightTemplates()
 	if err != nil {
-		return ""
+		return "", err
 	}
 	var sb strings.Builder
 	err = tmpl.ExecuteTemplate(&sb, "ref_applicability", struct {
@@ -483,16 +594,43 @@ func refApplicabilityLines(graph *model.Graph, ref model.Ref, target *model.Entr
 		Applicable bool
 		Note       string
 	}{
-		Class:      class,
+		Class:      fit.Class,
 		Admissible: strings.Join(names, ", "),
-		Chosen:     ref.Kind,
-		Applicable: cell.Applicable,
-		Note:       cell.Note,
+		Chosen:     fit.Ref.Kind,
+		Applicable: fit.Cell.Applicable,
+		Note:       fit.Cell.Note,
 	})
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("rendering the applicability of ref %s: %w", fit.Ref.ID, err)
 	}
-	return "\n" + strings.TrimSpace(sb.String())
+	return strings.TrimSpace(sb.String()), nil
+}
+
+// DeepRefFit renders the deep verifier's ref fit: each ref of the draft
+// under the applicability lines pre-flight reads beneath its target, or
+// why it has none.
+func DeepRefFit(fits []model.RefFit) (string, error) {
+	if len(fits) == 0 {
+		return "", nil
+	}
+	var b strings.Builder
+	b.WriteString("\n## Ref fit\n")
+	for i, fit := range fits {
+		fmt.Fprintf(&b, "\nrefs[%d] %s (%s)\n", i, fit.Ref.ID, fit.Ref.Kind)
+		switch {
+		case !fit.Resolved:
+			b.WriteString("Its target resolves in neither this graph nor a dependency.\n")
+		case !fit.Capturable:
+			b.WriteString("Its kind is outside the capturable set.\n")
+		default:
+			lines, err := refApplicability(fit)
+			if err != nil {
+				return "", err
+			}
+			b.WriteString(lines + "\n")
+		}
+	}
+	return b.String(), nil
 }
 
 // derivedStatusForPrompt renders a Status as plain prose for the validator

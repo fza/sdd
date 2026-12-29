@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -18,33 +17,6 @@ import (
 	"github.com/networkteam/sdd/pkg/llm/embed"
 	"github.com/networkteam/sdd/pkg/local"
 )
-
-// readingLine returns the line of the reading that lists id,
-// empty when none does.
-func readingLine(reading, id string) string {
-	for line := range strings.Lines(reading) {
-		marks, rest, ok := strings.Cut(line, "  "+id)
-		if ok && len(marks) == 10 && (rest == "\n" || strings.HasPrefix(rest, " ")) {
-			return strings.TrimSuffix(line, "\n")
-		}
-	}
-	return ""
-}
-
-// setAsideCount returns the count the reading gives reason, 0 when it names
-// none.
-func setAsideCount(reading, reason string) int {
-	for line := range strings.Lines(reading) {
-		count, found, ok := strings.Cut(strings.TrimSpace(line), " ")
-		if ok && strings.HasPrefix(found, reason) {
-			n, err := strconv.Atoi(count)
-			if err == nil {
-				return n
-			}
-		}
-	}
-	return 0
-}
 
 func floorCount(text string) int {
 	return setAsideCount(text, model.SetAsideFloor)

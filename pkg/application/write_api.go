@@ -104,9 +104,10 @@ type EntryDraft struct {
 	// SkipGrounding records a bypass of the grounding gate: the entry is
 	// written with grounding: skipped and low confidence.
 	SkipGrounding bool
-	// VerificationSkip records that the user skipped a pre-flight whose model
-	// failed ("failure"): the entry is written with verification: skipped and
-	// confidence low.
+	// VerificationSkip records that the user skipped the deep verifier: after a
+	// verifier failure ("failure") the entry is written with confidence low,
+	// after the weighed rule's skip ("weighed") with confidence at most medium;
+	// either way it carries verification: skipped.
 	VerificationSkip string
 }
 
@@ -123,6 +124,9 @@ type PreflightEntryResult struct {
 	Calls int
 	// Excerpted names the reading entries a light call judged on excerpts.
 	Excerpted []string
+	// Rubric holds the rules pre-flight would have judged the draft by when
+	// the deep verifier judges in its place; empty when pre-flight's model ran.
+	Rubric string
 }
 
 // ValidationError reports that model.ValidateEntry rejected a draft at the

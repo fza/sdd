@@ -5,10 +5,10 @@ import (
 	"slices"
 )
 
-// The limits of a graph check: every line marked as likely bearing shows; of
-// the entries in doubt DoubtLines show as lines with their marks, doubled for
-// a weak judge, then up to LowerLines by their first summary sentence alone,
-// and the rest are counted.
+// The limits a graph check and the deep verifier's reading share: every line
+// marked as likely bearing shows; of the entries in doubt DoubtLines show as
+// lines with their marks, doubled for a weak judge, then up to LowerLines by
+// their first summary sentence alone, and the rest are counted.
 const (
 	DoubtLines = 100
 	LowerLines = 300
@@ -23,19 +23,23 @@ const (
 )
 
 // Line is one entry a reading lists. Marked lines are likely bearing and owe
-// an answer. A nil Score is not judged. Hop is one reference step from an
-// entry the draft references.
+// an answer; Reason says why a caller marked one. A nil Score is not judged.
+// Hop is one reference step from an entry the draft references; Blind is an
+// audit sample of a set-aside entry, shown unscored.
 type Line struct {
 	Entry  *Entry
 	Score  *float64
 	Marked bool
+	Reason string
 	Hop    bool
+	Blind  bool
 }
 
 // LineInput is what PlaceLines places. Candidates stand in the order they go
 // to the judge, which places the unscored ones. Marked names candidates the
-// caller marks whatever their score. SelfJudged is a check whose judge
-// failed, is off or fell short, so the agent judges it.
+// caller marks whatever their score, with the reason. SelfJudged is a check
+// whose judge failed, is off or fell short, so the agent judges it. Seed draws
+// the blind audit sample of the set-aside entries; empty draws none.
 type LineInput struct {
 	Candidates []GatherCandidate
 	Scores     map[string]uint8
@@ -44,18 +48,21 @@ type LineInput struct {
 	Widened    bool
 	SelfJudged bool
 	Hops       map[string]bool
-	Marked     map[string]bool
+	Marked     map[string]string
+	Seed       string
 }
 
 // Lines is a placed reading: the lines marked as likely bearing, the lines in
 // doubt, the lower ranks and the counted IDs past them, and the set-aside
-// groups. Judged counts the candidates holding a score.
+// groups. Audit names the set-aside entries shown blind among the lines in
+// doubt; Judged counts the candidates holding a score.
 type Lines struct {
 	Bearing  []Line
 	Doubt    []Line
 	Lower    []Line
 	Counted  []string
 	SetAside []GatherSetAside
+	Audit    []string
 	Judged   int
 }
 
@@ -92,8 +99,10 @@ func PlaceLines(in LineInput) Lines {
 	var placed Lines
 	var scored, unscored []Line
 	var setAside, floored []string
+	byID := map[string]*Entry{}
 	for _, candidate := range in.Candidates {
 		id := candidate.Entry.ID
+		byID[id] = candidate.Entry
 		line := Line{Entry: candidate.Entry, Hop: in.Hops[id]}
 		score, ok := in.Scores[id]
 		if ok {
@@ -101,9 +110,10 @@ func PlaceLines(in LineInput) Lines {
 			line.Score = &value
 			placed.Judged++
 		}
+		reason, marked := in.Marked[id]
 		switch {
-		case in.Marked[id]:
-			line.Marked = true
+		case marked:
+			line.Marked, line.Reason = true, reason
 			placed.Bearing = append(placed.Bearing, line)
 		case in.BelowFloor[id]:
 			floored = append(floored, id)
@@ -142,6 +152,15 @@ func PlaceLines(in LineInput) Lines {
 	slices.SortStableFunc(placed.Bearing, byFallingScore)
 
 	doubt := slices.Concat(scored, unscored)
+	if in.Seed != "" {
+		var kept []string
+		placed.Audit, kept = AuditSample(slices.Concat(setAside, floored), in.Seed)
+		setAside = slices.DeleteFunc(setAside, func(id string) bool { return !slices.Contains(kept, id) })
+		floored = slices.DeleteFunc(floored, func(id string) bool { return !slices.Contains(kept, id) })
+		for _, id := range placed.Audit {
+			doubt = slices.Insert(doubt, blindPosition(in.Seed, id, len(doubt)), Line{Entry: byID[id], Hop: in.Hops[id], Blind: true})
+		}
+	}
 	limit := DoubtLines
 	if in.Widened {
 		limit *= 2
