@@ -1,7 +1,7 @@
 ---
 description: German vocabulary for SDD user-facing rendering. Read on demand when the configured graph language is `de`. Never translate YAML frontmatter, CLI tokens, or entry IDs — only the terms shown in user-facing narration.
 metadata:
-    sdd-content-hash: 4ee26465f531e84be1996917976e45e2ce9372d5b23f30aab596346936f7933a
+    sdd-content-hash: 12a6ae7f5fdf4c237493be7b30197d3488e60e60318f71e92728d4daa6fd4ae7
     sdd-version: dev
 name: vocabulary-de
 ---
@@ -39,13 +39,13 @@ Diese Referenz übersetzt SDD-Begriffe ins Deutsche, wenn das Skill die Graph-In
 
 ## Layer (Ebenen)
 
-| Englisch (kanonisch) | Deutsch        | Denkebene |
+| Englisch (kanonisch) | Deutsch        | Worum es geht |
 |----------------------|----------------|-----------|
-| strategic (`stg`)    | strategisch    | Warum existiert das? In welche Richtung? |
-| conceptual (`cpt`)   | konzeptionell  | Welcher Ansatz? Kernideen und Grenzen |
-| tactical (`tac`)     | taktisch       | Wie umsetzen? Strukturen und Trade-offs |
-| operational (`ops`)  | operativ       | Umsetzung. Einzelne Implementierungsschritte |
-| process (`prc`)      | Prozess        | Wie arbeiten wir? Verträge, Review-Regeln, Release-Prozess |
+| strategic (`stg`)    | strategisch    | Warum es die Arbeit gibt und wohin sie geht |
+| conceptual (`cpt`)   | konzeptionell  | Der Ansatz, seine Kernideen und Grenzen |
+| tactical (`tac`)     | taktisch       | Wie sich ein Teil verhält, seine Regeln und Struktur |
+| operational (`ops`)  | operativ       | Ein einzelner Arbeitsschritt oder Auftrag |
+| process (`prc`)      | Prozess        | Wie wir arbeiten, Konventionen und Review-Regeln |
 
 ## Status (abgeleitet)
 
