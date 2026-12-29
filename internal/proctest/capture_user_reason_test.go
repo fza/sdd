@@ -99,7 +99,7 @@ func TestCapture_SignalNeedsNoUserWords(t *testing.T) {
 }
 
 func TestCapture_AutonomousDecisionNeedsNoUserWords(t *testing.T) {
-	world := proctest.NewWorld(t, proctest.WithAutonomousDialogue())
+	world := proctest.NewWorld(t, proctest.WithAutonomousDialogue(), clientActor("reason-autonomous"))
 	session := world.Open(t, "reason-autonomous")
 	serve := session.Start(t, "capture", nil)
 	serve = session.Report(t, serve.Instance, decisionDraft("directive"))
@@ -113,7 +113,7 @@ func TestCapture_ReasonStatesWhyNeverWhat(t *testing.T) {
 	world := proctest.NewWorld(t)
 	session := world.Open(t, "reason-why-not-what")
 	serve := session.Start(t, "capture", nil)
-	want := "No decision owes a reason, and no directive owes the user's words for its intent. Words the user gives for a decision's reason go to `reasonWords`, and for a directive's intent to `intentWords`, quoted as the user said them. The reason states why, never what: words stating the decision itself never fill `reasonWords`."
+	want := "No decision owes a reason, and no directive owes the user's words for its intent. Words the user gives for a decision's reason go to `reasonWords`, and for a directive's intent to `intentWords`, quoted as the user said them; sdd writes them on the entry as theirs. The reason states why, never what: words stating the decision itself never fill `reasonWords`."
 	if !strings.Contains(serve.Instructions, want) {
 		t.Fatalf("assemble should tell the agent no words are owed and the reason states why:\n%s", serve.Instructions)
 	}

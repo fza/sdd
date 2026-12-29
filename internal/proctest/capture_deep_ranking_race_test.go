@@ -69,7 +69,7 @@ func revisedBesideRanking(t *testing.T, connID string) revisedCapture {
 		}
 	}}
 	world, session := newDeepWorld(t, connID, sdd.VerifierPolicy{Runner: "claude"},
-		proctest.WithDelegateLauncher(launcher), proctest.WithAutonomousDialogue(),
+		proctest.WithDelegateLauncher(launcher), proctest.WithAutonomousDialogue(), clientActor(connID),
 		proctest.WithEntries(laneEntries()...),
 		proctest.WithPrefilter(sdd.Prefilter{Scorer: judge, Judge: gatherJudge}),
 		proctest.WithRanking(sdd.Ranking{Timeout: 300 * time.Millisecond}))

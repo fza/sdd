@@ -20,7 +20,7 @@ import (
 // EntryLine writes a single entry summary line — used by status, list, and
 // other surfaces that show entries in a flat list.
 //
-// Format: `<id> <layer> <kind>? <type> [confidence: <conf>]? [intent: guiding]? (<participants>) {status: <status>}? {score: <score>}? <topics>? <summary>`
+// Format: `<id> <layer> <kind>? <type> [confidence: <conf>]? [intent: guiding]? [decided-by: agent]? [run-by: <participant>]? [approved-by: <participant>]? [reason-by: <who>]? (<participants>) {status: <status>}? {agent-reasoned via <root>, <n> steps}? {score: <score>}? <topics>? <summary>`
 // Kind renders as a qualifier alongside layer/type — it's identity, not an
 // attribute (d-cpt-omm's two-type redesign makes every entry carry a kind).
 // Square brackets denote stored attributes (confidence; intent, but only its
@@ -48,10 +48,10 @@ func EntryLineWithScore(w io.Writer, e *model.Entry, g *model.Graph, score float
 // EntryLineBrief writes the compact entry line the `brief` layout modifier
 // selects: identity qualifiers plus the first summary sentence, with every
 // attribute segment (confidence, intent, participants, status, score,
-// topics) dropped. Built for injection surfaces where full lines cost
-// context without informing the decision at hand.
+// topics) dropped but the authorship marks. Built for injection surfaces
+// where full lines cost context without informing the decision at hand.
 //
-// Format: `<id> <layer> <kind>? <type> <first summary sentence>`
+// Format: `<id> <layer> <kind>? <type> [decided-by: agent]? [approved-by: <participant>]? [reason-by: <who>]? <first summary sentence>`
 func EntryLineBrief(w io.Writer, e *model.Entry, g *model.Graph) {
 	t := g.StructuredEntry(e, "", true)
 	var sb strings.Builder
@@ -65,6 +65,10 @@ func EntryLineBrief(w io.Writer, e *model.Entry, g *model.Graph) {
 	}
 	sb.WriteString(" ")
 	sb.WriteString(string(t.Type))
+	if t.DecidedBy != "" {
+		sb.WriteString(" [decided-by: " + t.DecidedBy + "]")
+	}
+	writeApprovalMark(&sb, &t)
 	sb.WriteString(" ")
 	sb.WriteString(t.Lead)
 	sb.WriteString("\n")
@@ -92,12 +96,22 @@ func entryLineCore(w io.Writer, e *types.GraphEntry, score float64, displayID st
 		sb.WriteString(" ")
 		sb.WriteString(in)
 	}
+	if e.DecidedBy != "" {
+		sb.WriteString(" [decided-by: " + e.DecidedBy + "]")
+	}
+	if e.RunBy != "" {
+		sb.WriteString(" [run-by: " + e.RunBy + "]")
+	}
+	writeApprovalMark(&sb, e)
 	sb.WriteString(" (")
 	sb.WriteString(strings.Join(e.Participants, ", "))
 	sb.WriteString(")")
 	if v := statusTrailValue(e.Status.Kind, e.Status.By, nil); v != "" {
 		sb.WriteString(" ")
 		sb.WriteString("{status: " + v + "}")
+	}
+	if mark := FormatAgentMark(e.AgentMark); mark != "" {
+		sb.WriteString(" {" + mark + "}")
 	}
 	if !math.IsNaN(score) {
 		sb.WriteString(" ")
@@ -115,6 +129,35 @@ func entryLineCore(w io.Writer, e *types.GraphEntry, score float64, displayID st
 	sb.WriteString(desc)
 	sb.WriteString("\n")
 	fmt.Fprint(w, sb.String())
+}
+
+// writeApprovalMark writes who approved the entry and who gave its reason
+// (model.Entry.Approved).
+func writeApprovalMark(sb *strings.Builder, e *types.GraphEntry) {
+	if e.ApprovedBy != "" {
+		sb.WriteString(" [approved-by: " + e.ApprovedBy + "]")
+	}
+	if e.ReasonBy != "" {
+		sb.WriteString(" [reason-by: " + e.ReasonBy + "]")
+	}
+}
+
+// FormatAgentMark names where the agent reasoning an entry rests on starts,
+// as in `agent-reasoned via d-tac-agt, 2 steps`; "" for an unmarked entry or
+// a chain's origin, whose decided-by says it.
+func FormatAgentMark(mark *types.AgentMark) string {
+	if mark == nil || mark.Hops == 0 {
+		return ""
+	}
+	roots := make([]string, 0, len(mark.Roots))
+	for _, root := range mark.Roots {
+		roots = append(roots, model.ShortID(root))
+	}
+	steps := "steps"
+	if mark.Hops == 1 {
+		steps = "step"
+	}
+	return fmt.Sprintf("agent-reasoned via %s, %d %s", strings.Join(roots, " and "), mark.Hops, steps)
 }
 
 // FormatScore renders a per-rendering rank score in curly-brace notation
