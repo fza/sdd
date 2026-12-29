@@ -53,7 +53,7 @@ func serveCmd() *cli.Command {
 				Sources: cli.EnvVars("SDD_SERVE_TOKEN"),
 			},
 		),
-		Action: withWriteGate(func(ctx context.Context, cmd *cli.Command) error {
+		Action: withServedChildren(withWriteGate(func(ctx context.Context, cmd *cli.Command) error {
 			dir, err := resolveGraphDir(cmd)
 			if err != nil {
 				return err
@@ -109,7 +109,7 @@ func serveCmd() *cli.Command {
 			default:
 				return fmt.Errorf("invalid transport %q: use stdio or http", cmd.String("transport"))
 			}
-		}),
+		})),
 	}
 }
 
