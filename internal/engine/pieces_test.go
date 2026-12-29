@@ -306,6 +306,30 @@ func TestNoQuestionPhraseOccursInWhatTheAgentReported(t *testing.T) {
 	}
 }
 
+// The agent's own reason for a choice it takes is its writing too.
+func TestNoQuestionPhraseOccursInTheAgentsReason(t *testing.T) {
+	machine := `steps:
+    - id: gate
+      chooser: user
+      delegable: true
+      options:
+          - {choice: again, to: gate}
+          - {choice: done, to: end(completed)}`
+	spec := mustParseLanes(t, machine, "## unit: gate\n\nDecide.\n")
+	session := engine.New(engine.NewRegistry(), engine.StaticGraphs{Graph: model.NewGraph(nil)}).
+		NewSession("s_pieces", "tester", nil, engine.WithDialogue(model.DialogueAuto, ""))
+	sv, err := session.Start(spec, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.AnswerWith(sv.Instance, "gate", "again", nil, engine.AnswerWords{Reason: strings.ReplaceAll(stepText, "\n", " ")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, q := respond(t, session, "", map[engine.Piece]string{stepLane: stepText}); strings.Contains(q, stepLane.Name) {
+		t.Errorf("no question's phrase should occur in the agent's reason, got %q", q)
+	}
+}
+
 func TestALostAnswerRightAfterAShortServeCountsALateCatch(t *testing.T) {
 	var log bytes.Buffer
 	session := newPieceSession(engine.NewWriterSink(&log))
