@@ -198,6 +198,10 @@ func TestGather_UncalibratedPrefilterListsTheLowerRanksByTitle(t *testing.T) {
 		id := rankedID(i)
 		f.write(t, id, "gap", fmt.Sprintf("Ranked gap %d.", i), "title: Ranked gap "+fmt.Sprint(i)+"\ntopics:\n  - testing/ranked\n")
 		scorer.scores[id] = 0.99 - float64(i)/1000
+		if i >= model.FallbackMarks {
+			// Scores are kept in steps of 1/255: a smaller gap ties the last marked line with the next.
+			scorer.scores[id] -= 0.01
+		}
 	}
 	application := f.app(t, prefilterPolicy(1), nil)
 	result, err := gather(t, application, sdd.GatherRequest{Draft: "A draft about ranked gaps.", Topics: []string{"testing/ranked"}})
