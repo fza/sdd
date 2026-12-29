@@ -176,6 +176,20 @@ func TestCitedAcross(t *testing.T) {
 		})
 	}
 
+	t.Run("an approved entry is cited", func(t *testing.T) {
+		approval := entry("20260411-100000-d-tac-apr")
+		approval.Approves = []string{dep + ":20260328-100000-s-cpt-unc"}
+		approving := NewGraph([]*Entry{approval})
+		NewMultiGraph(approving, []RepoID{dep}, func(RepoID) (*Graph, error) { return depGraph, nil })
+		selected, err := CitedAcross(approving, scope, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := flatten(selected); got != dep+":20260328-100000-s-cpt-unc" {
+			t.Errorf("an approval should cite the entry it approves, got %q", got)
+		}
+	})
+
 	t.Run("a member that fails to load is an error", func(t *testing.T) {
 		broken := NewGraph([]*Entry{entry("20260410-100000-d-tac-brk", withRefs(bad+":20260401-100000-s-cpt-bad"))})
 		NewMultiGraph(broken, []RepoID{bad}, func(RepoID) (*Graph, error) { return nil, errors.New("broken cache") })
