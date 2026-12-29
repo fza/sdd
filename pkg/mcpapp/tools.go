@@ -55,7 +55,7 @@ const StatusProjectRequired = "project-required"
 // CallerMark tells a second caller on a session from the first, so each gets
 // the session framing once (20261121-233256-d-tac-mm2).
 type CallerMark struct {
-	Caller string `json:"caller,omitempty" jsonschema:"set it only on a session another agent already works on, such as a subagent handed its parent's handle: a short name of your own, the same on every call. sdd sends each caller the session framing once and again when it changes; a call without caller is the session's first caller"`
+	Caller string `json:"caller,omitempty" jsonschema:"set it only on a session another agent already works on, such as a subagent handed its parent's handle: a short name of your own, the same on every call of a tool that lists caller; no other tool takes it. sdd sends each caller the session framing once and again when it changes; a call without caller is the session's first caller"`
 }
 
 type StartProcedureArgs struct {
