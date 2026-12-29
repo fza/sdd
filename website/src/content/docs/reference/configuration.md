@@ -24,6 +24,7 @@ A later row overrides an earlier one: local wins over project, project wins over
 | `dialogue.mode` | User-global or local | Set per person. sdd ignores it in the project file. |
 | `verify.*` | Project or user-global | Each key names its files under [verify](#verify). The local file may only tighten them. |
 | `graph_dir`, `default_branch`, `repo_id`, `language`, `skill_scope`, `supported_agents`, `dependencies` | Project | These describe the repository. sdd ignores them in the user-global file. |
+| `events` | Project | The team's choice. sdd ignores it in the local file and in the user-global file. |
 | `repos` | User-global | sdd ignores it in the project files. |
 
 :::caution[Keep API keys out of the project file]
@@ -193,6 +194,22 @@ A check searches with what the agent passes and with the draft itself: a search 
 The lines come in one merged order: the entries a search found by reciprocal rank fusion over the ranks the searches gave them, as `sdd search` fuses its hybrid mode, then the entries only a topic listing found by their similarity to the draft. On a tie an entry one reference hop from an entry the draft references comes first. Entries of kind `done` stand last. The first five lines carry the mark. After them come at most 100 lines in doubt, then at most 300 listed as lower ranks, and a last line counts the rest. The entries the draft already references or answers are counted, without their IDs.
 
 An entry that lands while a capture drafts is listed by sdd at the next report to `assemble`, as the lines of a check with its marks, and counts as read: no report is refused because it was not listed. A landed line marked `!` owes its answer like any other. A change that gives the draft a fundamentally different shape needs a new graph check, as each check states.
+
+### Events
+
+sdd keeps project events in an event store under `.sdd/events/`, one folder per channel.
+
+Every write adds a file `<time>-<random>.jsonl` and never changes one, so files from two clones merge in git without conflicts. sdd merges a channel's small files into a larger one as they pile up. Each line holds one event as a JSON object: `id`, `type`, `time`, `writer`, `subject` (`uri`, `entries` or both) and the payload, as `payload` when it is JSON, else base64 in `payload_base64`. The folder names the channel. A file whose last line has no newline, or with a line that is no complete event, fails every read with an error naming the file, and no merge drops it. A field sdd does not know is ignored, and a merge keeps its line as written, so the lines a newer sdd writes in a `git` channel still read in an older one.
+
+| Key | File | Default | Meaning |
+| --- | --- | --- | --- |
+| `events.channels.<name>.share` | Project | `local` | `local` keeps the channel on this machine, with a `.gitignore` in its folder. `git` commits it with the graph in the next sdd commit. |
+
+| Command | What it does |
+| --- | --- |
+| `sdd events compact` | Merges each channel's files into one, holding every event once. |
+| `sdd events export [--channel <name>]...` | Writes the events as JSON Lines ordered by time, every channel unless `--channel` names some. |
+| `sdd events import <file\|->` | Validates every line first, then appends the events the store does not hold yet. It refuses a field it does not know, since it would drop it. |
 
 ### Sync and sessions
 
