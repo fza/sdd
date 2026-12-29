@@ -128,6 +128,12 @@ func (g *Graph) StructuredEntry(e *Entry, repo RepoID, summaryOnly bool) types.G
 	for _, a := range e.Attachments {
 		out.Attachments = append(out.Attachments, strings.TrimPrefix(a, dir+"/"))
 	}
+	out.Approves = append([]string(nil), e.Approves...)
+	out.DecidedBy, out.RunBy, out.Reason = string(e.DecidedBy), e.RunBy, e.Reason
+	out.ApprovedBy, out.ReasonBy, out.IntentBy = e.ApprovedBy, e.ReasonBy, e.IntentBy
+	if mark := g.AgentMark(e.ID); mark.Marked {
+		out.AgentMark = &types.AgentMark{Roots: append([]string(nil), mark.Roots...), Hops: mark.Hops}
+	}
 	out.Hash = EntryHash(e)
 	if out.DisplayID == e.ID {
 		out.Brief = EntryBrief(e)

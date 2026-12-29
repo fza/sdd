@@ -33,6 +33,7 @@ const (
 	// sees, keyed by instance like the branch binding is keyed by session
 	// (d-cpt-yjc).
 	workflowInstanceProjectCode = "workflow_instance_project"
+	workflowInstanceClientCode  = "workflow_instance_client"
 	BranchBoundEventCode        = "branchBound"
 	BranchClearedEventCode      = "branchCleared"
 	DefaultShellCanonical       = "user-dialogue"
@@ -54,6 +55,11 @@ type WorkflowResumeRequest struct {
 	SessionID     SessionID
 	ClientName    string
 	ClientVersion string
+	// Person marks an abandon a person asked for at their own door (sdd
+	// sessions abandon). Any other abandon by handle counts as the agent's,
+	// which leaves a move an autonomous session blocked at an unattended step
+	// for a person to drop.
+	Person bool
 }
 
 type WorkflowStartRequest struct {
@@ -64,6 +70,9 @@ type WorkflowStartRequest struct {
 	// Project pins the project the new instance targets. Empty leaves it to
 	// the dispatching parent's project, else the home project.
 	Project ProjectID
+	// ClientName is the MCP client starting the move, the one an autonomous
+	// capture writes for (startingClient).
+	ClientName string
 }
 
 // WorkflowAdvanceRequest supplies one nonempty report or one exact retry/cancel reference.
@@ -152,6 +161,19 @@ type WorkflowServe struct {
 	// reported judgments that persist across a handover (d-cpt-0tm). Empty on
 	// door, next, and base-junction serves, which stay unchanged.
 	Collected map[string]any
+	// Parked is set when an autonomous session parked the move for a person.
+	Parked *WorkflowParked
+}
+
+// WorkflowParked is where an autonomous session parked a move: the step, the
+// one-line reason, since when, and the call a person resumes it with.
+type WorkflowParked struct {
+	Step   string
+	Reason string
+	Since  time.Time
+	Resume string
+	// Approval marks a draft waiting at an assisted session's approval gate.
+	Approval bool
 }
 
 // ComposeInstructions joins host-recomposed unit text (e.g. the deduped lane
@@ -165,6 +187,9 @@ type WorkflowInstanceSummary struct {
 	Instance  string
 	Procedure string
 	Step      string
+	// Parked holds where an autonomous session parked the move; nil while it
+	// is not parked.
+	Parked *WorkflowParked
 }
 
 type WorkflowSessionSummary struct {
@@ -231,8 +256,15 @@ type WorkflowSession struct {
 	// startProject is the project the instance being started targets, which
 	// the sink records in the same append as the engine's start event.
 	startProject ProjectID
+	// instanceClients holds the client each instance was started through;
+	// startClient is the one the sink records with the start event.
+	instanceClients map[string]string
+	startClient     *string
 	// cutRepeats applies the no-repeat rule to the step serves (CutRepeats).
 	cutRepeats bool
+	// parked is the framing block naming the project's parked moves, set on
+	// a guided session's opening (parkedBlock).
+	parked string
 	// laneFull collects the entries the framing lane in render serves in full;
 	// framingFull keeps them per block of the last Framing call. framing is
 	// set while the lanes render.
@@ -268,7 +300,17 @@ func (a *Application) OpenWorkflow(ctx context.Context, identity RequestIdentity
 	if err != nil {
 		return nil, nil, err
 	}
-	w.session = w.engine.NewSession(string(id), info.Participant, w.sink)
+	dialogue, err := a.dialogueFor(ctx, principal, runtime)
+	if err != nil {
+		return nil, nil, err
+	}
+	w.session = w.engine.NewSession(string(id), info.Participant, w.sink, engine.WithDialogue(model.DialogueMode(dialogue.Mode), dialogue.Source),
+		engine.WithQuestionTool(model.QuestionTool(request.ClientName)))
+	if !w.Autonomous() || w.assisted() {
+		if w.parked, err = a.parkedBlock(ctx, identity, info.Project.ID, id, w.assisted()); err != nil {
+			return nil, nil, err
+		}
+	}
 	canonical := strings.TrimSpace(request.Shell)
 	if canonical == "" {
 		canonical = DefaultShellCanonical
@@ -280,7 +322,9 @@ func (a *Application) OpenWorkflow(ctx context.Context, identity RequestIdentity
 	if spec.Class != model.ProcedureClassShell {
 		return nil, nil, fmt.Errorf("%q is a move, not a session shell", canonical)
 	}
+	w.startClient = &request.ClientName
 	serve, err := w.session.Start(spec, nil, "")
+	w.startClient = nil
 	if err != nil {
 		return nil, nil, err
 	}
@@ -344,19 +388,50 @@ func (a *Application) replayWorkflow(ctx context.Context, identity RequestIdenti
 	if err := w.restoreInstanceProjects(stored.Events); err != nil {
 		return nil, err
 	}
+	if err := w.restoreInstanceClients(stored.Events); err != nil {
+		return nil, err
+	}
 	events, err := decodeWorkflowEvents(stored.Events)
 	if err != nil {
 		return nil, err
 	}
 	resolve := func(canonical string) (*engine.Spec, error) { return w.loadProcedure(canonical) }
-	w.session, err = w.engine.ReplaySession(string(stored.Metadata.ID), stored.Metadata.Participant, events, resolve, w.sink)
+	var client string
+	if attachment := stored.Metadata.Attachment; attachment != nil {
+		client = attachment.ClientName
+	}
+	w.session, err = w.engine.ReplaySession(string(stored.Metadata.ID), stored.Metadata.Participant, events, resolve, w.sink,
+		engine.WithQuestionTool(model.QuestionTool(client)))
 	if err != nil {
 		return nil, fmt.Errorf("replaying session %s: %w", stored.Metadata.ID, err)
+	}
+	if err := w.followDialogue(ctx, identity, runtime); err != nil {
+		return nil, err
 	}
 	if err := w.ensureShell(); err != nil {
 		return nil, err
 	}
 	return w, nil
+}
+
+// followDialogue puts a replayed session in the dialogue mode the config sets
+// now, so a session opened under another config follows the one it is
+// replayed under. A composition without a dialogue resolver keeps the mode the
+// log opened in.
+func (w *WorkflowSession) followDialogue(ctx context.Context, identity RequestIdentity, runtime *ProjectRuntime) error {
+	if _, ok := w.app.access.(DialogueResolver); !ok {
+		return nil
+	}
+	principal, err := w.app.resolvePrincipal(ctx, identity)
+	if err != nil {
+		return err
+	}
+	dialogue, err := w.app.dialogueFor(ctx, principal, runtime)
+	if err != nil {
+		return err
+	}
+	w.session.SetDialogue(model.DialogueMode(dialogue.Mode), dialogue.Source)
+	return nil
 }
 
 // ResumeWorkflow loads a session and serves its current position: every
@@ -408,7 +483,7 @@ func newAttachment(subject, clientName, clientVersion string, now time.Time) *At
 func (a *Application) newWorkflow(ctx context.Context, identity RequestIdentity, project ProjectID, binding SessionBinding, branch string) (*WorkflowSession, error) {
 	w := &WorkflowSession{
 		app: a, project: project, identity: identity, ctx: ctx, binding: binding, branch: branch,
-		staged: map[string]string{}, instanceProjects: map[string]ProjectID{},
+		staged: map[string]string{}, instanceProjects: map[string]ProjectID{}, instanceClients: map[string]string{},
 	}
 	w.graphs = &workflowGraphs{workflow: w}
 	w.sink = &workflowSink{workflow: w}
@@ -470,6 +545,18 @@ func (w *WorkflowSession) OpenInstances() []WorkflowInstanceSummary {
 
 func (w *WorkflowSession) IsShell(instance string) bool { return instance != "" && instance == w.shell }
 
+// Autonomous reports whether the session is in an autonomous dialogue mode,
+// where the agent takes the choices procedures hand over: auto, and assisted
+// outside its approval gate.
+func (w *WorkflowSession) Autonomous() bool {
+	return w.session.DialogueMode.AgentAnswers()
+}
+
+// assisted reports whether the session runs in the assisted dialogue mode.
+func (w *WorkflowSession) assisted() bool {
+	return w.session.DialogueMode == model.DialogueAssisted
+}
+
 // Finished reports whether this dialogue is over: the shell has left running,
 // which is the act that wrote the terminal record. A finished session is spent —
 // the door opens a new one rather than re-serving it, and no move may carry it on.
@@ -510,13 +597,16 @@ func (w *WorkflowSession) Start(ctx context.Context, identity RequestIdentity, r
 	// The target is settled before the instance exists, so a project the
 	// session may not work in refuses the start rather than leaving an
 	// instance behind that derives the wrong one.
+	if err := w.refuseNamelessCapture(spec, request.ClientName); err != nil {
+		return nil, err
+	}
 	project, err := w.startProjectFor(request.Project)
 	if err != nil {
 		return nil, err
 	}
-	w.startProject = project
+	w.startProject, w.startClient = project, &request.ClientName
 	serve, err := w.session.Start(spec, request.Params, parent)
-	w.startProject = ""
+	w.startProject, w.startClient = "", nil
 	if err != nil {
 		return w.operationOutcome(err)
 	}
@@ -548,8 +638,9 @@ func (w *WorkflowSession) Advance(ctx context.Context, identity RequestIdentity,
 		return nil, err
 	}
 	var (
-		serve *engine.Serve
-		err   error
+		serve   *engine.Serve
+		settled string
+		err     error
 	)
 	chooser, hasChooser := request.Report["chooser"].(string)
 	choice, hasChoice := request.Report["choice"].(string)
@@ -564,14 +655,25 @@ func (w *WorkflowSession) Advance(ctx context.Context, identity RequestIdentity,
 		// (20260811-233331-s-tac-bjn). Refuse by name instead.
 		for _, key := range slices.Sorted(maps.Keys(request.Report)) {
 			switch key {
-			case "chooser", "choice", "fields", "userWords":
+			case "chooser", "choice", "fields", "userWords", "reason", "batch":
 			default:
 				return nil, fmt.Errorf("field %q cannot ride a chooser answer at the top level and was not applied — state a chooser answer collects goes inside its fields object", key)
 			}
 		}
 		fields, _ := request.Report["fields"].(map[string]any)
 		words, _ := request.Report["userWords"].(string)
-		serve, err = w.session.Answer(request.Instance, chooser, choice, fields, words)
+		reason, _ := request.Report["reason"].(string)
+		if err := w.checkUserWordsQuoted(request.Instance, fields, words); err != nil {
+			return nil, err
+		}
+		batch, batchErr := w.readBatch(request.Instance, chooser, request.Report["batch"])
+		if batchErr != nil {
+			return nil, batchErr
+		}
+		serve, err = w.session.AnswerWith(request.Instance, chooser, choice, fields, engine.AnswerWords{User: words, Reason: reason})
+		if err == nil && len(batch) > 0 {
+			settled, err = w.answerBatch(chooser, words, batch)
+		}
 	} else {
 		serve, err = w.session.Report(request.Instance, request.Report)
 	}
@@ -587,6 +689,9 @@ func (w *WorkflowSession) Advance(ctx context.Context, identity RequestIdentity,
 	result, err := w.publicServe(serve)
 	if err != nil {
 		return nil, err
+	}
+	if settled != "" {
+		result.Instructions = strings.TrimSpace(result.Instructions + "\n\n" + settled)
 	}
 	if serve.Status != engine.StatusRunning {
 		// The shell ending is the dialogue ending: its serve carries the way on
@@ -685,6 +790,9 @@ func (w *WorkflowSession) Abandon(ctx context.Context, identity RequestIdentity,
 	w.setOperation(ctx, identity)
 	if instance == w.shell {
 		return WorkflowAbandonResult{}, fmt.Errorf("the session shell concludes through its own junction")
+	}
+	if err := w.session.RefuseUnattendedAbandon(instance); err != nil {
+		return WorkflowAbandonResult{}, codedRefusal(err)
 	}
 	result := WorkflowAbandonResult{Abandoned: true}
 	if inst, ok := w.session.Instance(instance); ok {
@@ -940,6 +1048,9 @@ func (w *WorkflowSession) Framing(ctx context.Context, identity RequestIdentity)
 		return nil, err
 	}
 	blocks := append([]string{infoBlock.String()}, lanes...)
+	if w.parked != "" {
+		blocks = append(blocks, w.parked)
+	}
 	health, err := w.graphHealthBlock()
 	if err != nil {
 		return nil, err
@@ -1141,6 +1252,38 @@ func (a *Application) ListWorkflowSessions(ctx context.Context, identity Request
 	return result, nil
 }
 
+// parkedBlock renders the moves an autonomous session parked in the project,
+// for the person whose session opens; only the drafts waiting at an approval
+// gate for an assisted one, the moves the person there can settle. Empty when
+// none waits.
+func (a *Application) parkedBlock(ctx context.Context, identity RequestIdentity, project ProjectID, opening SessionID, approvals bool) (string, error) {
+	sessions, err := a.ListWorkflowSessions(ctx, identity, project)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	for _, session := range sessions {
+		for _, open := range session.Open {
+			if open.Parked == nil || session.Session == opening || approvals && !open.Parked.Approval {
+				continue
+			}
+			title := session.Label
+			if title == "" {
+				title = "untitled"
+			}
+			fmt.Fprintf(&b, "\n- %q, %s parked at %s since %s: %s. Resume: %s", title, open.Procedure, open.Parked.Step,
+				open.Parked.Since.Local().Format("2006-01-02 15:04"), open.Parked.Reason, open.Parked.Resume)
+		}
+	}
+	switch {
+	case b.Len() == 0:
+		return "", nil
+	case approvals:
+		return "Drafts in other sessions wait for the person's approval. Tell them about each; resuming its session plays it back, so they approve it, batch it with the others waiting there, or drop it:" + b.String(), nil
+	}
+	return "Parked moves wait for a person. Tell the user about each:" + b.String(), nil
+}
+
 // AbandonWorkflowSession tears down a session by handle: it replays into a
 // buffering sink (no stamp), abandons the instances, then records the terminal
 // abandon in one final append. A mid-teardown failure returns before that
@@ -1176,6 +1319,11 @@ func (a *Application) AbandonWorkflowSession(ctx context.Context, identity Reque
 	for _, inst := range w.session.Instances() {
 		if inst.Status != engine.StatusRunning {
 			continue
+		}
+		if !request.Person {
+			if err := w.session.RefuseUnattendedAbandon(inst.ID); err != nil {
+				return WorkflowAbandonResult{}, codedRefusal(err)
+			}
 		}
 		if inst.Spec.Class != model.ProcedureClassShell {
 			result.Discarded = append(result.Discarded, WorkflowInstanceSummary{Instance: inst.ID, Procedure: inst.Spec.Canonical, Step: inst.Step})
@@ -1364,6 +1512,9 @@ func (w *WorkflowSession) publicServe(serve *engine.Serve) (*WorkflowServe, erro
 		result.PendingOperation = pending
 	}
 	result.Cancellation = workflowCancellation(serve.Cancellation)
+	if parked := serve.Parked; parked != nil {
+		result.Parked = workflowParked(w.ID(), parked.Step, parked.Reason, parked.Since)
+	}
 	if serve.Chooser != nil {
 		chooser := &WorkflowChooser{Chooser: serve.Chooser.Chooser, Kind: ChooserKind(serve.Chooser.Kind)}
 		for _, option := range serve.Chooser.Options {
@@ -1500,26 +1651,38 @@ func (s *workflowSink) Append(event engine.Event) (uint64, error) {
 		return 0, err
 	}
 	events := []StoredEvent{{CodecVersion: SessionCodecVersion, Code: WorkflowEventCode, Payload: payload}}
-	// The started instance's target lands in the same append as its start, so
-	// no instance ever exists without the project it was started in.
+	// The started instance's target and client land in the same append as its
+	// start, so no instance ever exists without them.
 	w := s.workflow
 	position := w.binding.Version + 1
-	if event.Event == engine.EventStarted && w.startProject != "" {
-		project := w.startProject
-		w.startProject = ""
+	var project ProjectID
+	var client *string
+	if event.Event == engine.EventStarted {
+		project, client = w.startProject, w.startClient
+		w.startProject, w.startClient = "", nil
+	}
+	if project != "" {
 		record, err := instanceProjectRecord(event.Instance, project)
 		if err != nil {
 			return 0, err
 		}
 		events = append(events, record)
-		if err := w.appendStoredEvents(events); err != nil {
+	}
+	if client != nil {
+		record, err := instanceClientRecord(event.Instance, *client)
+		if err != nil {
 			return 0, err
 		}
-		w.instanceProjects[event.Instance] = project
-		return position, nil
+		events = append(events, record)
 	}
 	if err := w.appendStoredEvents(events); err != nil {
 		return 0, err
+	}
+	if project != "" {
+		w.instanceProjects[event.Instance] = project
+	}
+	if client != nil {
+		w.instanceClients[event.Instance] = *client
 	}
 	return position, nil
 }
@@ -1653,6 +1816,7 @@ func deriveWorkflowSummary(id SessionID, events []engine.Event) WorkflowSessionS
 		step      string
 		running   bool
 		shell     bool
+		parked    *WorkflowParked
 	}
 	states := map[string]*state{}
 	var order []string
@@ -1679,8 +1843,18 @@ func deriveWorkflowSummary(id SessionID, events []engine.Event) WorkflowSessionS
 			}
 		case engine.EventTransition:
 			if item := states[event.Instance]; item != nil {
+				item.parked = nil
 				if to, ok := event.Data["to"].(string); ok && !engine.IsEndTarget(to) {
 					item.step = to
+				}
+			}
+		case engine.EventParked:
+			if item := states[event.Instance]; item != nil {
+				if held, _ := event.Data["held"].(bool); held {
+					step, _ := event.Data["step"].(string)
+					reason, _ := event.Data["reason"].(string)
+					item.parked = workflowParked(id, step, reason, event.TS)
+					item.parked.Approval = engine.ParkedForApproval(event)
 				}
 			}
 		case engine.EventMutationOutcome:
@@ -1701,10 +1875,14 @@ func deriveWorkflowSummary(id SessionID, events []engine.Event) WorkflowSessionS
 		if item == nil || !item.running || item.shell {
 			continue
 		}
-		result.Open = append(result.Open, WorkflowInstanceSummary{Instance: instance, Procedure: item.procedure, Step: item.step})
+		result.Open = append(result.Open, WorkflowInstanceSummary{Instance: instance, Procedure: item.procedure, Step: item.step, Parked: item.parked})
 	}
 	result.LateCatches = engine.LateCatches(events)
 	return result
+}
+
+func workflowParked(session SessionID, step, reason string, since time.Time) *WorkflowParked {
+	return &WorkflowParked{Step: step, Reason: reason, Since: since, Resume: "resume_session " + string(session)}
 }
 
 func workflowLabel(events []engine.Event) string {
@@ -1748,4 +1926,14 @@ func newWorkflowSessionID(now time.Time) SessionID {
 		panic(fmt.Sprintf("sdd: reading session randomness: %v", err))
 	}
 	return SessionID("s_" + now.Format("20060102-150405") + "-" + hex.EncodeToString(buf))
+}
+
+// publishesEntry reports whether spec writes an entry.
+func publishesEntry(spec *engine.Spec) bool {
+	for _, step := range spec.Steps {
+		if step.Op == "newEntry" {
+			return true
+		}
+	}
+	return false
 }

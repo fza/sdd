@@ -46,6 +46,15 @@ type Context struct {
 	// was served at (refsInspected evaluates it). Nil means nothing was
 	// served; reading a nil map is safe.
 	Reads map[string]ReadDepth
+	// approval is whether the step is an assisted session's approval gate,
+	// where only the person answers.
+	approval bool
+	// agentAnswers is whether the agent answers the person's choices in the
+	// session's dialogue mode.
+	agentAnswers bool
+	// sealed is the state snapshot an assisted session's approval gate last
+	// held the instance at; empty in any other session.
+	sealed string
 	// Cap is the effective bound on the running inject's result: the spec's
 	// declaration over the query's registered default.
 	Cap serveview.Cap
@@ -74,6 +83,11 @@ type Predicate struct {
 	// (refsInspected naming the un-inspected IDs). Empty results fall back
 	// to FailMessage.
 	FailDetail func(ctx *Context) string
+	// Selector marks a predicate that reads a mode or state no report can
+	// change: it chooses a gate's path and is never owed work, so a
+	// transition failing on it drops out of the gate's diagnostics. Off by
+	// default, since a wrongly marked selector hides an owed line.
+	Selector bool
 }
 
 // Query is a registered query.

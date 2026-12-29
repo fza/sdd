@@ -50,7 +50,7 @@ func implDoneEntry() *model.Entry {
 // parent's dispatch seed — harness Session.Start always parents on the shell.
 func startImplChild(t *testing.T, session *proctest.Session, canonical, parent string) *sdd.WorkflowServe {
 	t.Helper()
-	serve, err := session.WF.Start(t.Context(), session.World.Identity, sdd.WorkflowStartRequest{Canonical: canonical, Parent: parent})
+	serve, err := session.WF.Start(t.Context(), session.World.Identity, sdd.WorkflowStartRequest{Canonical: canonical, Parent: parent, ClientName: session.Client})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -499,12 +499,14 @@ func TestImplementation_HoldCaptureFollowsSessionBinding(t *testing.T) {
 		t.Fatalf("hold dispatch should seed widenReport, missing = %v", child.Missing)
 	}
 	entryID := driveCapture(t, session, child.Instance, map[string]any{
-		"body":       "The output format is JSON lines, one record per entry.",
-		"entryKind":  "directive",
-		"layer":      "tactical",
-		"intent":     "pending",
-		"refs":       []any{map[string]any{"id": implAnchorID, "kind": "addresses"}},
-		"confidence": "medium",
+		"body":        "The output format is JSON lines, one record per entry.",
+		"entryKind":   "directive",
+		"layer":       "tactical",
+		"intent":      "pending",
+		"reasonWords": "readers parse one record at a time",
+		"intentWords": "build it with this feature",
+		"refs":        []any{map[string]any{"id": implAnchorID, "kind": "addresses"}},
+		"confidence":  "medium",
 	})
 	if !entryOnDisk(t, featureDir, entryID) {
 		t.Fatalf("hold capture %s should land on the session-bound store", entryID)

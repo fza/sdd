@@ -1,6 +1,7 @@
 package application
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
@@ -38,6 +39,9 @@ func (w *WorkflowSession) buildRegistry() (*engine.Registry, error) {
 		w.registerWorkflowPredicates,
 		w.registerWorkflowWrites,
 		w.registerWorkflowWIP,
+		w.registerWorkflowTiming,
+		w.registerAuthorship,
+		w.registerBatch,
 	} {
 		if err := register(registry); err != nil {
 			return nil, err
@@ -261,7 +265,7 @@ func (w *WorkflowSession) registerWorkflowQueries(registry *engine.Registry) err
 
 func (w *WorkflowSession) registerWorkflowWrites(registry *engine.Registry) error {
 	if err := registry.RegisterPredicate(engine.Predicate{
-		Doc: engine.FuncDoc{Name: "capturePreflightCurrent", Doc: "The recorded preflight covers the current draft, staged attachments and target.", Reads: captureDraftFields},
+		Doc: engine.FuncDoc{Name: "capturePreflightCurrent", Doc: "An accepted preflight, one without a high finding or one a person overrode, covers the current draft, staged attachments and target.", Reads: captureDraftFields},
 		Fn:  w.capturePreflightCurrent,
 	}); err != nil {
 		return err
@@ -277,7 +281,7 @@ func (w *WorkflowSession) registerWorkflowWrites(registry *engine.Registry) erro
 	if err := registry.RegisterCommand(engine.Command{
 		Doc: engine.FuncDoc{
 			Name: "newEntry", Doc: "Publishes the recorded entry identity from accepted capture state and immutable staged references.",
-			Reads: []string{"body", "entryKind", "layer", "refs", "topics", "index", "confidence", "intent", "attachments", "participants", "supersedes", "closes", "canonical", "aliases", "roleActor", "involvement", "focusActors", "focusWhen", "preflightOverride"}, Writes: []string{"resolvedCaptureBranch", "entryId", "findings"},
+			Reads: []string{"body", "entryKind", "layer", "refs", "topics", "index", "confidence", "intent", "attachments", "participants", "supersedes", "closes", "approves", "reason", "canonical", "aliases", "roleActor", "involvement", "focusActors", "focusWhen", "preflightOverride"}, Writes: []string{"resolvedCaptureBranch", "entryId", "findings"},
 		},
 		MutatesGraph:     true,
 		GraphIndependent: true,
@@ -290,7 +294,7 @@ func (w *WorkflowSession) registerWorkflowWrites(registry *engine.Registry) erro
 	if err := registry.RegisterCommand(engine.Command{
 		Doc: engine.FuncDoc{
 			Name: "writingGuide", Doc: "Runs the writing guide against the draft in isolation (d-cpt-20r); findings are drafting input, never a gate. Runs once per capture — a recorded run is never repeated implicitly; requestGuideRecheck clears it for an explicit re-run.",
-			Reads: []string{"body", "entryKind", "layer", "refs", "intent", "attachments", "closes", "supersedes"}, Writes: []string{"guideFindings"},
+			Reads: []string{"body", "entryKind", "layer", "refs", "intent", "attachments", "closes", "supersedes"}, Writes: []string{"guideFindings", fieldGuideBase},
 		},
 		Fn: w.runWorkflowWritingGuide,
 	}); err != nil {
@@ -337,13 +341,15 @@ func (w *WorkflowSession) registerWorkflowWIP(registry *engine.Registry) error {
 	})
 }
 
-// runWorkflowWritingGuide runs the writing guide op between assemble and
-// playback — once per capture. A recorded run (guideFindings present) is
-// never repeated implicitly: revises and adjusts pass through, because a
-// second pass judges the repairs instead of the draft and drifts toward
-// find-something escalation; re-running is the agent's explicit choice
-// (requestGuideRecheck). An LLM infrastructure failure returns loudly — the
-// op re-runs on the next report rather than degrading to a silent pass.
+// runWorkflowWritingGuide runs the writing guide op once per capture, where
+// the dialogue mode places it. A recorded run
+// (guideFindings present) is never repeated implicitly: revises and adjusts
+// pass through, because a second pass judges the repairs instead of the draft
+// and drifts toward find-something escalation; a later adjust gets the delta
+// check of its changed lines only (writingGuideDelta), and a full re-run is
+// the agent's explicit choice (requestGuideRecheck). An LLM infrastructure
+// failure returns loudly: the op re-runs on the next report rather than
+// degrading to a silent pass.
 func (w *WorkflowSession) runWorkflowWritingGuide(ctx *engine.Context) error {
 	// A nil value is a cleared run (requestGuideRecheck), not a recorded one.
 	if v, ok := ctx.Store.Get("guideFindings"); ok && v != nil {
@@ -365,13 +371,13 @@ func (w *WorkflowSession) runWorkflowWritingGuide(ctx *engine.Context) error {
 	if err := ctx.Store.WriteEngine("guideFindings", guideFindings); err != nil {
 		return fmt.Errorf("writingGuide: %w", err)
 	}
-	return nil
+	return writeGuideBase(ctx.Store)
 }
 
 func (w *WorkflowSession) draftFromStore(store *engine.Store) EntryDraft {
 	draft := EntryDraft{
 		Topics: workflowStoreStrings(store, "topics"),
-		Closes: workflowStoreStrings(store, "closes"), Supersedes: workflowStoreStrings(store, "supersedes"),
+		Closes: workflowStoreStrings(store, "closes"), Supersedes: workflowStoreStrings(store, "supersedes"), Approves: workflowStoreStrings(store, "approves"),
 		AttachmentHandles: workflowStoreStrings(store, "attachments"), Participants: workflowStoreStrings(store, "participants"),
 	}
 	draft.Kind, _ = workflowStoreString(store, "entryKind")
@@ -379,6 +385,14 @@ func (w *WorkflowSession) draftFromStore(store *engine.Store) EntryDraft {
 	draft.Body, _ = workflowStoreString(store, "body")
 	draft.Confidence, _ = workflowStoreString(store, "confidence")
 	draft.Intent, _ = workflowStoreString(store, "intent")
+	if w.Autonomous() && !engine.ConfirmedInGuided(store) {
+		draft.Reason, _ = workflowStoreString(store, fieldReason)
+	} else {
+		words, _ := workflowStoreString(store, fieldReasonWords)
+		proposed, _ := workflowStoreString(store, fieldReason)
+		draft.Reason = cmp.Or(strings.TrimSpace(words), strings.TrimSpace(proposed))
+		draft.confirmed = true
+	}
 	if index, ok := workflowStoreDocument(store, "index"); ok {
 		title, _ := index["title"].(string)
 		topic, _ := index["topic"].(string)
@@ -436,6 +450,9 @@ func (w *WorkflowSession) runWorkflowNewEntry(ctx *engine.Context) error {
 		return err
 	}
 	if err := captureAttachments(&draft, staged); err != nil {
+		return err
+	}
+	if err := w.markDraft(ctx, &draft, false); err != nil {
 		return err
 	}
 	if override, ok := ctx.Store.Get("preflightOverride"); ok {

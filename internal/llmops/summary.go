@@ -96,6 +96,7 @@ func RenderSummaryPrompt(entry *model.Entry, graph *model.Graph, configuredLangu
 	addRelated(model.RefIDs(entry.Refs), "refs")
 	addRelated(entry.Closes, "closes")
 	addRelated(entry.Supersedes, "supersedes")
+	addRelated(entry.Approves, "approves")
 
 	if len(parts) > 0 {
 		sctx.RelatedEntries = strings.Join(parts, "\n\n---\n\n")
@@ -167,6 +168,18 @@ func FormatEntryForPrompt(e *model.Entry) string {
 	if len(e.Supersedes) > 0 {
 		fmt.Fprintf(&b, "Supersedes: %s\n", strings.Join(e.Supersedes, ", "))
 	}
+	if len(e.Approves) > 0 {
+		fmt.Fprintf(&b, "Approves: %s\n", strings.Join(e.Approves, ", "))
+	}
+	if e.AgentDecided() {
+		fmt.Fprintf(&b, "Decided by: an agent alone, run by %s\n", e.RunBy)
+	}
+	switch {
+	case e.Approved():
+		writeApproval(&b, e)
+	case e.Reason != "":
+		fmt.Fprintf(&b, "Agent's reason: %s\n", e.Reason)
+	}
 	if e.Confidence != "" {
 		fmt.Fprintf(&b, "Confidence: %s\n", e.Confidence)
 	}
@@ -188,4 +201,27 @@ func allLegacyRefs(refs []model.Ref) bool {
 		}
 	}
 	return true
+}
+
+// writeApproval states who approved e (model.Entry.Approved) and who stated
+// its reason and a directive's intent.
+func writeApproval(b *strings.Builder, e *model.Entry) {
+	if !e.Approved() {
+		return
+	}
+	fmt.Fprintf(b, "Approved by: %s, drafted by an agent\n", e.ApprovedBy)
+	if e.Reason != "" {
+		stated := "given by " + e.ReasonBy
+		if e.ReasonBy == model.DraftedByAgent {
+			stated = "drafted by the agent"
+		}
+		fmt.Fprintf(b, "Reason, %s: %s\n", stated, e.Reason)
+	}
+	if e.IntentBy != "" {
+		by := e.IntentBy
+		if by == model.DraftedByAgent {
+			by = "the agent"
+		}
+		fmt.Fprintf(b, "Intent set by: %s\n", by)
+	}
 }

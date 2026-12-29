@@ -431,6 +431,12 @@ func connect(t *testing.T, srv *mcpserver.Server, transports ...mcp.Transport) *
 // across connections.
 func connectAs(t *testing.T, srv *mcpserver.Server, memory *agentMemory, transports ...mcp.Transport) *mcp.ClientSession {
 	t.Helper()
+	return connectNamedAs(t, srv, memory, "test-client", transports...)
+}
+
+// connectNamedAs is connectAs for a client reporting name in its client info.
+func connectNamedAs(t *testing.T, srv *mcpserver.Server, memory *agentMemory, name string, transports ...mcp.Transport) *mcp.ClientSession {
+	t.Helper()
 	ctx := t.Context()
 	var transport mcp.Transport
 	switch len(transports) {
@@ -445,7 +451,7 @@ func connectAs(t *testing.T, srv *mcpserver.Server, memory *agentMemory, transpo
 	default:
 		t.Fatal("connect accepts at most one transport")
 	}
-	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "test"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: name, Version: "test"}, nil)
 	client.AddSendingMiddleware(memory.middleware)
 	cs, err := client.Connect(ctx, transport, nil)
 	if err != nil {
@@ -960,6 +966,27 @@ func TestToolContractSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	cupaloy.New(cupaloy.SnapshotFileExtension(".json")).SnapshotT(t, string(encoded))
+}
+
+// The next tool states the userWords rule the answer schema states: the
+// user's own message, never the agent's words.
+func TestNextDescriptionAsksForTheUsersOwnMessage(t *testing.T) {
+	env := newTestServer(t, nil, "", "")
+	cs := connect(t, env.srv)
+	res, err := cs.ListTools(t.Context(), &mcp.ListToolsParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range res.Tools {
+		if tool.Name != "next" {
+			continue
+		}
+		if !strings.Contains(tool.Description, "the user's own message verbatim in userWords, never words of yours") || strings.Contains(tool.Description, "relayed verbatim") {
+			t.Fatalf("next should ask for the user's own message in userWords, got %q", tool.Description)
+		}
+		return
+	}
+	t.Fatal("no next tool listed")
 }
 
 // TestOrientationListsMoveParamSignatures verifies the shell orientation's

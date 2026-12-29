@@ -45,6 +45,18 @@ type GraphEntry struct {
 	Index *FactIndex
 	// Procedure is set on procedure entries.
 	Procedure *ProcedureSpec
+	// Approves lists the agent-decided entries this approval vouches for.
+	Approves []string
+	// DecidedBy, RunBy and Reason are the stored authorship mark; AgentMark
+	// is the derived chain mark.
+	DecidedBy string
+	RunBy     string
+	Reason    string
+	// ApprovedBy, ReasonBy and IntentBy are the stored approval mark.
+	ApprovedBy string
+	ReasonBy   string
+	IntentBy   string
+	AgentMark  *AgentMark
 	// Hash keys the entry's stored summary and body, so a surface serving
 	// it tells an unchanged entry it already served from a changed one.
 	Hash string
@@ -52,6 +64,14 @@ type GraphEntry struct {
 	// consumer already holds in full; empty for an entry of a connected
 	// repo's graph.
 	Brief string
+}
+
+// AgentMark marks an entry resting on agent reasoning no person approved:
+// the nearest chain origins and how many steps away they are, zero for an
+// origin itself.
+type AgentMark struct {
+	Roots []string
+	Hops  int
 }
 
 // FactIndex is a fact's index enrollment.

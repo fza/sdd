@@ -21,6 +21,7 @@ A later row overrides an earlier one: local wins over project, project wins over
 | --- | --- | --- |
 | `participant`, `llm.*`, `embedding.*`, `sync.*` | User-global | Any file works. Use the local file to override a value for one project. A value in the project file applies to everyone on the project and overrides their user-global value. |
 | `sessions.retention` | User-global | sdd currently ignores it in the project files. |
+| `dialogue.mode` | User-global or local | Set per person. sdd ignores it in the project file. |
 | `graph_dir`, `default_branch`, `repo_id`, `language`, `skill_scope`, `supported_agents`, `dependencies` | Project | These describe the repository. sdd ignores them in the user-global file. |
 | `repos` | User-global | sdd ignores it in the project files. |
 
@@ -29,6 +30,8 @@ A later row overrides an earlier one: local wins over project, project wins over
 :::
 
 sdd skips a key it does not know, including a key in a file where it does not belong. Every command then warns `ignoring unknown config key` and names the key and the file, and `sdd config` lists these keys at the end. A file written by a newer sdd version therefore still works with an older one.
+
+sdd also reads past a known key whose value it does not apply: `dialogue.mode` in the project file, or a value outside its fixed set. Every command then warns `ignoring config setting` with the key, the file and the reason, the value of the layer below applies, or the default, and `sdd config` lists these settings at the end.
 
 ## The sdd config command
 
@@ -43,6 +46,7 @@ sdd skips a key it does not know, including a key in a file where it does not be
 
 - Keys are dotted paths, such as `llm.api_keys.openai`.
 - `set` refuses a key that does not belong in the target file, such as `graph_dir` without `--local`.
+- `set` refuses a value sdd would ignore when it reads the file, such as `dialogue.mode x`. The refusal names the allowed values, and the file stays unchanged.
 - `set` writes `8`, `0.5`, `true` and `false` as numbers and booleans, and everything else as text. Edit list values, such as `supported_agents`, in the file.
 - `set` and `unset` change only the named key and keep the rest of the file, comments included.
 - No command writes `.sdd/config.yaml` directly. `sdd init` creates it, `sdd repo add` and `sdd repo remove` change `dependencies`, and you edit the rest by hand and commit it.
@@ -74,6 +78,12 @@ Durations use the units `s`, `m` and `h`, such as `90s`, `5m` or `1h30m`.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `participant` | None | Your name, recorded as the author of the entries you capture. `sdd init` asks for it, offers your git `user.name`, and writes it to `.sdd/config.local.yaml` unless another file already sets it. Every command warns while it is missing. |
+
+### Dialogue
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `dialogue.mode` | `guided` | Who takes the choices an engine session would put to you. `guided`: you confirm each step. No entry asks you for a reason. A reason you give, or one the agent proposed in the draft you confirm, is written on the entry with `reason-by` naming you, and a directive's intent with `intent-by` naming you. `auto`: your agent takes each choice a procedure marks delegable and records a one-line reason with it, for a headless job too. Where a check blocks a capture, the agent may only take the one answer the step allows, revising the draft, and only once; it never overrides a check, and sdd refuses words relayed as yours at those steps. A second block at the same step [parks the capture](/sdd/guides/working-with-coding-agents/#parked-captures). Every entry the agent writes in `auto` is marked `decided-by: agent`, and an agent alone writes only some kinds of entry ([decisions an agent takes alone](/sdd/guides/working-with-coding-agents/#decisions-an-agent-takes-alone)). A draft you confirmed in `guided` stays yours when the mode changes before the write. `assisted`: your agent takes the choices as in `auto`, and each entry's checked draft is played back to you once; your approval writes it as yours, marked `approved-by` you, its drafted reason and intent with it ([entries you approve](/sdd/guides/working-with-coding-agents/#entries-you-approve)). sdd reads the key from the user-global file and the local file `.sdd/config.local.yaml` only; in `.sdd/config.yaml` it is ignored with a warning naming the file and the key. `sdd init` asks for it, or takes `--dialogue-mode`, and writes it to the local file. Any other value is ignored with a warning and the session runs guided; a local value does so even when the user-global file sets `auto`. A session opens in the mode the config sets. Continued under an `sdd serve` that read another mode at its start, it follows that mode from its next call. |
 
 ### Language model
 

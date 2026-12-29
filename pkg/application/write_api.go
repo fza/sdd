@@ -30,20 +30,33 @@ type FactIndex struct {
 }
 
 type EntryDraft struct {
-	EntryID           string
-	Publication       PublicationKey
-	Target            MutationTarget
-	Kind              string
-	Layer             string
-	Intent            string
-	Body              string
-	Refs              []EntryRef
-	Closes            []string
-	Supersedes        []string
-	Participants      []string
-	Confidence        string
-	Topics            []string
-	Index             *FactIndex
+	EntryID      string
+	Publication  PublicationKey
+	Target       MutationTarget
+	Kind         string
+	Layer        string
+	Intent       string
+	Body         string
+	Refs         []EntryRef
+	Closes       []string
+	Supersedes   []string
+	Approves     []string
+	Participants []string
+	// Reason is a decision's reason (model.Entry.Reason): the agent's own, or
+	// the words a person gave.
+	Reason     string
+	Confidence string
+	Topics     []string
+	Index      *FactIndex
+	// agent marks a draft an autonomous capture writes: sdd writes it as
+	// decided by the agent of that MCP client (model.DecidedBy).
+	agent *agentAuthor
+	// approval marks a draft a person approved at an assisted session's gate:
+	// sdd writes it as theirs (model.Entry.Approved).
+	approval *approvalAuthor
+	// confirmed marks a guided draft, written only once the person confirmed
+	// it at the play-back: its reason and a directive's intent are theirs.
+	confirmed         bool
 	AttachmentHandles []string
 	Attachments       []StagedAttachment
 	// Canonical and Aliases carry a kind: actor signal's identity; Actor carries
@@ -225,6 +238,8 @@ func entryFromDraft(draft EntryDraft, id string, now time.Time) (*model.Entry, [
 	}
 	entry.Closes = append([]string(nil), draft.Closes...)
 	entry.Supersedes = append([]string(nil), draft.Supersedes...)
+	entry.Approves = append([]string(nil), draft.Approves...)
+	entry.Reason = draft.Reason
 	return entry, findings
 }
 

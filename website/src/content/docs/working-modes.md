@@ -32,8 +32,8 @@ A catch-up only reads. It leaves nothing in the graph.
 Use it when you notice something or settle something: "The export drops rows without a date" or "Let's release every two weeks." A [plan](/sdd/reference/entry-kinds/#plan) is captured the same way, with acceptance criteria: the outcomes that must be true when the work is done.
 
 - The agent searches the graph and drafts one entry: its [kind](/sdd/reference/entry-kinds/), its text, and links to the entries it builds on.
-- A separate model reads the draft as a stranger would and points out what is unclear. The agent revises.
 - The agent plays back the exact entry. You confirm it, ask for changes, or drop it.
+- Once you confirm, a separate model reads the draft as a stranger would and points out what is unclear. A revision is played back to you again.
 - A pre-flight check compares the entry with the graph. A serious finding stops the write until you revise the entry or override the check. Only you can override.
 - sdd writes the entry with a generated one-line summary and commits it. The agent checks the summary against the entry.
 

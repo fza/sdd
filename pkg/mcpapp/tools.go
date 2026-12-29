@@ -67,8 +67,8 @@ type NextArgs struct {
 	Session   string `json:"session,omitempty" jsonschema:"session handle this connection is attached to (from start_session or resume_session); required — carry it across context compaction"`
 	Instance  string `json:"instance" jsonschema:"instance handle from start_procedure"`
 	// Report carries either state fields for the current step (per the served
-	// report_schema) or a chooser answer {chooser, choice, userWords?, fields?}.
-	Report map[string]any `json:"report,omitempty" jsonschema:"state fields per the served report_schema, or a chooser answer object {chooser, choice, userWords?, fields?}"`
+	// report_schema) or a chooser answer {chooser, choice, userWords?, reason?, fields?}.
+	Report map[string]any `json:"report,omitempty" jsonschema:"state fields per the served report_schema, or a chooser answer object {chooser, choice, userWords?, reason?, fields?}"`
 	Label  string         `json:"label,omitempty" jsonschema:"update the session's subject label when the dialogue's subject has sharpened"`
 }
 
@@ -200,6 +200,9 @@ type ServeResult struct {
 	OpenThreads      string                  `json:"open_threads,omitempty" jsonschema:"this dialogue's own open threads, carried on the session shell's serves. Other dialogues are never listed here"`
 	Base             *BaseServe              `json:"base_junction,omitempty" jsonschema:"the session shell's current serve — where the dialogue lands now that this move has ended"`
 	Collected        map[string]string       `json:"collected,omitempty" jsonschema:"state already collected by this instance — values persist across handover; do not re-derive them"`
+	Parked           bool                    `json:"parked,omitempty" jsonschema:"set when the move is parked at step for a person; nothing was written"`
+	Reason           string                  `json:"reason,omitempty" jsonschema:"why the move is parked"`
+	Resume           string                  `json:"resume,omitempty" jsonschema:"the call a person resumes the parked move with"`
 	ResultQuestion
 }
 
@@ -404,8 +407,8 @@ func (s *toolSet) register(srv *mcp.Server) {
 		Name: "next",
 		Description: "Advance a procedure instance in the session named by session (required): send state " +
 			"fields per the served report_schema, or answer a pending chooser with {chooser, choice, " +
-			"userWords?, fields?}. User choosers must carry the user's answer relayed verbatim in " +
-			"userWords. For an unfinished operation, omit report and pass its exact retry_ref to " +
+			"userWords?, reason?, fields?}. User choosers must carry the user's own message verbatim in " +
+			"userWords, never words of yours, unless the served schema offers reason for a choice you decide yourself. For an unfinished operation, omit report and pass its exact retry_ref to " +
 			"continue or cancel_ref to leave its effects in place and return to the preceding interaction. " +
 			"Other transitions remain blocked until the operation is retried or cancelled. " +
 			"When a move ends, the response carries the session shell's serve — where the " +
@@ -644,7 +647,7 @@ func (s *toolSet) startProcedure(ctx context.Context, req *mcp.CallToolRequest, 
 	identity := s.requestIdentity(req)
 	serve, err := ss.root.Start(ctx, identity, sdd.WorkflowStartRequest{
 		Canonical: args.Canonical, Params: args.Params, Label: args.Label, Parent: args.Parent,
-		Project: sdd.ProjectID(strings.TrimSpace(args.Project)),
+		Project: sdd.ProjectID(strings.TrimSpace(args.Project)), ClientName: mcpClientName(req.Session),
 	})
 	if err != nil {
 		return nil, ServeResult{}, err
@@ -1332,6 +1335,9 @@ func (s *toolSet) serveResultBody(ctx context.Context, req *mcp.CallToolRequest,
 		ReportSchema: serve.ReportSchema, Produced: capValues(serve.Produced), Execution: serve.Execution,
 		Collected: capValues(serve.Collected), PendingOperation: pendingOperationResult(serve.PendingOperation), Cancellation: cancellationResult(serve.Cancellation),
 	}
+	if parked := serve.Parked; parked != nil {
+		res.Parked, res.Reason, res.Resume = true, parked.Reason, parked.Resume
+	}
 	if serve.PendingChooser != nil {
 		chooser := &ChooserResult{Chooser: serve.PendingChooser.Chooser, Kind: string(serve.PendingChooser.Kind)}
 		for _, option := range serve.PendingChooser.Options {
@@ -1407,7 +1413,7 @@ func (s *toolSet) mapRootResume(ctx context.Context, req *mcp.CallToolRequest, s
 	result := ResumeSessionResult{
 		Session: string(source.Session), Project: string(ss.root.Project()),
 		Participant: source.Participant, Label: source.Label, Branch: source.Branch,
-		Instructions: resumeInstructions + "\n\n" + questionGuide, PendingOperation: pendingOperationResult(source.PendingOperation), Cancellation: cancellationResult(source.Cancellation),
+		Instructions: resumeInstructionsFor(ss), PendingOperation: pendingOperationResult(source.PendingOperation), Cancellation: cancellationResult(source.Cancellation),
 	}
 	if source.Instructions != "" {
 		result.Instructions += "\n\n" + source.Instructions
@@ -1471,13 +1477,29 @@ func openThreadsRoot(ss *shellSession) string {
 	// The one serve that reports dropped work states it in full — never stubbed by
 	// a pointer, and never framed as continuations it no longer offers.
 	if ss.root.Finished() {
+		if ss.root.Autonomous() {
+			return autonomousConcludedThreadsIntro + "\n" + body
+		}
 		return concludedThreadsIntro + "\n" + body
 	}
-	piece := ss.root.ServeText("open threads", openThreadsIntro, nil)
+	intro := openThreadsIntro
+	if ss.root.Autonomous() {
+		intro = autonomousOpenThreadsIntro
+	}
+	piece := ss.root.ServeText("open threads", intro, nil)
 	if piece.Held {
 		return openThreadsReminder + " " + heldLine([]string{"open threads"}) + "\n" + body
 	}
 	return piece.Text + "\n" + body
+}
+
+// resumeInstructionsFor leaves out briefing the user when the session is
+// autonomous.
+func resumeInstructionsFor(ss *shellSession) string {
+	if ss.root.Autonomous() {
+		return autonomousResumeInstructions + "\n\n" + questionGuide
+	}
+	return resumeInstructions + "\n\n" + questionGuide
 }
 
 // boundList cuts a whole-item string list at the line-list cap, appending a

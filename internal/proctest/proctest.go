@@ -49,6 +49,7 @@ type GuideFinding struct {
 type LLMScript struct {
 	mu                sync.Mutex
 	calls             map[llm.Purpose]int
+	prompts           map[llm.Purpose][]llm.Request
 	PreflightFindings []PreflightFinding
 	GuideFindings     []GuideFinding
 	Summary           string
@@ -61,6 +62,13 @@ func (s *LLMScript) Calls(purpose llm.Purpose) int {
 	return s.calls[purpose]
 }
 
+// Prompts returns the requests the runner ran for the purpose, in order.
+func (s *LLMScript) Prompts(purpose llm.Purpose) []llm.Request {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]llm.Request(nil), s.prompts[purpose]...)
+}
+
 var scriptIdentity = llm.Identity{Provider: "proctest", Model: "scripted"}
 
 func (s *LLMScript) Run(_ context.Context, request llm.Request) (llm.Result, error) {
@@ -70,6 +78,10 @@ func (s *LLMScript) Run(_ context.Context, request llm.Request) (llm.Result, err
 		s.calls = map[llm.Purpose]int{}
 	}
 	s.calls[request.Purpose]++
+	if s.prompts == nil {
+		s.prompts = map[llm.Purpose][]llm.Request{}
+	}
+	s.prompts[request.Purpose] = append(s.prompts[request.Purpose], request)
 	switch request.Purpose {
 	case llm.PurposeSummarize:
 		return llm.Result{Text: s.Summary, Identity: scriptIdentity}, nil
@@ -136,6 +148,7 @@ type config struct {
 	entries     []*model.Entry
 	branchDirs  map[string]string
 	finalizers  []sdd.MutationFinalizer
+	dialogue    sdd.Dialogue
 }
 
 // Option configures NewWorld.
@@ -152,6 +165,18 @@ func WithEntries(entries ...*model.Entry) Option {
 
 // WithParticipant sets the resolved participant (default Christopher).
 func WithParticipant(name string) Option { return func(c *config) { c.participant = name } }
+
+// WithAutonomousDialogue opens every session of the world in the auto
+// dialogue mode.
+func WithAutonomousDialogue() Option {
+	return func(c *config) { c.dialogue = sdd.Dialogue{Mode: "auto", Source: "config.local.yaml"} }
+}
+
+// WithAssistedDialogue opens every session of the world in the assisted
+// dialogue mode.
+func WithAssistedDialogue() Option {
+	return func(c *config) { c.dialogue = sdd.Dialogue{Mode: "assisted", Source: "config.local.yaml"} }
+}
 
 // WithFinalizers configures required completion after publication.
 func WithFinalizers(finalizers ...sdd.MutationFinalizer) Option {
@@ -230,6 +255,7 @@ type World struct {
 	GraphDir string
 	LLM      *LLMScript
 
+	access  *accessResolver
 	dropped map[string]bool
 }
 
@@ -245,9 +271,26 @@ func (w *World) DropBranch(t *testing.T, branch string) {
 	w.dropped[branch] = true
 }
 
+// SetDialogue changes the dialogue mode the person's config sets, which a
+// session follows from its next call.
+func (w *World) SetDialogue(mode string) {
+	w.access.dialogue = sdd.Dialogue{Mode: mode, Source: "config.local.yaml"}
+}
+
+// SetParticipant changes the participant the person's config resolves to,
+// which a session follows from its next call; "" unsets it.
+func (w *World) SetParticipant(name string) {
+	w.access.participant = name
+}
+
 type accessResolver struct {
 	runtime     *sdd.ProjectRuntime
 	participant string
+	dialogue    sdd.Dialogue
+}
+
+func (r *accessResolver) ResolveDialogue(context.Context, sdd.Principal, sdd.ProjectID) (sdd.Dialogue, error) {
+	return r.dialogue, nil
 }
 
 func (r *accessResolver) ResolvePrincipal(_ context.Context, identity sdd.RequestIdentity) (sdd.Principal, error) {
@@ -325,13 +368,14 @@ func NewWorld(t *testing.T, opts ...Option) *World {
 	if err != nil {
 		t.Fatal(err)
 	}
+	access := &accessResolver{runtime: runtime, participant: cfg.participant, dialogue: cfg.dialogue}
 	application, err := sdd.NewApplication(sdd.ApplicationOptions{
-		Access: &accessResolver{runtime: runtime, participant: cfg.participant}, Sessions: sessions, StagedBlobs: blobs,
+		Access: access, Sessions: sessions, StagedBlobs: blobs,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &World{App: application, Identity: sdd.RequestIdentity{Subject: "tester"}, GraphDir: cfg.graphDir, LLM: script, dropped: dropped}
+	return &World{App: application, Identity: sdd.RequestIdentity{Subject: "tester"}, GraphDir: cfg.graphDir, LLM: script, access: access, dropped: dropped}
 }
 
 // Session wraps one workflow session on the world.
@@ -339,6 +383,9 @@ type Session struct {
 	World *World
 	WF    *sdd.WorkflowSession
 	ID    sdd.SessionID
+	// Client is the MCP client this wrapper attached as, which its starts
+	// name.
+	Client string
 }
 
 // Open opens a fresh workflow session; connID names the client for the
@@ -349,7 +396,34 @@ func (w *World) Open(t *testing.T, connID string) *Session {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Session{World: w, WF: workflow, ID: serve.Session}
+	return &Session{World: w, WF: workflow, ID: serve.Session, Client: connID}
+}
+
+// Refresh replays the session from its log into a fresh WorkflowSession, as
+// the MCP server does before every call.
+func (s *Session) Refresh(t *testing.T) {
+	t.Helper()
+	workflow, err := s.World.App.RefreshWorkflow(t.Context(), s.World.Identity, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.WF = workflow
+}
+
+// Position re-serves instance where it stands, as a resume does.
+func (s *Session) Position(t *testing.T, instance string) *sdd.WorkflowServe {
+	t.Helper()
+	served, err := s.WF.ServeAll(t.Context(), s.World.Identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range served.Open {
+		if served.Open[i].Instance == instance {
+			return &served.Open[i]
+		}
+	}
+	t.Fatalf("instance %s is not open", instance)
+	return nil
 }
 
 // Resume loads a session by ID from another client, as a re-attached or
@@ -362,13 +436,13 @@ func (w *World) Resume(t *testing.T, sessionID sdd.SessionID, connID string) (*S
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Session{World: w, WF: workflow, ID: sessionID}, result
+	return &Session{World: w, WF: workflow, ID: sessionID, Client: connID}, result
 }
 
 // Start starts a procedure instance; params may seed declared params and state.
 func (s *Session) Start(t *testing.T, canonical string, params map[string]any) *sdd.WorkflowServe {
 	t.Helper()
-	serve, err := s.WF.Start(t.Context(), s.World.Identity, sdd.WorkflowStartRequest{Canonical: canonical, Params: params})
+	serve, err := s.WF.Start(t.Context(), s.World.Identity, sdd.WorkflowStartRequest{Canonical: canonical, Params: params, ClientName: s.Client})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,7 +452,7 @@ func (s *Session) Start(t *testing.T, canonical string, params map[string]any) *
 // StartErr is Start for tests asserting the failure.
 func (s *Session) StartErr(t *testing.T, canonical string, params map[string]any) (*sdd.WorkflowServe, error) {
 	t.Helper()
-	return s.WF.Start(t.Context(), s.World.Identity, sdd.WorkflowStartRequest{Canonical: canonical, Params: params})
+	return s.WF.Start(t.Context(), s.World.Identity, sdd.WorkflowStartRequest{Canonical: canonical, Params: params, ClientName: s.Client})
 }
 
 // Stage places bytes in the session's staged scratch and returns the handle.
@@ -395,11 +469,18 @@ func (s *Session) Stage(t *testing.T, filename string, content []byte) string {
 // recorded on the parent's answered junction applies to the new instance.
 func (s *Session) StartChild(t *testing.T, canonical string, params map[string]any, parent string) *sdd.WorkflowServe {
 	t.Helper()
-	serve, err := s.WF.Start(t.Context(), s.World.Identity, sdd.WorkflowStartRequest{Canonical: canonical, Params: params, Parent: parent})
+	serve, err := s.WF.Start(t.Context(), s.World.Identity, sdd.WorkflowStartRequest{Canonical: canonical, Params: params, Parent: parent, ClientName: s.Client})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return serve
+}
+
+// StartChildErr starts a procedure under a spawning parent and returns the
+// error a refused start or launch gives.
+func (s *Session) StartChildErr(t *testing.T, canonical string, params map[string]any, parent string) (*sdd.WorkflowServe, error) {
+	t.Helper()
+	return s.WF.Start(t.Context(), s.World.Identity, sdd.WorkflowStartRequest{Canonical: canonical, Params: params, Parent: parent, ClientName: s.Client})
 }
 
 // Report sends state fields to the instance's current step.
@@ -437,6 +518,27 @@ func (s *Session) AnswerErr(t *testing.T, instance, chooser, choice string, fiel
 	}
 	if userWords != "" {
 		report["userWords"] = userWords
+	}
+	return s.WF.Advance(t.Context(), s.World.Identity, sdd.WorkflowAdvanceRequest{Instance: instance, Report: report})
+}
+
+// Decide answers a delegable chooser the agent decides itself in an
+// autonomous session, carrying its reason.
+func (s *Session) Decide(t *testing.T, instance, chooser, choice string, fields map[string]any, reason string) *sdd.WorkflowServe {
+	t.Helper()
+	serve, err := s.DecideErr(t, instance, chooser, choice, fields, reason)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return serve
+}
+
+// DecideErr is Decide for tests asserting the failure.
+func (s *Session) DecideErr(t *testing.T, instance, chooser, choice string, fields map[string]any, reason string) (*sdd.WorkflowServe, error) {
+	t.Helper()
+	report := map[string]any{"chooser": chooser, "choice": choice, "reason": reason}
+	if fields != nil {
+		report["fields"] = fields
 	}
 	return s.WF.Advance(t.Context(), s.World.Identity, sdd.WorkflowAdvanceRequest{Instance: instance, Report: report})
 }

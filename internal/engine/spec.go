@@ -190,6 +190,24 @@ type Step struct {
 	// what changed after — prose fields as content diffs, lists item-level,
 	// scalars whole (20260826-120330-d-tac-8f8).
 	ServeDelta []string
+	// Delegable hands a user chooser to the agent in an autonomous session;
+	// an unmarked one stays the user's in every mode.
+	Delegable bool
+	// Unattended hands a user chooser guarding a check to the agent in an
+	// autonomous session, bounded to one choice.
+	Unattended *Unattended
+}
+
+// Unattended bounds an autonomous session at a user chooser guarding a check:
+// the agent answers only Answer, with its reason, never user words. Limit > 0
+// parks the instance at the step once the agent answered it Limit times,
+// until a person answers it. Park instead parks the instance at the step on
+// arrival, the agent answering nothing: it names the predicate whose failure
+// message is the park reason.
+type Unattended struct {
+	Answer string
+	Limit  int
+	Park   string
 }
 
 // Terminal transition targets. A procedure ends by transitioning to one of
@@ -492,6 +510,7 @@ func parseStep(sy types.ProcedureStep, index int) (*Step, []string) {
 		Chooser:    ChooserGate,
 		Goal:       sy.Goal,
 		ServeDelta: sy.ServeDelta,
+		Delegable:  sy.Delegable,
 	}
 
 	switch ChooserKind(sy.Chooser) {
@@ -503,7 +522,27 @@ func parseStep(sy types.ProcedureStep, index int) (*Step, []string) {
 	default:
 		addProblem("%s: unknown chooser %q (gate, agent, or user)", prefix, sy.Chooser)
 	}
-
+	if sy.Delegable && step.Chooser != ChooserUser {
+		addProblem("%s: delegable applies only to a user chooser", prefix)
+	}
+	if u := sy.Unattended; u != nil {
+		step.Unattended = &Unattended{Answer: u.Answer, Limit: u.Limit, Park: u.Park}
+		switch {
+		case step.Chooser != ChooserUser:
+			addProblem("%s: unattended applies only to a user chooser", prefix)
+		case sy.Delegable:
+			addProblem("%s: unattended and delegable exclude each other", prefix)
+		case u.Park != "" && (u.Answer != "" || u.Limit != 0):
+			addProblem("%s: unattended park excludes answer and limit", prefix)
+		case u.Park != "" && !isValidFuncName(u.Park):
+			addProblem("%s: unattended park names %q, not a predicate name (identifiers only)", prefix, u.Park)
+		case u.Park != "":
+		case u.Limit < 0:
+			addProblem("%s: unattended limit %d is negative", prefix, u.Limit)
+		case !slices.ContainsFunc(sy.Options, func(o types.ProcedureOption) bool { return o.Choice == u.Answer }):
+			addProblem("%s: unattended answer %q is not an option", prefix, u.Answer)
+		}
+	}
 	for _, f := range sy.Collect {
 		cf, err := parseCollectField(f)
 		if err != nil {

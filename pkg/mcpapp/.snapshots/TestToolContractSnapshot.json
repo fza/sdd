@@ -271,7 +271,7 @@
     }
   },
   {
-    "description": "Advance a procedure instance in the session named by session (required): send state fields per the served report_schema, or answer a pending chooser with {chooser, choice, userWords?, fields?}. User choosers must carry the user's answer relayed verbatim in userWords. For an unfinished operation, omit report and pass its exact retry_ref to continue or cancel_ref to leave its effects in place and return to the preceding interaction. Other transitions remain blocked until the operation is retried or cancelled. When a move ends, the response carries the session shell's serve — where the dialogue lands.",
+    "description": "Advance a procedure instance in the session named by session (required): send state fields per the served report_schema, or answer a pending chooser with {chooser, choice, userWords?, reason?, fields?}. User choosers must carry the user's own message verbatim in userWords, never words of yours, unless the served schema offers reason for a choice you decide yourself. For an unfinished operation, omit report and pass its exact retry_ref to continue or cancel_ref to leave its effects in place and return to the preceding interaction. Other transitions remain blocked until the operation is retried or cancelled. When a move ends, the response carries the session shell's serve — where the dialogue lands.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -294,7 +294,7 @@
         },
         "report": {
           "additionalProperties": true,
-          "description": "state fields per the served report_schema, or a chooser answer object {chooser, choice, userWords?, fields?}",
+          "description": "state fields per the served report_schema, or a chooser answer object {chooser, choice, userWords?, reason?, fields?}",
           "type": "object"
         },
         "reread": {
@@ -533,6 +533,10 @@
           "description": "this dialogue's own open threads, carried on the session shell's serves. Other dialogues are never listed here",
           "type": "string"
         },
+        "parked": {
+          "description": "set when the move is parked at step for a person; nothing was written",
+          "type": "boolean"
+        },
         "pending_chooser": {
           "additionalProperties": false,
           "properties": {
@@ -674,10 +678,18 @@
           "description": "two questions about texts sdd served you, one per line, each as q \u003ctext\u003e: …? | lost. Answer both in answer on your next call that advances this session, in their order and parted by ; (reach sdd ; 280): the words each asks for, looked up in its text, or lost",
           "type": "string"
         },
+        "reason": {
+          "description": "why the move is parked",
+          "type": "string"
+        },
         "report_schema": {
           "additionalProperties": true,
           "description": "JSON Schema for the current step's report",
           "type": "object"
+        },
+        "resume": {
+          "description": "the call a person resumes the parked move with",
+          "type": "string"
         },
         "session": {
           "description": "session handle (the session ID); sessions survive restarts and resume via resume_session. Pass it to every other tool",
@@ -1335,6 +1347,10 @@
                 "description": "this dialogue's own open threads, carried on the session shell's serves. Other dialogues are never listed here",
                 "type": "string"
               },
+              "parked": {
+                "description": "set when the move is parked at step for a person; nothing was written",
+                "type": "boolean"
+              },
               "pending_chooser": {
                 "additionalProperties": false,
                 "properties": {
@@ -1476,10 +1492,18 @@
                 "description": "two questions about texts sdd served you, one per line, each as q \u003ctext\u003e: …? | lost. Answer both in answer on your next call that advances this session, in their order and parted by ; (reach sdd ; 280): the words each asks for, looked up in its text, or lost",
                 "type": "string"
               },
+              "reason": {
+                "description": "why the move is parked",
+                "type": "string"
+              },
               "report_schema": {
                 "additionalProperties": true,
                 "description": "JSON Schema for the current step's report",
                 "type": "object"
+              },
+              "resume": {
+                "description": "the call a person resumes the parked move with",
+                "type": "string"
               },
               "session": {
                 "description": "session handle (the session ID); sessions survive restarts and resume via resume_session. Pass it to every other tool",
@@ -2110,6 +2134,10 @@
           "description": "this dialogue's own open threads, carried on the session shell's serves. Other dialogues are never listed here",
           "type": "string"
         },
+        "parked": {
+          "description": "set when the move is parked at step for a person; nothing was written",
+          "type": "boolean"
+        },
         "pending_chooser": {
           "additionalProperties": false,
           "properties": {
@@ -2251,10 +2279,18 @@
           "description": "two questions about texts sdd served you, one per line, each as q \u003ctext\u003e: …? | lost. Answer both in answer on your next call that advances this session, in their order and parted by ; (reach sdd ; 280): the words each asks for, looked up in its text, or lost",
           "type": "string"
         },
+        "reason": {
+          "description": "why the move is parked",
+          "type": "string"
+        },
         "report_schema": {
           "additionalProperties": true,
           "description": "JSON Schema for the current step's report",
           "type": "object"
+        },
+        "resume": {
+          "description": "the call a person resumes the parked move with",
+          "type": "string"
         },
         "session": {
           "description": "session handle (the session ID); sessions survive restarts and resume via resume_session. Pass it to every other tool",
@@ -2509,6 +2545,10 @@
           "description": "this dialogue's own open threads, carried on the session shell's serves. Other dialogues are never listed here",
           "type": "string"
         },
+        "parked": {
+          "description": "set when the move is parked at step for a person; nothing was written",
+          "type": "boolean"
+        },
         "pending_chooser": {
           "additionalProperties": false,
           "properties": {
@@ -2650,10 +2690,18 @@
           "description": "two questions about texts sdd served you, one per line, each as q \u003ctext\u003e: …? | lost. Answer both in answer on your next call that advances this session, in their order and parted by ; (reach sdd ; 280): the words each asks for, looked up in its text, or lost",
           "type": "string"
         },
+        "reason": {
+          "description": "why the move is parked",
+          "type": "string"
+        },
         "report_schema": {
           "additionalProperties": true,
           "description": "JSON Schema for the current step's report",
           "type": "object"
+        },
+        "resume": {
+          "description": "the call a person resumes the parked move with",
+          "type": "string"
         },
         "session": {
           "description": "session handle (the session ID); sessions survive restarts and resume via resume_session. Pass it to every other tool",

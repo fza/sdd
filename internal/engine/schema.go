@@ -61,11 +61,18 @@ func (s *Spec) ReportSchemaForStep(step *Step) map[string]any {
 // collected fields at the top level (rejected); this envelope makes the
 // required nesting explicit. `fields` unions every option's collect fields —
 // each option enforces its own required set at answer time, so the envelope
-// marks none of them required.
-func (s *Spec) AnswerSchemaForStep(step *Step) map[string]any {
+// marks none of them required. In an autonomous session a delegable user
+// chooser takes the agent's reason in place of the user's words, and an
+// unattended one only its answer.
+func (s *Spec) AnswerSchemaForStep(step *Step, mode model.DialogueMode) map[string]any {
 	choices := make([]any, 0, len(step.Options))
 	fieldProps := make(map[string]any)
+	unattended := step.Chooser == ChooserUser && step.Unattended != nil && mode.AgentAnswers()
+	approvalGate := step.Chooser == ChooserUser && mode == model.DialogueAssisted && step.ID == confirmingStep(s)
 	for _, o := range step.Options {
+		if unattended && o.Choice != step.Unattended.Answer {
+			continue
+		}
 		choices = append(choices, o.Choice)
 		for _, cf := range o.Collect {
 			if _, seen := fieldProps[cf.Name]; seen {
@@ -90,10 +97,35 @@ func (s *Spec) AnswerSchemaForStep(step *Step) map[string]any {
 		},
 	}
 	required := []string{"choice", "chooser"}
-	if step.Chooser == ChooserUser {
+	switch {
+	case unattended:
+		properties["reason"] = map[string]any{"type": "string", "description": "your one-line reason"}
+		required = append(required, "reason")
+	case approvalGate:
 		properties["userWords"] = map[string]any{
 			"type":        "string",
-			"description": "the user's answer, relayed verbatim",
+			"description": "the person's own answer to the playback verbatim, never yours",
+		}
+		required = append(required, "userWords")
+		properties["batch"] = map[string]any{
+			"type":                 "object",
+			"propertyNames":        map[string]any{"enum": choices},
+			"additionalProperties": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			"description":          "other sealed drafts this one answer settles, as choice to instance ids: each takes that choice",
+		}
+	case step.Chooser == ChooserUser && step.Delegable && mode.AgentAnswers():
+		properties["userWords"] = map[string]any{
+			"type":        "string",
+			"description": "the user's own message verbatim, never yours, when the user gave one — otherwise omit it and give reason",
+		}
+		properties["reason"] = map[string]any{
+			"type":        "string",
+			"description": "one line on why you chose this option yourself — give exactly one of reason and userWords",
+		}
+	case step.Chooser == ChooserUser:
+		properties["userWords"] = map[string]any{
+			"type":        "string",
+			"description": "the user's own message verbatim, never yours",
 		}
 		required = append(required, "userWords")
 	}
@@ -200,6 +232,16 @@ func procedureSpecSchema() map[string]any {
 			"transitions": map[string]any{"type": "array", "items": transition},
 			"goal":        map[string]any{"type": "string"},
 			"serveDelta":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			"delegable":   map[string]any{"type": "boolean"},
+			"unattended": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"answer": map[string]any{"type": "string"},
+					"limit":  map[string]any{"type": "integer", "minimum": 0},
+				},
+				"required":             []string{"answer"},
+				"additionalProperties": false,
+			},
 		},
 		"required":             []string{"id"},
 		"additionalProperties": false,

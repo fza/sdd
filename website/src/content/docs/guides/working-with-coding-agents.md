@@ -38,7 +38,7 @@ When a conversation grows long, the agent compacts it into a summary. The sdd se
 
 sdd cannot tell whether a compaction happened, so it repeats a piece of text short only while the agent shows it still holds it. sdd sends each piece in full once: an instruction lane, a framing block, a report schema, the vocabulary table. Every response that starts, resumes or advances a session ends with two questions about texts sdd served, one per line in its `question` field, such as `q lane intro: 2 words after "the user first"? | lost`. The next call that advances the session (`start_procedure`, `next`, `park`, `abandon`) must answer both in its `answer` argument, in their order and parted by `;`, as in `reach sdd ; 280`: the words each asks for, or `lost` for one whose text the agent no longer sees. A call without it is refused. When both answers are right, each piece served before comes as a short pointer. A wrong answer or `lost` to either brings every piece in full. The first question asks about the text sdd served longest ago, counting each text from its latest full copy, so right answers show the agent still holds everything served since. The second asks about another held text, or about another spot of the same text when it holds the only one. A question names a phrase that occurs once in its text and asks for the 2 words before or after it, the word between two phrases, or the number after one. The phrase and the words asked for stand side by side on one line, with nothing between them that an agent might count as a word: no arrow, sign or code span, no entry ID, and no full stop inside the run. Two words asked for never end on a word such as "the", "of" or "on", which invites completing the phrase past them. No question rests on where a sentence ends. sdd asks nothing about what the agent or the person wrote, since a compaction summary quotes it, the draft played back for one. No phrase occurs in a report, an answer to a choice, the person's words, a park note or a start input, wherever sdd echoes them back. sdd makes the questions when it sends the response and never asks the same question twice in a session. Served text carries no mark for the check.
 
-After a compaction the agent answers `lost` where the summary dropped the text, and the text comes back in full. A question pending at the compaction can be answered from the summary, so sdd notices a compaction one call late at most: the next response's fresh questions catch it. `sdd sessions` counts these catches per session, a `lost` or wrong answer right after a short serve, as in `1 compaction caught one call late`. A subagent working on the same session saw no question, answers `lost` and gets the full text; the main agent's next right answer still gets the pointers. Its `lost` right after a short serve counts as a catch too. An agent that has lost a piece names it in `reread`, and sdd sends it in full again. An entry comes in full on every later call, whatever the answer; within one result an entry already sent comes as its ID and brief. Resuming a session sends every piece in full.
+After a compaction the agent answers `lost` where the summary dropped the text, and the text comes back in full. A question pending at the compaction can be answered from the summary, so sdd notices a compaction one call late at most: the next response's fresh questions catch it. `sdd sessions` counts these catches per session, a `lost` or wrong answer right after a short serve, as in `1 compaction caught one call late`, and `sdd sessions --format json` lists them as `lateCatches`. A subagent working on the same session saw no question, answers `lost` and gets the full text; the main agent's next right answer still gets the pointers. Its `lost` right after a short serve counts as a catch too. An agent that has lost a piece names it in `reread`, and sdd sends it in full again. An entry comes in full on every later call, whatever the answer; within one result an entry already sent comes as its ID and brief. Resuming a session sends every piece in full.
 
 ```text
 1 → start_procedure {canonical: capture, answer: lost}
@@ -58,6 +58,68 @@ In practice it often works better to avoid compaction in long work. Capture the 
 A session you did not wrap up stays open. In a new agent session, give the agent the session ID and ask it to resume that session. It receives the open moves at their current steps and can continue an unfinished capture or implementation where the old conversation stopped. Ask your agent for the session ID before you close a conversation you may want to continue.
 
 How best to hand work between agent sessions this way is still being worked out. Capturing the state as entries first is the safer path.
+
+## Parked captures
+
+Under `dialogue.mode: auto`, a capture that a check blocks a second time is parked: nothing is written and the session stays open at that step. The agent ends its turn with `parked at <step>: resume_session <session>`. `sdd sessions` marks it with the step and the reason:
+
+```text
+$ sdd sessions
+7f3c2a · idle · last 2026-11-15T03:10:00+01:00
+  - 9d1e4b: capture parked at reviseOrOverride · 9h ago · blocked again after 1 unattended revise
+```
+
+`sdd sessions --format json` lists every open move, parked or not, with `session`, `procedure`, `parked`, `step` and `since`, the park time or else the last activity, `reason` for a parked move, and `lateCatches` where a compaction was caught one call late. Your next guided session names each parked capture when it opens. Resume the session in a guided or assisted dialogue to answer the step yourself.
+
+## Decisions an agent takes alone
+
+Under `dialogue.mode: auto` the agent works as in `assisted`, without your approval: it infers a directive's intent, and may infer a decision's reason, from the dialogue and the graph, and writes the entry itself. sdd marks every entry it writes in `auto` as the agent's:
+
+```yaml
+decided-by: agent
+run-by: Ada              # the participant sdd runs as
+participants: [Claude]   # the agent's actor
+reason: The flaky step fails one run in ten.   # optional, decisions only
+```
+
+The participant is the actor whose canonical or alias matches the name the MCP client that started the capture reports: Claude Code reports `claude-code`, which matches an actor `Claude` with the alias `Claude Code`. sdd never writes the name a client reports. A capture from a client no actor matches is held at its draft, before any check calls a model, with the fix: capture an actor signal for the client first, for example canonical `Claude` with the client's name among its aliases, then report the draft again. The agent may capture that actor itself, in the same session; that capture is not held, and the actor it writes is its own participant. A later attach to the session, such as `sdd new --session`, does not change it. A client that reports no name cannot start or write a capture in `auto`; sdd refuses it and tells the client to send a name. Its session, its reads and its abandon still work. The agent reports no participants itself. No entry needs a reason; a directive needs its intent (`pending`, `guiding` or `settled`). An entry without `decided-by` is a person's.
+
+A draft the agent made in `auto` that you confirm or write in a guided dialogue, after a park or after you switched the mode, is written as yours, without `decided-by`. Its drafted reason and a directive's intent become yours, marked `reason-by` and `intent-by` you, as your confirm adopts them. sdd asks you for no reason.
+
+An agent alone writes every signal kind, and plans, activities and pending directives on the tactical and operational layers. It never supersedes or closes an entry a person decided; a done may close any. Any other draft parks for you before a check runs: every strategic, conceptual and process decision, a guiding or settled directive, an aspiration, contract, role, focus or procedure, and an approval. The park reason names the rule, for example `agent limit: a conceptual decision takes a person`, and `sdd sessions` lists the capture parked at `agentLimit`. Resume the session in a guided dialogue: you adjust the draft, with your own reason if you give one, and it is written as yours, or you drop it.
+
+An agent's entry built on another unapproved agent entry through `grounded-in`, `builds-on`, `refines` or `depends-on` carries the mark on: `sdd view` and `sdd show` name its origin, as in `{agent-reasoned via d-tac-agt, 2 steps}`. A person's entry is never marked and stops the chain. The catch-up lists each chain still waiting for review.
+
+To review a chain, approve or dismiss it in a guided session or with `sdd new --approves`. An approval is a settled directive that lists the entries it vouches for:
+
+```yaml
+kind: directive
+intent: settled
+approves:
+    - 20261117-101500-d-tac-agt
+```
+
+An approved entry loses its mark and stops the chain: an agent's entry built on it starts a chain of its own. A dismissal is a settled directive that closes the agent's entries; the catch-up then drops a chain whose start it closed. In `auto` both park for you.
+
+## Entries you approve
+
+Under `dialogue.mode: assisted` the agent works as in `auto` up to one final gate per entry. It drafts the capture, runs every check, and answers each step itself. A check that blocks the draft a second time goes to you instead of parking, and your relayed answer settles it. Once the writing guide and pre-flight have run, the draft is sealed and played back to you once through your agent's question tool: `AskUserQuestion` in Claude Code and Claude Desktop, `request_user_input` in Codex where its tools list it. Every choice sdd puts to you goes the same way, in `guided` too. Your answer is relayed verbatim, as in a guided dialogue. The agent cannot answer that step, and it cannot drop a sealed draft; `abort` is yours.
+
+Your approval binds to the draft you saw. Any change after it, such as an `adjust`, sends the draft back through the checks and plays it back again. The entry is then yours, without `decided-by`:
+
+```yaml
+approved-by: Ada         # the participant sdd runs as
+participants: [Ada]
+reason: The flaky step fails one run in ten.   # optional, decisions only
+reason-by: Ada           # with a reason
+intent-by: Ada           # directives only
+```
+
+The agent infers a directive's intent from the dialogue and the graph and drafts it, and may draft a decision's reason the same way; no entry needs a reason. The playback shows the reason with the rest of the draft and names a directive's intent plainly: `pending` needs follow-up, `guiding` is a standing guideline, `settled` is closed when written. Your one approval adopts both as yours; there is no separate reason question. To change them, answer with an `adjust`, or resume the dialogue. No agent limit applies, since you approve every entry. An approved entry is never marked as agent reasoning and stops a chain as a person's entry does.
+
+The agent may hold several sealed drafts and play them back together. One answer settles them all: the agent answers one draft's playback and names the others in `batch`, by the choice each takes. In "all except 3", the others take `confirm` and draft 3 takes `adjust`: it returns to the draft and waits there until the agent revises it, then is checked and played back again. A draft is listed by its instance id. Each approval still binds to its own draft.
+
+A sealed draft you never answer waits at its playback, parked. Nothing is written. `sdd sessions` lists it as parked at `playback`, and every `assisted` session opens by naming the drafts other sessions left waiting, so you approve, batch or drop them. Resume the session in `assisted` or `guided` to answer it yourself. Resumed in `auto`, the agent confirms it as its own, with `decided-by: agent`, and a draft past the agent limit parks at `agentLimit`, named there as drafted in `assisted`.
 
 ## Wrap up sessions
 

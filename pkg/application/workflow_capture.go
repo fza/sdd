@@ -13,7 +13,7 @@ import (
 	"github.com/networkteam/sdd/internal/query"
 )
 
-var captureDraftFields = []string{"body", "entryKind", "layer", "refs", "topics", "index", "confidence", "intent", "attachments", "participants", "supersedes", "closes", "canonical", "class", "procedureSpec", "aliases", "roleActor", "involvement", "focusActors", "focusWhen", "captureBranch"}
+var captureDraftFields = []string{"body", "entryKind", "layer", "refs", "topics", "index", "confidence", "intent", "attachments", "participants", "supersedes", "closes", "approves", "reason", "canonical", "class", "procedureSpec", "aliases", "roleActor", "involvement", "focusActors", "focusWhen", "captureBranch"}
 
 func captureAttachments(draft *EntryDraft, staged map[string]string) error {
 	for _, filename := range draft.AttachmentHandles {
@@ -34,6 +34,9 @@ func (w *WorkflowSession) runWorkflowPreflight(ctx *engine.Context) error {
 	draft := w.draftFromStore(ctx.Store)
 	draft.Target = target
 	if err := captureAttachments(&draft, w.staged); err != nil {
+		return err
+	}
+	if err := w.markDraft(ctx, &draft, true); err != nil {
 		return err
 	}
 	result, err := w.app.PreflightEntry(w.ctx, w.identity, target.Project, w.binding, draft)
@@ -142,8 +145,8 @@ func (w *WorkflowSession) stagedAt(position uint64) (map[string]string, error) {
 }
 
 func (w *WorkflowSession) capturePreflightCurrent(ctx *engine.Context) (bool, error) {
-	current, _, err := w.capturePreflightState(ctx)
-	return current, err
+	current, accepted, err := w.capturePreflightState(ctx)
+	return current && accepted, err
 }
 
 func (w *WorkflowSession) verifyCapturePreflight(ctx *engine.Context) error {
