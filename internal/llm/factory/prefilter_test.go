@@ -11,7 +11,7 @@ import (
 )
 
 func TestNewPrefilter(t *testing.T) {
-	chat, err := factory.NewPrefilter(model.LLMPrefilterConfig{LLMConfig: model.LLMConfig{Provider: "claude-cli", Model: "haiku"}}, nil)
+	chat, err := factory.NewPrefilter(model.LLMPrefilterConfig{LLMConfig: model.LLMConfig{Provider: "claude-cli", Model: "haiku"}}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,7 +21,21 @@ func TestNewPrefilter(t *testing.T) {
 	if relevance.Reads(chat.Scorer, relevance.Candidate{ID: "a", Text: "kind: gap\n\nA body."}) {
 		t.Fatal("the composed chat judge should read no candidate without a line")
 	}
-	_, err = factory.NewPrefilter(model.LLMPrefilterConfig{LLMConfig: model.LLMConfig{Provider: "claude-cli", Timeout: "soon"}}, nil)
+	if chat.Revision != llmops.ChatRevision() || chat.Scan == nil {
+		t.Fatal("the chat judge should name its prompt revision and carry the scan after writing")
+	}
+	sizes := &relevance.MemoryBatchSizes{}
+	if err := sizes.Lower("chat:haiku", 25); err != nil {
+		t.Fatal(err)
+	}
+	remembered, err := factory.NewPrefilter(model.LLMPrefilterConfig{LLMConfig: model.LLMConfig{Provider: "claude-cli", Model: "haiku"}}, nil, sizes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if remembered.Scorer.MaxBatch() != 25 {
+		t.Fatalf("MaxBatch = %d: the judge should start at the size remembered for it", remembered.Scorer.MaxBatch())
+	}
+	_, err = factory.NewPrefilter(model.LLMPrefilterConfig{LLMConfig: model.LLMConfig{Provider: "claude-cli", Timeout: "soon"}}, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "parsing timeout") {
 		t.Fatalf("NewPrefilter = %v, should name the malformed timeout", err)
 	}
@@ -29,7 +43,7 @@ func TestNewPrefilter(t *testing.T) {
 
 // Without a model of its own the judge is named after the default model.
 func TestNewPrefilter_DefaultModelNamesTheJudge(t *testing.T) {
-	chat, err := factory.NewPrefilter(model.BaseConfig{}.ResolvedPrefilter(), nil)
+	chat, err := factory.NewPrefilter(model.BaseConfig{}.ResolvedPrefilter(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

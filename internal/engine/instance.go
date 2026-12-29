@@ -67,6 +67,9 @@ type Instance struct {
 	// answer: replayed from the log, so the refusal of repeatedWords holds
 	// across a resume.
 	lastWords map[string]chosenWords
+	// userWords are the person's words of every answer, in order; replayed
+	// from the log.
+	userWords []string
 	// forkPending marks a delegate dispatch answered whose fork is not
 	// recorded yet, so a delegateEnded route does not fire before it.
 	forkPending bool
@@ -526,6 +529,11 @@ func (s *Session) transitionWith(inst *Instance, to string, reopen bool, consume
 		return err
 	}
 	from := inst.Step
+	if s.stepDone != nil {
+		if err := s.stepDone(inst.ID, inst.Spec.Canonical, from); err != nil {
+			return fmt.Errorf("leaving step %s: %w", from, err)
+		}
+	}
 	data := map[string]any{"from": from, "to": to}
 	if reopen {
 		data["reopen"] = true
@@ -1065,6 +1073,7 @@ func (inst *Instance) recordWords(chooser, choice, words string) {
 		inst.lastWords = map[string]chosenWords{}
 	}
 	inst.lastWords[chooser] = chosenWords{choice, words}
+	inst.userWords = append(inst.userWords, words)
 }
 
 // repeatedWords refuses user words relayed for another choice at the same

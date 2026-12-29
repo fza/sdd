@@ -155,11 +155,8 @@ func TestCaptureDeep_ServesTheReadingInPagesAndRefusesEarlyFindings(t *testing.T
 		}
 		reading.WriteString(serve.Instructions)
 	}
-	if !strings.Contains(reading.String(), "ID: "+captureRef2ID) {
-		t.Fatalf("the reading should carry the briefs, in the room the pages before them leave:\n%s", reading.String())
-	}
-	if !strings.Contains(reading.String(), "ID: "+captureRef2ID+" | kind: gap | Status: open\n") || strings.Contains(reading.String(), "Role in the reading: brief") {
-		t.Fatalf("a brief's header should open with its compact line and name no role:\n%s", reading.String())
+	if !strings.Contains(readingLine(reading.String(), captureRef2ID), "A signal no fixture session has read in full.") {
+		t.Fatalf("the reading should list an entry it does not serve in full as a line:\n%s", reading.String())
 	}
 }
 

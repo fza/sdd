@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/networkteam/sdd/internal/model"
+	"github.com/networkteam/sdd/internal/presenters"
 	"github.com/networkteam/sdd/pkg/llm"
 )
 
@@ -225,7 +226,7 @@ func ReadingHeader(graph *model.Graph, e *model.Entry, role model.LightRole, cod
 // entries hold, has no role line.
 func DeepReadingHeader(graph *model.Graph, e *model.Entry, role model.LightRole, code string) string {
 	var b strings.Builder
-	writeDeepFirstLine(&b, e, graph.DerivedStatus(e), true)
+	writeDeepFirstLine(&b, e, graph.DerivedStatus(e))
 	writeReadingContext(&b, graph, e)
 	if role != model.LightRoleBrief {
 		writeReadingRole(&b, role, code)
@@ -233,25 +234,10 @@ func DeepReadingHeader(graph *model.Graph, e *model.Entry, role model.LightRole,
 	return b.String()
 }
 
-// DeepReadingBlock is e's block of the deep verifier's reading: its
-// DeepReadingHeader, then its body when full, else its brief. A brief whose
-// closer the reading holds comes short, as its ID, kind, closer, role and
-// brief: the closer's block tells what closed it, and the brief still
-// shows a draft that reopens it.
-func DeepReadingBlock(graph *model.Graph, e *model.Entry, role model.LightRole, code string, full bool, held func(id string) bool) model.DeepReadingBlock {
-	if full {
-		return model.DeepReadingBlock{ID: e.ID, Text: "---\n\n" + DeepReadingHeader(graph, e, role, code) + "\n" + e.Content}
-	}
-	header := DeepReadingHeader(graph, e, role, code)
-	if status := graph.DerivedStatus(e); status.Kind == model.StatusClosedBy && held(status.By) {
-		var b strings.Builder
-		writeDeepFirstLine(&b, e, status, false)
-		if role != model.LightRoleBrief {
-			writeReadingRole(&b, role, code)
-		}
-		header = b.String()
-	}
-	return model.DeepReadingBlock{ID: e.ID, Text: "---\n\n" + header + "\n" + model.EntryBrief(e)}
+// DeepReadingBlock is e's block of the deep verifier's reading, served in
+// full: its DeepReadingHeader, then its body.
+func DeepReadingBlock(graph *model.Graph, e *model.Entry, role model.LightRole, code string) model.DeepReadingBlock {
+	return model.DeepReadingBlock{ID: e.ID, Text: "---\n\n" + DeepReadingHeader(graph, e, role, code) + "\n" + e.Content}
 }
 
 // deepStatus is derivedStatusForPrompt with a done entry's status in one
@@ -263,18 +249,14 @@ func deepStatus(s model.Status) string {
 	return derivedStatusForPrompt(s)
 }
 
-func writeDeepFirstLine(b *strings.Builder, e *model.Entry, status model.Status, withTime bool) {
+func writeDeepFirstLine(b *strings.Builder, e *model.Entry, status model.Status) {
 	parts, err := model.ParseID(e.ID)
 	if err == nil && model.TypeFromAbbrev[parts.TypeCode] == e.Type && model.LayerFromAbbrev[parts.LayerCode] == e.Layer &&
 		e.Time.Format("20060102-150405") == parts.Timestamp {
 		fmt.Fprintf(b, "ID: %s | kind: %s | Status: %s\n", e.ID, e.Kind, deepStatus(status))
 		return
 	}
-	fmt.Fprintf(b, "ID: %s | Type: %s, kind: %s, layer: %s | Status: %s", e.ID, e.Type, e.Kind, e.Layer, deepStatus(status))
-	if withTime {
-		fmt.Fprintf(b, " | Time: %s", e.Time.Format("2006-01-02 15:04:05"))
-	}
-	b.WriteByte('\n')
+	fmt.Fprintf(b, "ID: %s | Type: %s, kind: %s, layer: %s | Status: %s | Time: %s\n", e.ID, e.Type, e.Kind, e.Layer, deepStatus(status), e.Time.Format("2006-01-02 15:04:05"))
 }
 
 func writeReadingContext(b *strings.Builder, graph *model.Graph, e *model.Entry) {
@@ -461,21 +443,97 @@ func joinInts(values []int) string {
 	return strings.Join(parts, ", ")
 }
 
-// DeepCompactID names the deep reading's compact block, which lists the
-// entries the verifier's lane split hides.
-const DeepCompactID = "the entries listed below the prefilter's threshold"
+// DeepListedID names the deep reading's closing block, which lists the
+// entries the reading does not serve.
+const DeepListedID = "the entries the reading lists without serving them"
 
-// DeepCompactBlock lists entries one line each, ID and brief, an entry
-// implicit holds marked with that role, with the count and the call that
-// opens one.
-func DeepCompactBlock(entries []*model.Entry, implicit func(id string) bool) model.DeepReadingBlock {
+// DeepLinesBlock lists every entry the verifier's start does not serve as a
+// line of the shared placement: the marked ones with why sdd marked them, the
+// lines in doubt, the lower ranks and one count per set-aside reason. drafter
+// names what the drafter did with an entry, empty for nothing.
+func DeepLinesBlock(g *model.Graph, lines model.Lines, drafter func(id string) string) model.DeepReadingBlock {
 	var b strings.Builder
-	fmt.Fprintf(&b, "---\n\n## Listed below the prefilter's threshold (%d)\n\nThe prefilter's calibrated judge scored these below the threshold its recall bound holds at: one line each, ID and brief. Open one with show when its brief bears on the draft.\n", len(entries))
-	for _, e := range entries {
-		fmt.Fprintf(&b, "\n%s  %s", e.ID, model.EntryBrief(e))
-		if implicit(e.ID) {
-			fmt.Fprintf(&b, "  (%s)", model.LightRoleImplicit)
+	b.WriteString("---\n\nMarks: `!` marked for you, `.87` the judge's score, `?` not judged, `~ref` one reference from a target. Open any line with show when it bears on the draft; a finding may rest on it.\n")
+	note := func(line model.Line) string {
+		var parts []string
+		if line.Marked {
+			parts = append(parts, line.Reason)
+		}
+		if did := drafter(line.Entry.ID); did != "" {
+			parts = append(parts, did)
+		}
+		return strings.Join(parts, " · ")
+	}
+	if len(lines.Bearing) > 0 {
+		fmt.Fprintf(&b, "\n## marked for you (%d)\n\nEach names why sdd marked it and what the drafter did with it. Open every one that bears on the draft: the drafter learns which you opened.\n\n", len(lines.Bearing))
+		for _, line := range lines.Bearing {
+			b.WriteString(presenters.MarkedLine(g, line, note(line)))
 		}
 	}
-	return model.DeepReadingBlock{ID: DeepCompactID, Text: b.String()}
+	if len(lines.Doubt) > 0 {
+		fmt.Fprintf(&b, "\n## in doubt (%d)\n\n", len(lines.Doubt))
+		for _, line := range lines.Doubt {
+			b.WriteString(presenters.MarkedLine(g, line, note(line)))
+		}
+	}
+	if len(lines.Lower) > 0 || len(lines.Counted) > 0 {
+		fmt.Fprintf(&b, "\n## lower ranks (%d)\n\n", len(lines.Lower))
+		for _, line := range lines.Lower {
+			fmt.Fprintf(&b, "  %s  %s\n", line.Entry.ID, line.Entry.FirstSummarySentence())
+		}
+		if len(lines.Counted) > 0 {
+			fmt.Fprintf(&b, "  +%d more, not listed\n", len(lines.Counted))
+		}
+	}
+	setAside := 0
+	for _, group := range lines.SetAside {
+		setAside += len(group.IDs)
+	}
+	if setAside > 0 {
+		fmt.Fprintf(&b, "\n## set aside (%d)\n\n", setAside)
+		for _, group := range lines.SetAside {
+			fmt.Fprintf(&b, "  %d %s\n", len(group.IDs), group.Reason)
+		}
+	}
+	return model.DeepReadingBlock{ID: DeepListedID, Text: strings.TrimRight(b.String(), "\n")}
+}
+
+// DeepRankingNote heads the verifier's reading with what ranked the entries
+// placed by rank, with counts, and the doubled tiers of a widened reading;
+// empty when the rank placed none.
+func DeepRankingNote(sources model.RankingSources, judge string, widened bool) string {
+	var b strings.Builder
+	b.WriteString("\n## Ranking\n\nRanking source: ")
+	switch sources.Kind() {
+	case "":
+		return ""
+	case "judge":
+		fmt.Fprintf(&b, "judge %s, %d entries.", judge, sources.Judged)
+	case "searches":
+		fmt.Fprintf(&b, "the capture's searches against the final draft, %d entries: no judge scored them.", sources.Searched)
+	case "similarity":
+		fmt.Fprintf(&b, "similarity to the draft, %d entries: no judge scored them.", sources.Similar)
+	case "listed order":
+		fmt.Fprintf(&b, "listed order, %d entries: no judge scored them and no embedding ranked them.", sources.Listed)
+	default:
+		var parts []string
+		if sources.Judged > 0 {
+			parts = append(parts, fmt.Sprintf("%d by judge %s", sources.Judged, judge))
+		}
+		if sources.Searched > 0 {
+			parts = append(parts, fmt.Sprintf("%d by the capture's searches against the final draft", sources.Searched))
+		}
+		if sources.Similar > 0 {
+			parts = append(parts, fmt.Sprintf("%d by similarity to the draft", sources.Similar))
+		}
+		if sources.Listed > 0 {
+			parts = append(parts, fmt.Sprintf("%d in listed order", sources.Listed))
+		}
+		fmt.Fprintf(&b, "mixed, %s.", strings.Join(parts, ", "))
+	}
+	if widened {
+		fmt.Fprintf(&b, " The judge's ranking recall is below the bar, so the reading lists %d lines in doubt.", 2*model.DoubtLines)
+	}
+	b.WriteString("\n")
+	return b.String()
 }

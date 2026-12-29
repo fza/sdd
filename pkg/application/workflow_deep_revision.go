@@ -106,7 +106,7 @@ func (w *WorkflowSession) delegateWaits(child engine.Link) (bool, error) {
 // deepRevisionReading renders a revision's whole reading: first the revised
 // draft, its refs' fit and its changed passages, then the entries read since
 // the verifier last read, which held names.
-func (w *WorkflowSession) deepRevisionReading(ctx *engine.Context, base string, number int, held deepHeld) (model.DeepReading, error) {
+func deepRevisionReading(ctx *engine.Context, base string, number int, held deepHeld, placed verifierPlaced) (model.DeepReading, error) {
 	refFit, err := deepRefFit(ctx)
 	if err != nil {
 		return model.DeepReading{}, err
@@ -117,8 +117,8 @@ func (w *WorkflowSession) deepRevisionReading(ctx *engine.Context, base string, 
 	lead.WriteString(refFit)
 	lead.WriteString(preflightRaised(ctx.Store))
 	lead.WriteString("\n## Changed since your last findings\n\n" + revisionPassages(ctx.Store, base))
-	reading, _, err := w.deepReading(ctx, lead.String(), model.DeepContinued{}, held)
-	return reading, err
+	reading, _ := deepReading(ctx, lead.String(), model.DeepContinued{}, held, placed)
+	return reading, nil
 }
 
 // revisionPassages renders the passages of base that changed since the

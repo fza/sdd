@@ -156,6 +156,9 @@ type ReaderSource uint8
 const (
 	SourceLive ReaderSource = iota
 	SourceReplay
+	// SourceCheck marks a label from a past entry replayed as a whole check
+	// (ReplayLabels); it never reaches the ledger.
+	SourceCheck
 )
 
 // String names the source as JSON exports carry it.
@@ -182,14 +185,16 @@ func ParseReaderSource(s string) (ReaderSource, error) {
 
 // ReaderVerdict is a reader's record of one pair: the lattice code, the
 // reason byte of a set-aside, whether the candidate was an audit sample of
-// the prefilter's set-asides, the strain relation bits, the source, and
-// whether the deep verifier opened the entry its reading hid without a
-// finding resting on it (OpenedHidden, counted apart from every label), and
-// whether a later entry flipped an implicit dismissal to bearing (Flipped).
+// the prefilter's set-asides, and one the far floor had set aside (Floor),
+// the strain relation bits, the source, whether the deep verifier opened
+// the entry its reading hid without a finding resting on it (OpenedHidden,
+// counted apart from every label), and whether a later entry flipped an
+// implicit dismissal to bearing (Flipped).
 type ReaderVerdict struct {
 	Code         ReaderCode
 	Reason       uint8
 	Audit        bool
+	Floor        bool
 	Relations    uint8
 	Source       ReaderSource
 	OpenedHidden bool
@@ -202,7 +207,7 @@ type ReaderVerdict struct {
 // and repeat.
 func (v ReaderVerdict) Join(o ReaderVerdict) ReaderVerdict {
 	out := ReaderVerdict{
-		Audit: v.Audit || o.Audit, Relations: v.Relations | o.Relations, Source: min(v.Source, o.Source),
+		Audit: v.Audit || o.Audit, Floor: v.Floor || o.Floor, Relations: v.Relations | o.Relations, Source: min(v.Source, o.Source),
 		OpenedHidden: v.OpenedHidden || o.OpenedHidden, Flipped: v.Flipped || o.Flipped,
 	}
 	switch {
@@ -354,6 +359,17 @@ func (l *RelevanceLedger) Add(batch RelevanceBatch) {
 	}
 }
 
+// ReplaceScores joins batch's scores in place of those their judges hold
+// for the same pairs, in either direction, so a new score stands even below
+// the old one Add would keep.
+func (l *RelevanceLedger) ReplaceScores(batch RelevanceBatch) {
+	for _, record := range batch.Scores {
+		judge := record.Score.Judge
+		maps.DeleteFunc(l.scores[record.Pair], func(key judgeDirection, _ uint8) bool { return key.judge == judge })
+	}
+	l.Add(RelevanceBatch{Scores: batch.Scores})
+}
+
 // Reader returns the reader record of a pair.
 func (l *RelevanceLedger) Reader(pair RelevancePair) (ReaderVerdict, bool) {
 	v, ok := l.readers[pair]
@@ -422,11 +438,13 @@ const (
 
 // RelevanceThresholds are a judge's calibrated limits: a candidate scoring
 // below SetAside is set aside, any other scoring at or above Relevant is
-// served in full. Valid is false until the recall bound holds, and an
-// invalid set decides nothing. SetAsideLive reports that SetAside is the cut
-// of the live labels alone, lower than the cut over all of them (Calibrate).
+// served in full. Stage is the recall stage they rest on (RecallStages);
+// Valid is false below the first, and an invalid set decides nothing.
+// SetAsideLive reports that SetAside is the cut of the live labels alone,
+// lower than the cut over all of them (Calibrate).
 type RelevanceThresholds struct {
 	Valid        bool
+	Stage        float64
 	SetAside     float64
 	SetAsideLive bool
 	Relevant     float64

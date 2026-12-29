@@ -69,16 +69,16 @@ func TestLabelWeight_FollowsTheReaderState(t *testing.T) {
 // quarter weight need four times as many labels to reach the recall bound,
 // and implicit negatives weigh a quarter against the relevant threshold.
 func TestCalibrate_CountsLabelsByWeight(t *testing.T) {
-	quarter := labelsWith(188*4, 0, 0)
+	quarter := labelsWith(34*4, 0, 0)
 	for i := range quarter {
 		quarter[i].Weight = model.WeightImplicit
 	}
 	if got := model.Calibrate(quarter, nil, "j"); got.Valid {
-		t.Fatalf("thresholds %+v: quarter-weight positives weighing 188 fall short of the bound", got)
+		t.Fatalf("thresholds %+v: quarter-weight positives weighing 34 fall short of the first stage", got)
 	}
 	quarter = append(quarter, labelsWith(1, 0, 0)...)
-	if got := model.Calibrate(quarter, nil, "j"); !got.Valid {
-		t.Fatalf("thresholds %+v: one whole positive more should reach the bound", got)
+	if got := model.Calibrate(quarter, nil, "j"); !got.Valid || got.Stage != 0.90 {
+		t.Fatalf("thresholds %+v: one whole positive more should reach the first stage", got)
 	}
 
 	judged := labelsWith(189, 0, 0)
@@ -91,8 +91,8 @@ func TestCalibrate_CountsLabelsByWeight(t *testing.T) {
 }
 
 func TestCalibrate(t *testing.T) {
-	if got := model.Calibrate(labelsWith(188, 500, 10), nil, "j"); got.Valid {
-		t.Fatalf("thresholds %+v: below the recall bound the prefilter should only sort", got)
+	if got := model.Calibrate(labelsWith(34, 500, 10), nil, "j"); got.Valid {
+		t.Fatalf("thresholds %+v: below the first recall stage the prefilter should only sort", got)
 	}
 	got := model.Calibrate(labelsWith(189, 500, 10), nil, "j")
 	if !got.Valid || got.SetAside != model.ScoreValue(200) {
@@ -104,6 +104,28 @@ func TestCalibrate(t *testing.T) {
 	stepped := model.Calibrate(labelsWith(189, 500, 10), []model.DriftStep{{Judge: "j", SetAside: 50}, {Judge: "other", SetAside: 1}}, "j")
 	if stepped.SetAside != model.ScoreValue(50) {
 		t.Fatalf("thresholds %+v: the judge's drift step should cap the set-aside threshold", stepped)
+	}
+}
+
+// The highest recall stage the positive labels hold sets the threshold: 35
+// missless positives hold 0.90, 73 hold 0.95, 189 hold 0.98.
+func TestCalibrate_TakesTheHighestStageItsLabelsHold(t *testing.T) {
+	for _, tc := range []struct {
+		positives int
+		stage     float64
+	}{{34, 0}, {35, 0.90}, {72, 0.90}, {73, 0.95}, {188, 0.95}, {189, 0.98}} {
+		got := model.Calibrate(labelsWith(tc.positives, 0, 0), nil, "j")
+		if got.Valid != (tc.stage > 0) || got.Stage != tc.stage {
+			t.Errorf("%d positives: thresholds %+v, want stage %.2f", tc.positives, got, tc.stage)
+		}
+	}
+	labels := labelsWith(100, 0, 0)
+	for i := range 3 {
+		labels[i].Score = uint8(10 + i)
+	}
+	got := model.Calibrate(labels, nil, "j")
+	if got.Stage != 0.95 || got.SetAside != model.ScoreValue(10) {
+		t.Fatalf("thresholds %+v: at stage 0.95 a hundred positives tolerate no miss, so the threshold sits at the lowest", got)
 	}
 }
 
@@ -138,45 +160,50 @@ func TestLabelKind_FollowsTheReasonCodes(t *testing.T) {
 	}
 }
 
-func TestPlacePrefiltered(t *testing.T) {
-	entry := func(id string) model.GatherCandidate { return model.GatherCandidate{Entry: &model.Entry{ID: id}} }
-	candidates := []model.GatherCandidate{entry("low"), entry("mid"), entry("high"), entry("unscored")}
-	scores := map[string]uint8{"low": 5, "mid": 100, "high": 250}
-
-	sorted := model.PlacePrefiltered(candidates, scores, model.RelevanceThresholds{SetAside: 0.5, Relevant: 0.9})
-	if len(sorted.Relevant) != 0 || len(sorted.SetAside) != 0 || len(sorted.ToJudge) != 4 {
-		t.Fatalf("placed %+v: uncalibrated scores should set nothing aside and serve nothing", sorted)
-	}
-	if sorted.ToJudge[0].Entry.ID != "high" || sorted.ToJudge[2].Entry.ID != "low" || sorted.ToJudge[3].Entry.ID != "unscored" {
-		t.Fatalf("to judge %v should run by falling score, unscored last", ids(sorted.ToJudge))
-	}
-
-	calibrated := model.PlacePrefiltered(candidates, scores, model.RelevanceThresholds{Valid: true, SetAside: 0.1, Relevant: 0.9})
-	if len(calibrated.Relevant) != 1 || calibrated.Relevant[0].Entry.ID != "high" {
-		t.Fatalf("relevant %v should hold the high score", ids(calibrated.Relevant))
-	}
-	if len(calibrated.SetAside) != 1 || calibrated.SetAside[0] != "low" {
-		t.Fatalf("set aside %v should hold the low score", calibrated.SetAside)
-	}
-	if got := ids(calibrated.ToJudge); len(got) != 2 || got[0] != "mid" || got[1] != "unscored" {
-		t.Fatalf("to judge %v should keep the band and the unscored", got)
-	}
-}
-
-func ids(candidates []model.GatherCandidate) []string {
-	var out []string
-	for _, candidate := range candidates {
-		out = append(out, candidate.Entry.ID)
-	}
-	return out
-}
-
 func TestRelevanceText_KeepsTheWholeEntry(t *testing.T) {
 	body := "First line.\n\nA constraint deep in the body."
 	text := model.RelevanceText("directive", []string{"a/b", "c"}, body)
 	want := "kind: directive\ntopics: a/b, c\n\n" + body
 	if text != want {
 		t.Fatalf("text %q should hold kind, topics and the whole body", text)
+	}
+}
+
+// A judgement stays with the capture when the draft changes: a score against
+// the same draft folds to the highest, one against a revised draft replaces
+// the earlier one, and an entry the revised draft did not judge keeps its
+// judgement.
+func TestReadingKept_KeepsAJudgementAcrossDrafts(t *testing.T) {
+	first, revised := model.RelevanceSubjectHash("gap\nthe first draft"), model.RelevanceSubjectHash("gap\nthe revised draft")
+	reading := &model.Reading{}
+	reading.Fold(model.ReadPayload{Prefilter: &model.PrefilterPayload{Judge: "j", Subject: first, Scores: map[string]uint8{"a": 200, "b": 10}}})
+	reading.Fold(model.ReadPayload{Prefilter: &model.PrefilterPayload{Judge: "j", Subject: first, Scores: map[string]uint8{"a": 150}}})
+	if kept := reading.Kept("j"); kept["a"] != 200 {
+		t.Fatalf("kept %v: a score against the same draft should fold to the highest", kept)
+	}
+	reading.Fold(model.ReadPayload{Prefilter: &model.PrefilterPayload{Judge: "j", Subject: revised, Scores: map[string]uint8{"a": 20}}})
+	kept := reading.Kept("j")
+	if kept["a"] != 20 || kept["b"] != 10 {
+		t.Fatalf("kept %v: the revised draft's judgement should replace the earlier one and every other stay", kept)
+	}
+	if stale := reading.Stale("j", revised); len(stale) != 1 || stale["b"] != 10 {
+		t.Fatalf("stale %v: only the judgement given against the earlier draft is stale", stale)
+	}
+	if reading.Kept("other") != nil {
+		t.Fatalf("a judge that scored nothing should keep no judgement")
+	}
+}
+
+// An entry's ranking line is its type, kind and summary on one line; one
+// without a summary has no line.
+func TestEntryRankingLine(t *testing.T) {
+	entry := &model.Entry{Type: model.TypeDecision, Kind: model.KindDirective, Summary: "The deep reading ranks.\nThen it lists."}
+	if got := model.EntryRankingLine(entry); got != "[decision/directive] The deep reading ranks. Then it lists." {
+		t.Fatalf("line %q", got)
+	}
+	unsummarized := &model.Entry{Type: model.TypeSignal, Kind: model.KindGap, Content: "The body's first sentence. More."}
+	if got := model.EntryRankingLine(unsummarized); got != "" {
+		t.Fatalf("line %q: an entry without a summary should have no line", got)
 	}
 }
 
@@ -191,8 +218,12 @@ func labelRun(prefix string, n int, score uint8, kind string, source model.Reade
 // Replayed references are positives only and easier than what a live draft
 // needs, so the serve-in-full threshold reads the live labels alone, never
 // below the set-aside threshold, and the set-aside threshold takes the lower
-// cut of the live labels once they hold the recall bound of their own.
+// cut of the live labels once they hold a stage of their own.
 func TestCalibrate_RestsEachThresholdOnTheLabelsThatProveIt(t *testing.T) {
+	spread := labelRun("r", 189, 0, model.LabelPositive, model.SourceReplay)
+	for i := range spread {
+		spread[i].Score = uint8(3 + i)
+	}
 	replayed := func(n int, score uint8) []model.RelevanceLabel {
 		return labelRun("r", n, score, model.LabelPositive, model.SourceReplay)
 	}
@@ -208,16 +239,16 @@ func TestCalibrate_RestsEachThresholdOnTheLabelsThatProveIt(t *testing.T) {
 		// live reports a set-aside threshold cut by the live labels alone.
 		live bool
 	}{
-		{"replayed references alone serve nothing in full", replayed(200, 3), 3, 0, false},
+		{"replayed references alone serve nothing in full", spread, 3, 0, false},
 		{"the serve-in-full threshold reads the live labels",
 			slices.Concat(replayed(200, 3), live("p", 40, 230, model.LabelPositive), live("n", 40, 100, model.LabelNegative)), 3, 230, false},
 		{"live labels short of the precision bound serve nothing in full",
 			slices.Concat(replayed(200, 3), live("p", 3, 230, model.LabelPositive)), 3, 0, false},
 		{"the serve-in-full threshold stays at or above the set-aside threshold",
 			slices.Concat(live("p", 398, 200, model.LabelPositive), live("q", 2, 50, model.LabelPositive)), 200, 200, false},
-		{"the lower cut of live labels holding the bound sets aside",
-			slices.Concat(replayed(400, 51), live("p", 198, 60, model.LabelPositive), live("q", 2, 20, model.LabelPositive), live("n", 250, 40, model.LabelNegative)), 20, 60, true},
-		{"live labels short of the bound leave the cut over all labels",
+		{"the lower cut of live labels holding a stage sets aside",
+			slices.Concat(replayed(400, 51), live("p", 38, 60, model.LabelPositive), live("q", 2, 20, model.LabelPositive), live("n", 40, 40, model.LabelNegative)), 20, 60, true},
+		{"below a live stage the cut over all labels stands",
 			slices.Concat(replayed(400, 51), live("p", 2, 20, model.LabelPositive)), 51, 0, false},
 	}
 	for _, tc := range cases {
@@ -237,8 +268,8 @@ func TestCalibrate_RestsEachThresholdOnTheLabelsThatProveIt(t *testing.T) {
 }
 
 // A candidate below the set-aside threshold is set aside whatever the
-// serve-in-full threshold says.
-func TestPlacePrefiltered_SetsAsideBeforeItServesInFull(t *testing.T) {
+// relevant threshold says.
+func TestPlaceLines_SetsAsideBeforeItMarks(t *testing.T) {
 	thresholds := model.RelevanceThresholds{Valid: true, SetAside: 0.2, Relevant: 0.012}
 	cases := []struct {
 		name     string
@@ -252,26 +283,35 @@ func TestPlacePrefiltered_SetsAsideBeforeItServesInFull(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			placed := model.PlacePrefiltered([]model.GatherCandidate{{Entry: &model.Entry{ID: "c"}}}, map[string]uint8{"c": tc.score}, thresholds)
+			placed := model.PlaceLines(model.LineInput{Candidates: []model.GatherCandidate{{Entry: &model.Entry{ID: "c"}}}, Scores: map[string]uint8{"c": tc.score}, Thresholds: thresholds})
 			if got := len(placed.SetAside) == 1; got != tc.setAside {
 				t.Fatalf("placed %+v: a score below the set-aside threshold, and only that, should be set aside", placed)
 			}
-			if got := len(placed.Relevant) == 1; got == tc.setAside {
-				t.Fatalf("placed %+v: a score not set aside should be served in full", placed)
+			if got := len(placed.Bearing) == 1; got == tc.setAside {
+				t.Fatalf("placed %+v: a score not set aside should be marked as likely bearing", placed)
 			}
 		})
 	}
 }
 
-// An entry's ranking line is its type, kind and summary on one line; one
-// without a summary has no line.
-func TestEntryRankingLine(t *testing.T) {
-	entry := &model.Entry{Type: model.TypeDecision, Kind: model.KindDirective, Summary: "The deep reading ranks.\nThen it lists."}
-	if got := model.EntryRankingLine(entry); got != "[decision/directive] The deep reading ranks. Then it lists." {
-		t.Fatalf("line %q", got)
+// A done candidate with a score ranks by it; among equal scores and among
+// the unscored it ranks last, the rest keep the order given.
+func TestPlaceLines_RanksDoneByScoreAndLastOnATie(t *testing.T) {
+	entry := func(id string, kind model.Kind) model.GatherCandidate {
+		return model.GatherCandidate{Entry: &model.Entry{ID: id, Type: model.TypeSignal, Kind: kind}}
 	}
-	unsummarized := &model.Entry{Type: model.TypeSignal, Kind: model.KindGap, Content: "The body's first sentence. More."}
-	if got := model.EntryRankingLine(unsummarized); got != "" {
-		t.Fatalf("line %q: an entry without a summary should have no line", got)
+	done, gap := entry("20260101-000000-s-tac-don", model.KindDone), entry("20260101-000001-s-tac-gap", model.KindGap)
+	tiedDone, tiedGap := entry("20260101-000002-s-tac-tdn", model.KindDone), entry("20260101-000003-s-tac-tgp", model.KindGap)
+	openDone, unscored := entry("20260101-000004-s-tac-odn", model.KindDone), entry("20260101-000005-s-tac-uns", model.KindGap)
+	scores := map[string]uint8{done.Entry.ID: 230, gap.Entry.ID: 100, tiedDone.Entry.ID: 180, tiedGap.Entry.ID: 180}
+
+	placed := model.PlaceLines(model.LineInput{Candidates: []model.GatherCandidate{openDone, unscored, tiedDone, tiedGap, gap, done}, Scores: scores})
+	var got []string
+	for _, line := range slices.Concat(placed.Bearing, placed.Doubt) {
+		got = append(got, line.Entry.ID)
+	}
+	want := []string{done.Entry.ID, tiedGap.Entry.ID, tiedDone.Entry.ID, gap.Entry.ID, unscored.Entry.ID, openDone.Entry.ID}
+	if !slices.Equal(got, want) {
+		t.Fatalf("order %v, want %v", got, want)
 	}
 }
