@@ -1036,8 +1036,14 @@ func TestCaptureDeep_FailedRoundEndsItsDelegateAndRetries(t *testing.T) {
 	if !strings.Contains(err.Error(), "not logged in") {
 		t.Fatalf("the capture's next call should fail with the round's error, got %v", err)
 	}
+	var resumeErr error
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("resuming the delegate last answered %v", resumeErr)
+		}
+	})
 	test.Eventually(t, "ending the failed round's delegate", func() bool {
-		_, _, resumeErr := world.App.ResumeWorkflow(t.Context(), world.Identity, sdd.WorkflowResumeRequest{SessionID: failed, ClientName: "verifier"})
+		_, _, resumeErr = world.App.ResumeWorkflow(t.Context(), world.Identity, sdd.WorkflowResumeRequest{SessionID: failed, ClientName: "verifier"})
 		return resumeErr != nil && strings.Contains(resumeErr.Error(), "round 1 (claude) failed")
 	})
 	session.Refresh(t)

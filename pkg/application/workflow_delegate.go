@@ -1209,12 +1209,14 @@ func (a *Application) endDelegate(ctx context.Context, identity RequestIdentity,
 		if errors.As(err, &appErr) && appErr.Code == ErrorSessionEnded {
 			return nil
 		}
-		// The delegate may write its session meanwhile, as a background
-		// round's agent does.
-		if attempt == 0 && errors.As(err, &appErr) && appErr.Code == ErrorSessionConflict {
-			continue
+		// The delegate or a client may write its session meanwhile, and
+		// nothing else ends a delegate whose teardown gave up.
+		if attempt == sessionCatchUps || !isSessionConflict(err) {
+			return err
 		}
-		return err
+		if err := pause(ctx); err != nil {
+			return err
+		}
 	}
 }
 

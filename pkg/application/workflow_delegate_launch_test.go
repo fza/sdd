@@ -1,8 +1,10 @@
 package application_test
 
 import (
+	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	sdd "github.com/networkteam/sdd/pkg/application"
@@ -142,6 +144,36 @@ func TestFailedRoundFailsTheDispatchingMovesNextCall(t *testing.T) {
 	if held := f.advance(t, f.parent, f.dispatch, nil); held.Step != "wait" {
 		t.Fatalf("the failure surfaces once and its fork ends, at %s", held.Step)
 	}
+}
+
+// conflictingEnds refuses the next appends that end a session as conflicts,
+// as many as races holds: another writer of the session is ahead each time.
+type conflictingEnds struct {
+	sdd.SessionStore
+	races atomic.Int32
+}
+
+func (s *conflictingEnds) Append(ctx context.Context, id sdd.SessionID, version uint64, data sdd.SessionAppend) (uint64, error) {
+	if data.Metadata != nil && data.Metadata.Ended != nil && s.races.Add(-1) >= 0 {
+		return version, &sdd.ApplicationError{Code: sdd.ErrorSessionConflict, Message: "session version changed"}
+	}
+	return s.SessionStore.Append(ctx, id, version, data)
+}
+
+// A client that keeps calling the child while its round fails must not leave
+// the delegate live: nothing else ends it.
+func TestFailedRoundEndsItsDelegatePastRepeatedConflicts(t *testing.T) {
+	ends := &conflictingEnds{}
+	ends.races.Store(6)
+	launcher := test.NewScriptedLauncher(t, "scripted")
+	f := newDelegateApplicationWithVerifier(t, launcher, sdd.VerifierPolicy{}, func(store sdd.SessionStore) sdd.SessionStore {
+		ends.SessionStore = store
+		return ends
+	})
+	f.fork(t)
+	round := launcher.NextRound(t)
+	round.Finish("", errors.New("agent CLI not found"))
+	test.Eventually(t, "ending the failed round's delegate", func() bool { return f.ended(t, round.Launch.Session) != nil })
 }
 
 func TestLaunchedRoundEndingWithoutADeliveryFails(t *testing.T) {

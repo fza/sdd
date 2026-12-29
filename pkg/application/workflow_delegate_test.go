@@ -133,8 +133,9 @@ func newDelegateApplication(t *testing.T, launcher sdd.DelegateLauncher) *delega
 }
 
 // newDelegateApplicationWithVerifier is newDelegateApplication over a project
-// with verifier configured.
-func newDelegateApplicationWithVerifier(t *testing.T, launcher sdd.DelegateLauncher, verifier sdd.VerifierPolicy) *delegateFixture {
+// with verifier configured; roundStores wrap the session store the launched
+// rounds' processes write through.
+func newDelegateApplicationWithVerifier(t *testing.T, launcher sdd.DelegateLauncher, verifier sdd.VerifierPolicy, roundStores ...func(sdd.SessionStore) sdd.SessionStore) *delegateFixture {
 	t.Helper()
 	graphDir := t.TempDir()
 	for name, content := range map[string]string{
@@ -179,7 +180,11 @@ func newDelegateApplicationWithVerifier(t *testing.T, launcher sdd.DelegateLaunc
 	if launcher != nil {
 		rounds = test.NewRoundProcesses(t)
 		options.RoundProcesses = rounds
-		rounds.Runs(options, identity)
+		roundOptions := options
+		for _, wrap := range roundStores {
+			roundOptions.Sessions = wrap(roundOptions.Sessions)
+		}
+		rounds.Runs(roundOptions, identity)
 	}
 	application, err := sdd.NewApplication(options)
 	if err != nil {
