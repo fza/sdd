@@ -20,7 +20,7 @@ import (
 // writeEntryLine writes the entry line every listing shares, view entries and
 // search hits alike; a NaN score omits the score segment.
 //
-// Format: `<id> <layer> <kind>? <type> [confidence: <conf>]? [intent: guiding]? (<participants>) {status: <status>}? {score: <score>}? <topics>? <summary>`
+// Format: `<id> <layer> <kind>? <type> [confidence: <conf>]? [intent: guiding]? [decided-by: agent]? [run-by: <participant>]? [approved-by: <participant>]? [reason-by: <who>]? (<participants>) {status: <status>}? {agent-reasoned via <root>, <n> steps}? {score: <score>}? <topics>? <summary>`
 // Kind renders as a qualifier alongside layer/type — it's identity, not an
 // attribute (d-cpt-omm's two-type redesign makes every entry carry a kind).
 // Square brackets denote stored attributes (confidence; intent, but only its
@@ -53,12 +53,22 @@ func writeEntryLine(w io.Writer, line types.ListedEntry, score float64) {
 		sb.WriteString(" ")
 		sb.WriteString(in)
 	}
+	if line.DecidedBy != "" {
+		sb.WriteString(" [decided-by: " + line.DecidedBy + "]")
+	}
+	if line.RunBy != "" {
+		sb.WriteString(" [run-by: " + line.RunBy + "]")
+	}
+	writeApprovalMark(&sb, line)
 	sb.WriteString(" (")
 	sb.WriteString(strings.Join(line.Participants, ", "))
 	sb.WriteString(")")
 	if v := statusTrailValue(line.DerivedStatus.Kind, line.DerivedStatus.By, nil); v != "" {
 		sb.WriteString(" ")
 		sb.WriteString("{status: " + v + "}")
+	}
+	if mark := FormatAgentMark(line.AgentMark); mark != "" {
+		sb.WriteString(" {" + mark + "}")
 	}
 	if !math.IsNaN(score) {
 		sb.WriteString(" ")
@@ -78,13 +88,24 @@ func writeEntryLine(w io.Writer, line types.ListedEntry, score float64) {
 	fmt.Fprint(w, sb.String())
 }
 
+// writeApprovalMark writes who approved the entry and who gave its reason
+// (model.Entry.Approved).
+func writeApprovalMark(sb *strings.Builder, line types.ListedEntry) {
+	if line.ApprovedBy != "" {
+		sb.WriteString(" [approved-by: " + line.ApprovedBy + "]")
+	}
+	if line.ReasonBy != "" {
+		sb.WriteString(" [reason-by: " + line.ReasonBy + "]")
+	}
+}
+
 // writeEntryLineBrief writes the compact entry line the `brief` layout
 // modifier selects: identity qualifiers plus the first summary sentence, with
 // every attribute segment (confidence, intent, participants, status, score,
-// topics) dropped. Built for injection surfaces where full lines cost
-// context without informing the decision at hand.
+// topics) dropped but the authorship marks. Built for injection surfaces
+// where full lines cost context without informing the decision at hand.
 //
-// Format: `<id> <layer> <kind>? <type> <first summary sentence>`
+// Format: `<id> <layer> <kind>? <type> [decided-by: agent]? [approved-by: <participant>]? [reason-by: <who>]? <first summary sentence>`
 func writeEntryLineBrief(w io.Writer, line types.ListedEntry) {
 	var sb strings.Builder
 	sb.WriteString("  ")
@@ -97,6 +118,10 @@ func writeEntryLineBrief(w io.Writer, line types.ListedEntry) {
 	}
 	sb.WriteString(" ")
 	sb.WriteString(line.Type)
+	if line.DecidedBy != "" {
+		sb.WriteString(" [decided-by: " + line.DecidedBy + "]")
+	}
+	writeApprovalMark(&sb, line)
 	sb.WriteString(" ")
 	sb.WriteString(line.ListingTitle)
 	sb.WriteString("\n")
@@ -119,6 +144,7 @@ func hitEntry(hit types.SearchHit) types.ListedEntry {
 		ID: e.DisplayID, Type: string(e.Type), Kind: string(e.Kind), Layer: string(e.Layer),
 		Status: statusTrailValue(e.Status.Kind, e.Status.By, nil), DerivedStatus: e.Status,
 		Confidence: string(e.Confidence), Intent: string(e.Intent), Participants: e.Participants,
+		DecidedBy: e.DecidedBy, RunBy: e.RunBy, ApprovedBy: e.ApprovedBy, ReasonBy: e.ReasonBy, AgentMark: e.AgentMark,
 		Topics: topicLabels(e.Topics), Summary: e.Summary, BodyExcerpt: model.ShortText(e.Body, 200),
 	}
 }
@@ -140,6 +166,24 @@ func formatTopics(labels []string) string {
 		return ""
 	}
 	return "<" + strings.Join(labels, ", ") + ">"
+}
+
+// FormatAgentMark names where the agent reasoning an entry rests on starts,
+// as in `agent-reasoned via d-tac-agt, 2 steps`; "" for an unmarked entry or
+// a chain's origin, whose decided-by says it.
+func FormatAgentMark(mark *types.AgentMark) string {
+	if mark == nil || mark.Hops == 0 {
+		return ""
+	}
+	roots := make([]string, 0, len(mark.Roots))
+	for _, root := range mark.Roots {
+		roots = append(roots, model.ShortID(root))
+	}
+	steps := "steps"
+	if mark.Hops == 1 {
+		steps = "step"
+	}
+	return fmt.Sprintf("agent-reasoned via %s, %d %s", strings.Join(roots, " and "), mark.Hops, steps)
 }
 
 // FormatConfidence renders a stored confidence attribute in square-bracket notation.

@@ -46,9 +46,18 @@ func listedEntry(e *model.Entry, g *model.Graph) types.ListedEntry {
 	return types.ListedEntry{
 		ID: e.ID, ListingTitle: e.FirstSummarySentence(), Type: string(e.Type), Kind: string(e.Kind), Layer: string(e.Layer),
 		Status: statusText(status), DerivedStatus: derivedStatus(status, nil), Confidence: e.Confidence, Intent: string(e.Intent),
-		Participants: slices.Clone(e.Participants), Topics: topicLabels(g.EffectiveTopics(e)), Summary: e.Summary,
+		Participants: slices.Clone(e.Participants), DecidedBy: string(e.DecidedBy), RunBy: e.RunBy, ApprovedBy: e.ApprovedBy, ReasonBy: e.ReasonBy, AgentMark: shownAgentMark(g.AgentMark(e.ID)),
+		Topics: topicLabels(g.EffectiveTopics(e)), Summary: e.Summary,
 		BodyExcerpt: e.ShortContent(200), Canonical: e.Canonical, Brief: model.EntryBrief(e),
 	}
+}
+
+// shownAgentMark is the mark in its public form; nil for an unmarked entry.
+func shownAgentMark(mark model.AgentMark) *types.AgentMark {
+	if !mark.Marked {
+		return nil
+	}
+	return &types.AgentMark{Roots: slices.Clone(mark.Roots), Hops: mark.Hops}
 }
 
 func listedEntries(g *model.Graph, entries []*model.Entry) []types.ListedEntry {

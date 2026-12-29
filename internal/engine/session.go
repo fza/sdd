@@ -267,6 +267,9 @@ type Session struct {
 	// through SetDialogue; DialogueSource names the config layer that set it.
 	DialogueMode   model.DialogueMode
 	DialogueSource string
+	// QuestionTool says how the agent puts a choice to its person
+	// (model.QuestionTool); empty reads as the neutral wording.
+	QuestionTool string
 	// Lineage names the dispatching instance of a delegate child session; nil
 	// on every session a user dialogue opened.
 	Lineage *Link
@@ -345,6 +348,20 @@ func WithDialogue(mode model.DialogueMode, source string) SessionOption {
 	}
 }
 
+// WithQuestionTool sets how the agent puts a choice to its person.
+func WithQuestionTool(how string) SessionOption {
+	return func(s *Session) { s.QuestionTool = how }
+}
+
+// HowToAsk says how the agent puts a choice to its person, the neutral wording
+// when no QuestionTool is set.
+func (s *Session) HowToAsk() string {
+	if s.QuestionTool == "" {
+		return model.QuestionTool("")
+	}
+	return s.QuestionTool
+}
+
 // SetDialogue puts the session in mode from now on: steps served and answers
 // taken afterwards follow it, a gate already passed stays passed.
 func (s *Session) SetDialogue(mode model.DialogueMode, source string) {
@@ -379,7 +396,7 @@ func (e *Engine) NewSession(id, participant string, sink EventSink, opts ...Sess
 		}
 		// A guided session's header stays as it always was; an absent mode
 		// reads back as guided.
-		if s.DialogueMode == model.DialogueAuto {
+		if s.DialogueMode.AgentAnswers() {
 			meta["dialogue"] = string(s.DialogueMode)
 			meta["dialogueSource"] = s.DialogueSource
 		}
@@ -391,11 +408,15 @@ func (e *Engine) NewSession(id, participant string, sink EventSink, opts ...Sess
 // answerer judges who may answer step and returns who did, as the answer
 // event records it in an autonomous session; guided sessions record nothing
 // and keep today's answer form.
-func (s *Session) answerer(step *Step, userWords, reason string) (string, error) {
-	autonomous := s.DialogueMode == model.DialogueAuto
+func (s *Session) answerer(inst *Instance, step *Step, userWords, reason string) (string, error) {
+	autonomous := s.DialogueMode.AgentAnswers()
 	switch {
 	case reason != "" && userWords != "":
 		return "", fmt.Errorf("give either the user's words or your reason at %s, not both", step.ID)
+	case s.approvalGateAt(inst, step) && (reason != "" || userWords == ""):
+		return "", approvalGateRefusal(step)
+	case s.approvalGateAt(inst, step):
+		return "user", nil
 	case reason != "" && step.Chooser != ChooserUser:
 		return "", fmt.Errorf("a reason answers only a user chooser; %s is not one", step.ID)
 	case reason != "" && !autonomous:
@@ -964,7 +985,7 @@ func (s *Session) AnswerWith(instanceID, chooser, choice string, fields map[stri
 	if err := s.checkUnattended(inst, step, choice, userWords); err != nil {
 		return nil, err
 	}
-	answeredBy, err := s.answerer(step, userWords, reason)
+	answeredBy, err := s.answerer(inst, step, userWords, reason)
 	if err != nil {
 		return nil, err
 	}
@@ -1202,8 +1223,8 @@ func (s *Session) applyEvent(ev Event, resolve SpecResolver) error {
 		if p, ok := ev.Data["participant"].(string); ok && p != "" {
 			s.Participant = p
 		}
-		if mode, ok := ev.Data["dialogue"].(string); ok && model.DialogueMode(mode) == model.DialogueAuto {
-			s.DialogueMode = model.DialogueAuto
+		if mode, ok := ev.Data["dialogue"].(string); ok && model.DialogueMode(mode).AgentAnswers() {
+			s.DialogueMode = model.DialogueMode(mode)
 			s.DialogueSource, _ = ev.Data["dialogueSource"].(string)
 		}
 		if parent, ok := ev.Data["parent"].(map[string]any); ok {

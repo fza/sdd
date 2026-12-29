@@ -56,10 +56,11 @@ type ProcedureStep struct {
 
 // ProcedureUnattended bounds an autonomous session at a user chooser step:
 // Answer is the one choice the agent may make, Limit how often before the
-// step parks.
+// step parks; Park instead names the predicate that parks it on arrival.
 type ProcedureUnattended struct {
 	Answer string `yaml:"answer,omitempty"`
 	Limit  int    `yaml:"limit,omitempty"`
+	Park   string `yaml:"park,omitempty"`
 }
 
 // Chooser names who advances a step; empty means gate.

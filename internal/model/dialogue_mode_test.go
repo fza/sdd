@@ -15,6 +15,7 @@ func TestDialogueModeAtConfigLoad(t *testing.T) {
 		{name: "unset", yaml: "participant: Ada\n", want: model.DialogueGuided},
 		{name: "guided", yaml: "dialogue:\n  mode: guided\n", want: model.DialogueGuided},
 		{name: "auto", yaml: "dialogue:\n  mode: auto\n", want: model.DialogueAuto},
+		{name: "assisted", yaml: "dialogue:\n  mode: assisted\n", want: model.DialogueAssisted},
 		{name: "unknown value", yaml: "dialogue:\n  mode: free\n", want: model.DialogueGuided},
 		{name: "former autonomous", yaml: "dialogue:\n  mode: autonomous\n", want: model.DialogueGuided},
 		{name: "wrong case", yaml: "dialogue:\n  mode: Auto\n", want: model.DialogueGuided},
@@ -111,4 +112,14 @@ func TestDialogueModeEffectiveDefault(t *testing.T) {
 		}
 	}
 	t.Error("the effective config should list dialogue.mode")
+}
+
+// The agent takes the choices in auto and assisted alike; only guided puts
+// them to the person.
+func TestDialogueModeAgentAnswers(t *testing.T) {
+	for mode, want := range map[model.DialogueMode]bool{"": false, model.DialogueGuided: false, model.DialogueAuto: true, model.DialogueAssisted: true} {
+		if got := mode.AgentAnswers(); got != want {
+			t.Errorf("%q: AgentAnswers should be %v, got %v", mode, want, got)
+		}
+	}
 }

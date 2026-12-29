@@ -24,7 +24,7 @@ func evalAnchorEntry() *model.Entry {
 // suites): the harness Session.Start carries no parent parameter.
 func startChild(t *testing.T, s *proctest.Session, canonical, parent string, params map[string]any) *sdd.WorkflowServe {
 	t.Helper()
-	serve, err := s.WF.Start(t.Context(), s.World.Identity, sdd.WorkflowStartRequest{Canonical: canonical, Params: params, Parent: parent})
+	serve, err := s.WF.Start(t.Context(), s.World.Identity, sdd.WorkflowStartRequest{Canonical: canonical, Params: params, Parent: parent, ClientName: s.Client})
 	if err != nil {
 		t.Fatal(err)
 	}
