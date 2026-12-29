@@ -38,8 +38,9 @@ type GroundingVerdict struct {
 type GroundingEvidence struct {
 	Reading *Reading
 	Kind    Kind
-	// Topics are the draft's topic labels; each owes a listing outside the
-	// all-briefs mode.
+	// Topics are the draft's topic labels a live entry carries; each owes a
+	// listing outside the all-briefs mode. A label new to the graph lists
+	// nothing.
 	Topics []TopicPath
 	// Answered are the draft's refs, supersedes and closes.
 	Answered []string
