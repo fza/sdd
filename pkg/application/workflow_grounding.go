@@ -115,18 +115,19 @@ func (w *WorkflowSession) groundingEvidence(ctx *engine.Context, loadGraph func(
 	if evidence.Exempt() {
 		return model.GroundingEvidence{}, false, nil
 	}
-	for _, label := range workflowStoreStrings(ctx.Store, "topics") {
-		topic, err := model.ParseTopicPath(label)
-		if err == nil {
-			evidence.Topics = append(evidence.Topics, topic)
-		}
-	}
 	graph, err := loadGraph()
 	if err != nil {
 		return model.GroundingEvidence{}, false, err
 	}
-	for _, e := range model.GroundingPopulation(graph) {
+	live := model.GroundingPopulation(graph)
+	for _, e := range live {
 		evidence.Live = append(evidence.Live, e.ID)
+	}
+	for _, label := range workflowStoreStrings(ctx.Store, "topics") {
+		topic, err := model.ParseTopicPath(label)
+		if err == nil && len(model.TopicListing(graph, live, topic)) > 0 {
+			evidence.Topics = append(evidence.Topics, topic)
+		}
 	}
 	return evidence, true, nil
 }
