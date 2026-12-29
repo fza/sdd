@@ -181,7 +181,7 @@ func readEverything(t *testing.T, cs *mcp.ClientSession, ids []string, huge stri
 		call(t, cs, "start_procedure", map[string]any{"session": session, "canonical": "capture"}, &capture)
 	}
 	var gathered mcpserver.GatherResult
-	call(t, cs, "gather", map[string]any{"session": session, "instance": capture.Instance}, &gathered)
+	call(t, cs, "gather", map[string]any{"session": session, "instance": capture.Instance, "terms": []string{"gap"}}, &gathered)
 	var resumed mcpserver.ResumeSessionResult
 	call(t, cs, "resume_session", map[string]any{"session": session}, &resumed)
 }
@@ -552,7 +552,7 @@ func TestEveryDeepReadingPageServesWithinTheResultBound(t *testing.T) {
 	var serve mcpserver.ServeResult
 	call(t, cs, "start_procedure", map[string]any{"session": session, "canonical": "capture"}, &serve)
 	capture := serve.Instance
-	callRaw(t, cs, "gather", map[string]any{"session": session, "instance": capture, "ids": ids})
+	openForCapture(t, cs, session, capture, ids)
 	call(t, cs, "next", map[string]any{"session": session, "instance": capture, "report": map[string]any{
 		"body": "A tactical gap: the deep fixture observes the reading under load.", "entryKind": "gap", "layer": "tactical",
 		"refs":   []map[string]any{{"id": ids[0], "kind": "related", "desc": "the entry this gap sits beside"}},

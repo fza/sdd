@@ -380,7 +380,7 @@ type GatherArgs struct {
 	Terms    []string `json:"terms,omitempty" jsonschema:"your keyword terms, one search each, matched as whole words regardless of case. Each tests another hypothesis about the sought entry's wording, not a rephrasing of the same guess"`
 	Wait     bool     `json:"wait,omitempty" jsonschema:"have the ranking judge score until the minimum is judged, without its time limit: what to pass, with the same searches, when a check judged too few and the person chose to wait"`
 	Rejudge  bool     `json:"rejudge,omitempty" jsonschema:"have the ranking judge score every candidate against the draft as it stands, the judgements the capture keeps from earlier drafts included"`
-	Page     int      `json:"page,omitempty" jsonschema:"a later page of this tool's last result too large for one, as its page line names; it serves the held result and leaves the other arguments aside"`
+	Page     int      `json:"page,omitempty" jsonschema:"a later page of this tool's last result too large for one, as its page line names, leaving the other arguments aside; with instance, the next page of that capture's graph check, built from the scores that arrived by then"`
 }
 
 type GatherResult struct {
@@ -626,6 +626,7 @@ func (s *toolSet) attach(ctx context.Context, req *mcp.CallToolRequest, session,
 			return nil, err
 		}
 		workflow.CutRepeats()
+		workflow.KeepChecks(ss.root)
 		ss.root = workflow
 	}
 	ss.call = callKey(req)
@@ -1244,13 +1245,14 @@ func (s *toolSet) gather(ctx context.Context, req *mcp.CallToolRequest, args Gat
 		return nil, GatherResult{}, err
 	}
 	defer ss.mu.Unlock()
-	if args.Page > 1 {
-		serve, err := heldPage(ss, "gather", args.Page)
+	instance := strings.TrimSpace(args.Instance)
+	if args.Page > 1 && (instance == "" || ss.awaitsGatherPage(instance)) {
+		serve, err := s.heldPageRead(ctx, req, ss, "gather", args.Page)
 		return nil, GatherResult{Serve: serve}, err
 	}
 	result, err := ss.root.Gather(ctx, s.requestIdentity(req), sdd.WorkflowGatherRequest{
-		Instance: strings.TrimSpace(args.Instance), IDs: args.IDs, Draft: args.Draft, Topics: args.Topics,
-		Query: args.Query, Terms: args.Terms, Wait: args.Wait, Rejudge: args.Rejudge, SyncMode: s.searchSyncMode,
+		Instance: instance, IDs: args.IDs, Draft: args.Draft, Topics: args.Topics,
+		Query: args.Query, Terms: args.Terms, Wait: args.Wait, Rejudge: args.Rejudge, Paged: true, Page: args.Page, SyncMode: s.searchSyncMode,
 	})
 	if err != nil {
 		return nil, GatherResult{}, err
@@ -1258,7 +1260,8 @@ func (s *toolSet) gather(ctx context.Context, req *mcp.CallToolRequest, args Gat
 	if err := ss.flushServed(ctx, s.requestIdentity(req)); err != nil {
 		return nil, GatherResult{}, err
 	}
-	return nil, GatherResult{Serve: pagedText(ctx, ss, "gather", result.Text)}, nil
+	serve, err := s.pagedGather(ctx, req, ss, instance, result)
+	return nil, GatherResult{Serve: serve}, err
 }
 
 func (s *toolSet) readValue(ctx context.Context, req *mcp.CallToolRequest, args ReadValueArgs) (*mcp.CallToolResult, ReadValueResult, error) {

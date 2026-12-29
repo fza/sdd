@@ -205,7 +205,7 @@ func TestTextQuestionAsksNothingTheAgentWrote(t *testing.T) {
 	for _, e := range entries {
 		ids = append(ids, e.ID)
 	}
-	callRaw(t, cs, "gather", map[string]any{"session": session, "instance": capture, "ids": ids})
+	openForCapture(t, cs, session, capture, ids)
 	call(t, cs, "next", map[string]any{"session": session, "instance": capture, "report": map[string]any{
 		"body": body, "entryKind": "gap", "layer": "tactical", "refs": refs,
 		"topics": []string{"testing/fixture"}, "confidence": "medium", "widenReport": "opened every fixture entry",
