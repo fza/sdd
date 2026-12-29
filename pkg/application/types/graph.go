@@ -45,6 +45,10 @@ type GraphEntry struct {
 	Index *FactIndex
 	// Procedure is set on procedure entries.
 	Procedure *ProcedureSpec
+	// Grounding and Verification record a skipped grounding reading and a
+	// skipped verification.
+	Grounding    string
+	Verification string
 	// Approves lists the agent-decided entries this approval vouches for.
 	Approves []string
 	// DecidedBy, RunBy and Reason are the stored authorship mark; AgentMark

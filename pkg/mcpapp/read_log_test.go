@@ -87,3 +87,49 @@ func TestViewCutForSizeLogsNoFullRead(t *testing.T) {
 		t.Fatalf("a view cut for size should log its entries as summary reads: %+v", reads[0].Data)
 	}
 }
+
+// An entry gather served in full serves in full again on a later gather: a
+// read carries no answer that could hold it (20261121-230157-d-tac-ym8).
+func TestGatherServesAnEntryInFullAgainOnALaterCall(t *testing.T) {
+	env := newTestServer(t, nil, "", "")
+	cs := connect(t, env.srv)
+	session := openSession(t, cs).Session
+
+	for range 2 {
+		var opened mcpserver.GatherResult
+		call(t, cs, "gather", map[string]any{"session": session, "ids": []string{fixtureGapID}}, &opened)
+		if !strings.Contains(opened.Serve, "## opened (1)") || !strings.Contains(opened.Serve, "id: "+fixtureGapID) || strings.Contains(opened.Serve, pointerMark) {
+			t.Fatalf("gather with ids should serve the entry in full on every call:\n%s", opened.Serve)
+		}
+	}
+}
+
+func TestGatherCreditsTheNamedCapture(t *testing.T) {
+	env := newTestServer(t, nil, "", "")
+	cs := connect(t, env.srv)
+	session := openSession(t, cs).Session
+	var serve mcpserver.ServeResult
+	call(t, cs, "start_procedure", map[string]any{"session": session, "canonical": "capture"}, &serve)
+
+	var served mcpserver.GatherResult
+	call(t, cs, "gather", map[string]any{"session": session, "instance": serve.Instance, "draft": "A draft about gather credit.", "terms": []string{"gather"}}, &served)
+	reads := readEvents(t, env, session, "gather")
+	if len(reads) != 1 || reads[0].Instance != serve.Instance {
+		t.Fatalf("gather should log one read credited to the capture: %+v", reads)
+	}
+	if _, ok := reads[0].Data["grounding"]; !ok {
+		t.Fatalf("the credited read should carry the reads as run: %+v", reads[0].Data)
+	}
+
+	if msg := callExpectError(t, cs, "gather", map[string]any{"session": session, "instance": "i_99"}); !strings.Contains(msg, "i_99") {
+		t.Fatalf("gather naming an unknown instance should be refused naming it: %s", msg)
+	}
+
+	callRaw(t, cs, "abandon", map[string]any{"session": session, "instance": serve.Instance, "reason": "test teardown"})
+	if msg := callExpectError(t, cs, "gather", map[string]any{"session": session, "instance": serve.Instance}); !strings.Contains(msg, "running") {
+		t.Fatalf("gather naming an ended capture should be refused: %s", msg)
+	}
+	if reads := readEvents(t, env, session, "gather"); len(reads) != 1 {
+		t.Fatalf("a refused gather should log no read: %+v", reads)
+	}
+}

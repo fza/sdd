@@ -115,6 +115,15 @@ func TestCapture_OneShotHappyPath(t *testing.T) {
 	if !strings.Contains(serve.Instructions, "A generated summary.") {
 		t.Errorf("verifySummary unit should render the stored summary, got %q", serve.Instructions)
 	}
+	for _, want := range []string{
+		"Check the summary against the body sentence by sentence: for each summary sentence, name the body sentence it rests on.",
+		"A summary sentence that rests on none, states a firmer modal or state than the body's, or carries an ID or hash the body does not is drift.",
+		"each summary sentence and the body sentence it rests on as the fidelity note",
+	} {
+		if !strings.Contains(serve.Instructions, want) {
+			t.Errorf("verifySummary should pair summary sentences with the body, missing %q:\n%s", want, serve.Instructions)
+		}
+	}
 
 	serve = session.Answer(t, instance, "verifySummary", "faithful",
 		map[string]any{"fidelityNote": "matches the body"}, "")
@@ -509,10 +518,30 @@ func TestCapture_WritingGuideRecheckRunsFreshOnReworkedDraft(t *testing.T) {
 	}
 }
 
-// An autonomous capture runs the guide before playback, since no dialogue
-// edits follow, and pre-flight after the confirm.
-func TestCapture_AutonomousRunsGuideBeforePlaybackAndPreflightAfterConfirm(t *testing.T) {
-	world, session := newCaptureWorld(t, "core-autonomous-checks", proctest.WithAutonomousDialogue(), clientActor("core-autonomous-checks"))
+// In an autonomous capture the writing guide and the verifier run before
+// playback, since no dialogue edits follow.
+func TestCapture_AutonomousRunsGuideAndVerifierBeforePlayback(t *testing.T) {
+	world, session := newCaptureWorld(t, "core-autonomous-checks", proctest.WithAutonomousDialogue(), clientActor("core-autonomous-checks"), proctest.WithGroundingEnforced(),
+		proctest.WithVerifier(sdd.VerifierPolicy{Mode: "prose"}, 0))
+	serve := session.Start(t, "capture", nil)
+	instance := serve.Instance
+	session.Gather(t, instance)
+	serve = session.Report(t, instance, captureDraft())
+	proctest.RequireStep(t, serve, "playback")
+	if world.LLM.Calls("writing-guide") != 1 || world.LLM.Calls("preflight") != 1 {
+		t.Fatalf("both checks should run before playback, guide %d and pre-flight %d times", world.LLM.Calls("writing-guide"), world.LLM.Calls("preflight"))
+	}
+	serve = session.Decide(t, instance, "playback", "confirm", nil, "the draft holds")
+	proctest.RequireStep(t, serve, "verifySummary")
+	if world.LLM.Calls("writing-guide") != 1 || world.LLM.Calls("preflight") != 1 {
+		t.Fatalf("the confirm writes on the checks already run, guide %d and pre-flight %d times", world.LLM.Calls("writing-guide"), world.LLM.Calls("preflight"))
+	}
+}
+
+// Without the verifier, an autonomous capture runs the guide before playback
+// and pre-flight after the confirm, as before.
+func TestCapture_AutonomousWithoutVerifierKeepsPreflightAfterConfirm(t *testing.T) {
+	world, session := newCaptureWorld(t, "core-autonomous-off", proctest.WithAutonomousDialogue(), clientActor("core-autonomous-off"))
 	serve := session.Start(t, "capture", nil)
 	instance := serve.Instance
 	serve = session.Report(t, instance, captureDraft())

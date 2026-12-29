@@ -29,3 +29,13 @@ func TestReminderInstructionsNameTheStepAndKeepDiagnostics(t *testing.T) {
 		t.Error("a nil serve should remind of nothing")
 	}
 }
+
+func TestFindingBasisIDs(t *testing.T) {
+	if (sdd.Finding{}).BasisIDs() != nil {
+		t.Error("a finding without basis should name none")
+	}
+	basis := []string{"20260101-100000-s-tac-aaa"}
+	if got := (sdd.Finding{Basis: &basis}).BasisIDs(); len(got) != 1 || got[0] != basis[0] {
+		t.Errorf("BasisIDs = %v, want %v", got, basis)
+	}
+}

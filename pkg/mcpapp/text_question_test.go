@@ -60,10 +60,10 @@ func TestTextQuestionEndsEveryAdvancingResponse(t *testing.T) {
 	decodeStructured(t, raw("start_session", map[string]any{}), &door)
 	var serve mcpserver.ServeResult
 	decodeStructured(t, raw("start_procedure", map[string]any{"session": door.Session, "canonical": "capture"}), &serve)
-	raw("next", map[string]any{"session": door.Session, "instance": serve.Instance, "report": map[string]any{"layer": "tactical"}})
+	raw("next", map[string]any{"session": door.Session, "instance": serve.Instance})
 	raw("park", map[string]any{"session": door.Session, "instance": serve.Instance, "note": "a pause"})
 	raw("resume_session", map[string]any{"session": door.Session})
-	raw("next", map[string]any{"session": door.Session, "instance": serve.Instance, "report": map[string]any{"layer": "tactical"}})
+	raw("next", map[string]any{"session": door.Session, "instance": serve.Instance})
 	raw("abandon", map[string]any{"session": door.Session, "instance": serve.Instance, "reason": "done here"})
 	for i, answer := range agent.answers[1:] {
 		if strings.Contains(answer, "lost") {
@@ -175,7 +175,7 @@ func TestTextQuestionAsksNothingTheAgentWrote(t *testing.T) {
 	for _, e := range entries {
 		ids = append(ids, e.ID)
 	}
-	callRaw(t, cs, "show", map[string]any{"session": session, "ids": ids})
+	callRaw(t, cs, "gather", map[string]any{"session": session, "instance": capture, "ids": ids})
 	call(t, cs, "next", map[string]any{"session": session, "instance": capture, "report": map[string]any{
 		"body": body, "entryKind": "gap", "layer": "tactical", "refs": refs,
 		"topics": []string{"testing/fixture"}, "confidence": "medium", "widenReport": "opened every fixture entry",
@@ -184,7 +184,7 @@ func TestTextQuestionAsksNothingTheAgentWrote(t *testing.T) {
 		t.Fatalf("the draft should reach playback, got %q: %.300q", serve.Step, serve.Instructions)
 	}
 	for range 3 {
-		call(t, cs, "next", map[string]any{"session": session, "instance": capture, "report": map[string]any{"confidence": "medium"}}, &serve)
+		call(t, cs, "next", map[string]any{"session": session, "instance": capture}, &serve)
 	}
 	call(t, cs, "resume_session", map[string]any{"session": session}, &serve)
 

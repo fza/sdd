@@ -68,7 +68,7 @@ type NextArgs struct {
 	Instance  string `json:"instance" jsonschema:"instance handle from start_procedure"`
 	// Report carries either state fields for the current step (per the served
 	// report_schema) or a chooser answer {chooser, choice, userWords?, reason?, fields?}.
-	Report map[string]any `json:"report,omitempty" jsonschema:"state fields per the served report_schema, or a chooser answer object {chooser, choice, userWords?, reason?, fields?}"`
+	Report map[string]any `json:"report,omitempty" jsonschema:"state fields per the served report_schema, or a chooser answer object {chooser, choice, userWords?, reason?, fields?}. Omit report, retry_ref and cancel_ref together to take the move on from where it stands, once what held it has changed"`
 	Label  string         `json:"label,omitempty" jsonschema:"update the session's subject label when the dialogue's subject has sharpened"`
 }
 
@@ -331,6 +331,21 @@ type ShowResult struct {
 	Entries string `json:"entries"`
 }
 
+type GatherArgs struct {
+	Rereads
+	Session  string   `json:"session,omitempty" jsonschema:"attached session's handle, from start_session or resume_session; required"`
+	IDs      []string `json:"ids,omitempty" jsonschema:"entries to open in full; an entry the call already holds serves its pointer"`
+	Instance string   `json:"instance,omitempty" jsonschema:"the running capture this reading grounds. Its reported draft is searched with its own text and its topics listed. Only reads made through gather inside it count for its grounding. Report the draft at assemble first"`
+	Draft    string   `json:"draft,omitempty" jsonschema:"without instance: the draft text, searched by meaning as it stands; credits nothing"`
+	Topics   []string `json:"topics,omitempty" jsonschema:"without instance: the draft's topic labels; with one: topics listed beside the draft's own. Each is listed in full"`
+	Query    string   `json:"query,omitempty" jsonschema:"your search phrase, searched by meaning beside the draft's own text. Write it for one hypothesis about how the sought entry was written: who wrote it, what prompted it, and whether it frames the situation, the solution or the mechanism"`
+	Terms    []string `json:"terms,omitempty" jsonschema:"your keyword terms, one search each, matched as whole words regardless of case. Each tests another hypothesis about the sought entry's wording, not a rephrasing of the same guess"`
+}
+
+type GatherResult struct {
+	Serve string `json:"serve" jsonschema:"the reads run, entries served in full, the entries to judge and the entries set aside; nothing is cut"`
+}
+
 type ReadAttachmentArgs struct {
 	Session  string `json:"session,omitempty" jsonschema:"session handle this connection is attached to (from start_session or resume_session); required — the read runs in that session's project, and a staged file is read from that session"`
 	Project  string `json:"project,omitempty" jsonschema:"project to read the entry's attachment in; defaults to the session's home project. Another project must lie in the home project's declared dependency closure and be one the principal can read"`
@@ -477,6 +492,16 @@ func (s *toolSet) register(srv *mcp.Server) {
 			"session named by session (required). Use whenever the dialogue touches a specific entry — " +
 			"summaries are pointers, not facts.",
 	}, toolBoundary(s.show))
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name: "gather",
+		Description: "Ground a draft before its capture, in one call, within the session named by session " +
+			"(required). Runs a keyword search per term, the live listing of every draft topic, and a search " +
+			"by meaning where an embedding model is set, with the draft's own text and your query, and lists what " +
+			"they found in one merged order. Name the running capture as instance: only reads made through gather " +
+			"inside it ground the capture. Pass ids to open entries in full. An entry already served in full in " +
+			"the same result prints as a pointer with its brief.",
+	}, toolBoundary(s.gather))
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "read_attachment",
@@ -790,12 +815,12 @@ func (s *toolSet) abandonSession(ctx context.Context, req *mcp.CallToolRequest, 
 // caller presents — the reorientation. Presenting the handle declares the
 // caller needs re-serving, so its call serves every piece in full (d-cpt-aen).
 func (s *toolSet) resumeSession(ctx context.Context, req *mcp.CallToolRequest, args ResumeSessionArgs) (*mcp.CallToolResult, ResumeSessionResult, error) {
+	identity := s.requestIdentity(req)
 	ss, err := s.attachedSession(ctx, req, args.Session, nil)
 	if err != nil {
 		return nil, ResumeSessionResult{}, err
 	}
 	defer ss.mu.Unlock()
-	identity := s.requestIdentity(req)
 	ss.ask = true
 	if err := ss.root.Reorient(ctx, identity); err != nil {
 		return nil, ResumeSessionResult{}, err
@@ -1215,6 +1240,25 @@ func (s *toolSet) show(ctx context.Context, req *mcp.CallToolRequest, args ShowA
 		return nil, ShowResult{}, err
 	}
 	return nil, ShowResult{Entries: strings.TrimRight(rendered.String(), "\n")}, nil
+}
+
+func (s *toolSet) gather(ctx context.Context, req *mcp.CallToolRequest, args GatherArgs) (*mcp.CallToolResult, GatherResult, error) {
+	ss, err := s.attachedSession(ctx, req, args.Session, rereadList(args.Reread))
+	if err != nil {
+		return nil, GatherResult{}, err
+	}
+	defer ss.mu.Unlock()
+	result, err := ss.root.Gather(ctx, s.requestIdentity(req), sdd.WorkflowGatherRequest{
+		Instance: strings.TrimSpace(args.Instance), IDs: args.IDs, Draft: args.Draft, Topics: args.Topics,
+		Query: args.Query, Terms: args.Terms, SyncMode: s.searchSyncMode,
+	})
+	if err != nil {
+		return nil, GatherResult{}, err
+	}
+	if err := ss.flushServed(ctx, s.requestIdentity(req)); err != nil {
+		return nil, GatherResult{}, err
+	}
+	return nil, GatherResult{Serve: result.Text}, nil
 }
 
 func (s *toolSet) readAttachment(ctx context.Context, req *mcp.CallToolRequest, args ReadAttachmentArgs) (*mcp.CallToolResult, ReadAttachmentResult, error) {

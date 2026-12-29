@@ -7,14 +7,15 @@ import (
 
 	"github.com/networkteam/sdd/internal/engine"
 	"github.com/networkteam/sdd/internal/llmops"
+	"github.com/networkteam/sdd/internal/model"
 	"github.com/networkteam/sdd/internal/query"
 	"github.com/networkteam/sdd/internal/textdiff"
 )
 
 // The capture's checks run at the point the dialogue mode sets: guided, the
-// writing guide runs once on the content the user approved, then pre-flight,
-// and a later adjust gets a delta check of its changed lines; autonomous, the
-// guide runs before playback, and assisted, pre-flight does too.
+// writing guide runs once on the content the user approved, then the
+// verifier, and a later adjust gets a delta check of its changed lines;
+// autonomous, both run before playback.
 
 // fieldGuideBase records the draft the writing guide's judgment covers: the
 // one it judged, or the agent's revision folding its findings in.
@@ -90,6 +91,22 @@ func guideRan(store *engine.Store) bool {
 	return ok && value != nil
 }
 
+// verifierPolicy is the verifier policy of the draft's kind in the capture's
+// project.
+func (w *WorkflowSession) verifierPolicy(instance string, store *engine.Store) (model.VerifierPolicy, error) {
+	runtime, err := w.targetRuntime(w.instanceProject(instance), AccessRead)
+	if err != nil {
+		return model.VerifierPolicy{}, err
+	}
+	kind, _ := workflowStoreString(store, "entryKind")
+	return runtime.verifierFor(kind), nil
+}
+
+func (w *WorkflowSession) verifierMode(ctx *engine.Context) (model.VerifierMode, error) {
+	policy, err := w.verifierPolicy(ctx.Instance, ctx.Store)
+	return policy.Mode, err
+}
+
 func (w *WorkflowSession) registerWorkflowTiming(registry *engine.Registry) error {
 	predicates := []engine.Predicate{
 		{
@@ -98,8 +115,22 @@ func (w *WorkflowSession) registerWorkflowTiming(registry *engine.Registry) erro
 			Selector: true,
 		},
 		{
-			Doc:      engine.FuncDoc{Name: "verifyBeforePlayback", Doc: "An assisted capture: every check runs before playback, since the person approves only a checked draft."},
-			Fn:       func(*engine.Context) (bool, error) { return w.assisted(), nil },
+			Doc: engine.FuncDoc{Name: "verifierOn", Doc: "The capture's project sets verify.mode prose, so pre-flight is the prose verifier over the grounding reading."},
+			Fn: func(ctx *engine.Context) (bool, error) {
+				mode, err := w.verifierMode(ctx)
+				return mode != model.VerifierOff, err
+			},
+			Selector: true,
+		},
+		{
+			Doc: engine.FuncDoc{Name: "verifyBeforePlayback", Doc: "An autonomous capture with the verifier on, or any assisted one: every check runs before playback, since no dialogue edits follow, and the person approves only a checked draft."},
+			Fn: func(ctx *engine.Context) (bool, error) {
+				if !w.Autonomous() || w.assisted() {
+					return w.assisted(), nil
+				}
+				mode, err := w.verifierMode(ctx)
+				return mode != model.VerifierOff, err
+			},
 			Selector: true,
 		},
 		{
@@ -115,6 +146,16 @@ func (w *WorkflowSession) registerWorkflowTiming(registry *engine.Registry) erro
 				}
 				base, ok := readGuideBase(ctx.Store)
 				return ok && base.Snapshot != ctx.Store.StateSnapshot(), nil
+			},
+		},
+		{
+			Doc: engine.FuncDoc{Name: "quietPreflight", Doc: "The last pre-flight leaves nothing to serve: the verifier is off, or it raised no finding.", Reads: []string{"findings"}},
+			Fn: func(ctx *engine.Context) (bool, error) {
+				mode, err := w.verifierMode(ctx)
+				if err != nil || mode == model.VerifierOff {
+					return true, err
+				}
+				return len(workflowStoreDocuments(ctx.Store, "findings")) == 0, nil
 			},
 		},
 	}

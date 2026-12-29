@@ -26,6 +26,7 @@ Genuine supersession is still distinct from augmentation: a directive that *repl
 3. **No scope smuggling**: The decision should not contain undiscussed commitments beyond what the referenced entries support. (Refining the scope of a ref'd active plan via the augmenting-directive pattern is not scope smuggling — see "Augmenting directives" above.)
 4. **Acceptance criteria presence** (applies only when the proposed entry is `Kind: plan`): Plan decisions must include an `## Acceptance criteria` section in the description with `- [ ]` checklist items. Missing AC section on a plan decision is a `high` finding. If the proposed kind is not `plan`, skip this check.
 5. **Directive shape check** (applies only when the proposed entry is `Kind: directive` at `stg` or `cpt` layer): A directive commits to a bounded choice. A commitment with no plausible completion criterion — perpetual pull, orientation, stance — reads as an aspiration, not a directive. If the proposed kind is not directive, or the layer is `tac` / `ops` / `prc`, skip this check.
+6. **Settled justification** (applies only to a directive with `Intent: settled`): apply "Settled-directive justification" above as a check of its own.
 
 ## Calibration
 
@@ -33,8 +34,9 @@ Judge ref completeness from the body and the referenced entries below — not fr
 
 - `high` — Proposed entry is a plan decision with no `## Acceptance criteria` section in its description.
 - `medium` — The body names a specific entry (by ID or unmistakable description) it depends on, but that entry is absent from the refs; or the reasoning clearly leans on context no referenced entry supplies, suggesting a motivating entry is missing. Could be intentional scope narrowing.
+- `medium` `settled-unjustified` — A settled directive whose body states no reason it needs no follow-up (check 6).
 - `low` — Style suggestion (dense summary could be split across sentences).
-- No finding — The referenced entries adequately ground the body. Strategic decisions synthesize direction without every principle being pre-established in a signal; demanding pre-grounding prevents strategic thinking. Presence-of-field checks (missing Kind, missing Confidence) belong to CLI/lint, not LLM judgment.
+- No finding — The referenced entries adequately ground the body and no other check fails. Strategic decisions synthesize direction without every principle being pre-established in a signal; demanding pre-grounding prevents strategic thinking. Presence-of-field checks (missing Kind, missing Confidence) belong to CLI/lint, not LLM judgment.
 
 ### Directive-reads-aspiration-shaped calibration (stg / cpt directives only)
 

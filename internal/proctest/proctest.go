@@ -15,12 +15,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 
 	"github.com/networkteam/sdd/internal/model"
 	sdd "github.com/networkteam/sdd/pkg/application"
 	"github.com/networkteam/sdd/pkg/llm"
+	"github.com/networkteam/sdd/pkg/llm/embed"
 	localadapter "github.com/networkteam/sdd/pkg/local"
 )
 
@@ -52,14 +54,12 @@ type LLMScript struct {
 	prompts           map[llm.Purpose][]llm.Request
 	PreflightFindings []PreflightFinding
 	GuideFindings     []GuideFinding
-	Summary           string
-}
-
-// Calls returns how often the runner ran for the purpose.
-func (s *LLMScript) Calls(purpose llm.Purpose) int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.calls[purpose]
+	// DuringPreflight runs inside every pre-flight call, before it answers:
+	// the point to land an entry between a capture's confirm and its write.
+	DuringPreflight func()
+	// PreflightErr, when set, fails every pre-flight call with it.
+	PreflightErr error
+	Summary      string
 }
 
 // Prompts returns the requests the runner ran for the purpose, in order.
@@ -67,6 +67,13 @@ func (s *LLMScript) Prompts(purpose llm.Purpose) []llm.Request {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]llm.Request(nil), s.prompts[purpose]...)
+}
+
+// Calls returns how often the runner ran for the purpose.
+func (s *LLMScript) Calls(purpose llm.Purpose) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.calls[purpose]
 }
 
 var scriptIdentity = llm.Identity{Provider: "proctest", Model: "scripted"}
@@ -86,6 +93,12 @@ func (s *LLMScript) Run(_ context.Context, request llm.Request) (llm.Result, err
 	case llm.PurposeSummarize:
 		return llm.Result{Text: s.Summary, Identity: scriptIdentity}, nil
 	case llm.PurposePreflight:
+		if s.DuringPreflight != nil {
+			s.DuringPreflight()
+		}
+		if s.PreflightErr != nil {
+			return llm.Result{}, s.PreflightErr
+		}
 		return marshalFindings(s.PreflightFindings)
 	case llm.PurposeWritingGuide:
 		return marshalFindings(s.GuideFindings)
@@ -143,12 +156,16 @@ func WriteRawEntry(t *testing.T, graphDir, id, content string) {
 }
 
 type config struct {
-	graphDir    string
-	participant string
-	entries     []*model.Entry
-	branchDirs  map[string]string
-	finalizers  []sdd.MutationFinalizer
-	dialogue    sdd.Dialogue
+	graphDir      string
+	participant   string
+	entries       []*model.Entry
+	branchDirs    map[string]string
+	finalizers    []sdd.MutationFinalizer
+	dialogue      sdd.Dialogue
+	grounding     sdd.GroundingPolicy
+	verifier      sdd.VerifierPolicy
+	contextTokens int
+	noEmbedder    bool
 }
 
 // Option configures NewWorld.
@@ -177,6 +194,35 @@ func WithAutonomousDialogue() Option {
 func WithAssistedDialogue() Option {
 	return func(c *config) { c.dialogue = sdd.Dialogue{Mode: "assisted", Source: "config.local.yaml"} }
 }
+
+// WithGroundingEnforced turns grounding enforcement on for the world's project.
+func WithGroundingEnforced() Option {
+	return func(c *config) { c.grounding.Enforce = true }
+}
+
+// WithVerifier sets the world project's draft verifier policy and its
+// llm.context_tokens; 0 keeps the fixed default budget.
+func WithVerifier(policy sdd.VerifierPolicy, contextTokens int) Option {
+	return func(c *config) {
+		c.verifier = policy
+		c.contextTokens = contextTokens
+	}
+}
+
+// WithoutEmbedder leaves the world's project without an embedding model.
+func WithoutEmbedder() Option {
+	return func(c *config) { c.noEmbedder = true }
+}
+
+// flatEmbedder gives every text the same vector, so a search by meaning
+// lists every entry and no entry is nearer the draft than another.
+var flatEmbedder = embed.EmbedderFunc{Space: "test:flat", Run: func(_ context.Context, request embed.Request) (embed.Result, error) {
+	result := embed.Result{Identity: llm.Identity{Provider: "test", Model: "flat"}}
+	for range request.Texts {
+		result.Vectors = append(result.Vectors, []float32{1, 0})
+	}
+	return result, nil
+}}
 
 // WithFinalizers configures required completion after publication.
 func WithFinalizers(finalizers ...sdd.MutationFinalizer) Option {
@@ -254,9 +300,21 @@ type World struct {
 	Identity sdd.RequestIdentity
 	GraphDir string
 	LLM      *LLMScript
+	// GatherQuery and GatherTerms are the searches Session.Gather passes, as
+	// an agent writes them for its capture's check.
+	GatherQuery string
+	GatherTerms []string
+	// GatherTopics are the topics it lists: the fixture draft's and every
+	// fixture entry's (fixtureTopics).
+	GatherTopics []string
+	// Sessions is the session store the application appends to.
+	Sessions sdd.SessionStore
+	// SessionsDir holds the session logs Sessions writes, <session>.jsonl.
+	SessionsDir string
 
-	access  *accessResolver
-	dropped map[string]bool
+	options        sdd.ApplicationOptions
+	runtimeOptions sdd.ProjectRuntimeOptions
+	dropped        map[string]bool
 }
 
 // DropBranch removes a registered branch's checkout: from here every read,
@@ -274,13 +332,13 @@ func (w *World) DropBranch(t *testing.T, branch string) {
 // SetDialogue changes the dialogue mode the person's config sets, which a
 // session follows from its next call.
 func (w *World) SetDialogue(mode string) {
-	w.access.dialogue = sdd.Dialogue{Mode: mode, Source: "config.local.yaml"}
+	w.options.Access.(*accessResolver).dialogue = sdd.Dialogue{Mode: mode, Source: "config.local.yaml"}
 }
 
 // SetParticipant changes the participant the person's config resolves to,
 // which a session follows from its next call; "" unsets it.
 func (w *World) SetParticipant(name string) {
-	w.access.participant = name
+	w.options.Access.(*accessResolver).participant = name
 }
 
 type accessResolver struct {
@@ -336,7 +394,8 @@ func NewWorld(t *testing.T, opts ...Option) *World {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessions, err := localadapter.NewFilesystemSessionStoreAt(t.TempDir())
+	sessionsDir := t.TempDir()
+	sessions, err := localadapter.NewFilesystemSessionStoreAt(sessionsDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +406,10 @@ func NewWorld(t *testing.T, opts ...Option) *World {
 	script := &LLMScript{Summary: "A generated summary."}
 	options := sdd.ProjectRuntimeOptions{
 		Project: sdd.ProjectRef{ID: "proctest"}, DefaultBranch: "main",
-		Graph: graph, LLM: script, Finalizers: cfg.finalizers,
+		Graph: graph, LLM: script, Finalizers: cfg.finalizers, Grounding: cfg.grounding, Verifier: cfg.verifier, ContextTokens: cfg.contextTokens,
+	}
+	if !cfg.noEmbedder {
+		options.Embedder, options.SearchIndex = flatEmbedder, localadapter.NewMemorySearchIndexStore()
 	}
 	var dropped map[string]bool
 	if len(cfg.branchDirs) > 0 {
@@ -364,18 +426,30 @@ func NewWorld(t *testing.T, opts ...Option) *World {
 		options.Graph = branchReadStore{GraphStore: graph, targets: targets}
 		options.Branches = targets
 	}
-	runtime, err := sdd.NewProjectRuntime(options)
+	world := &World{Identity: sdd.RequestIdentity{Subject: "tester"}, GraphDir: cfg.graphDir, LLM: script, Sessions: sessions, SessionsDir: sessionsDir, dropped: dropped,
+		GatherQuery: "the fixture graph", GatherTerms: []string{"fixture"}, GatherTopics: fixtureTopics(cfg.entries), runtimeOptions: options}
+	world.options = sdd.ApplicationOptions{
+		Access: &accessResolver{participant: cfg.participant, dialogue: cfg.dialogue}, Sessions: sessions, StagedBlobs: blobs,
+	}
+	world.Restart(t)
+	return world
+}
+
+// Restart replaces the world's application and project runtime with fresh
+// ones over the same stores, as a server that started anew, holding nothing
+// in memory.
+func (w *World) Restart(t *testing.T) {
+	t.Helper()
+	runtime, err := sdd.NewProjectRuntime(w.runtimeOptions)
 	if err != nil {
 		t.Fatal(err)
 	}
-	access := &accessResolver{runtime: runtime, participant: cfg.participant, dialogue: cfg.dialogue}
-	application, err := sdd.NewApplication(sdd.ApplicationOptions{
-		Access: access, Sessions: sessions, StagedBlobs: blobs,
-	})
+	w.options.Access.(*accessResolver).runtime = runtime
+	application, err := sdd.NewApplication(w.options)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &World{App: application, Identity: sdd.RequestIdentity{Subject: "tester"}, GraphDir: cfg.graphDir, LLM: script, access: access, dropped: dropped}
+	w.App = application
 }
 
 // Session wraps one workflow session on the world.
@@ -408,22 +482,6 @@ func (s *Session) Refresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.WF = workflow
-}
-
-// Position re-serves instance where it stands, as a resume does.
-func (s *Session) Position(t *testing.T, instance string) *sdd.WorkflowServe {
-	t.Helper()
-	served, err := s.WF.ServeAll(t.Context(), s.World.Identity)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := range served.Open {
-		if served.Open[i].Instance == instance {
-			return &served.Open[i]
-		}
-	}
-	t.Fatalf("instance %s is not open", instance)
-	return nil
 }
 
 // Resume loads a session by ID from another client, as a re-attached or
@@ -474,13 +532,6 @@ func (s *Session) StartChild(t *testing.T, canonical string, params map[string]a
 		t.Fatal(err)
 	}
 	return serve
-}
-
-// StartChildErr starts a procedure under a spawning parent and returns the
-// error a refused start or launch gives.
-func (s *Session) StartChildErr(t *testing.T, canonical string, params map[string]any, parent string) (*sdd.WorkflowServe, error) {
-	t.Helper()
-	return s.WF.Start(t.Context(), s.World.Identity, sdd.WorkflowStartRequest{Canonical: canonical, Params: params, Parent: parent, ClientName: s.Client})
 }
 
 // Report sends state fields to the instance's current step.
@@ -543,6 +594,30 @@ func (s *Session) DecideErr(t *testing.T, instance, chooser, choice string, fiel
 	return s.WF.Advance(t.Context(), s.World.Identity, sdd.WorkflowAdvanceRequest{Instance: instance, Report: report})
 }
 
+// Gather runs the grounding read inside instance, opening ids in full, as the
+// MCP gather tool does, with the world's searches.
+func (s *Session) Gather(t *testing.T, instance string, ids ...string) sdd.GatherResult {
+	t.Helper()
+	return s.gather(t, sdd.WorkflowGatherRequest{Instance: instance, IDs: ids, Query: s.World.GatherQuery, Terms: s.World.GatherTerms, Topics: s.World.GatherTopics})
+}
+
+// Open opens ids inside instance as an agent does by gather with ids alone:
+// once the reading began, nothing else runs.
+func (s *Session) Open(t *testing.T, instance string, ids ...string) sdd.GatherResult {
+	t.Helper()
+	return s.gather(t, sdd.WorkflowGatherRequest{Instance: instance, IDs: ids})
+}
+
+func (s *Session) gather(t *testing.T, request sdd.WorkflowGatherRequest) sdd.GatherResult {
+	t.Helper()
+	request.SyncMode = sdd.SearchSyncLocal
+	result, err := s.WF.Gather(t.Context(), s.World.Identity, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
 // LogRead records a read into the session ledger, as the host's read tools do.
 func (s *Session) LogRead(t *testing.T, tool string, full, summary []string) {
 	t.Helper()
@@ -586,4 +661,19 @@ func LoadEntry(t *testing.T, graphDir, id string) *model.Entry {
 		t.Fatal(err)
 	}
 	return entry
+}
+
+// fixtureTopics are the topics a world's check lists by default: the
+// fixture draft's, cli/ux, and every topic of the entries the world starts
+// with, so a small fixture graph is listed whole, the draft reported or not.
+func fixtureTopics(entries []*model.Entry) []string {
+	topics := []string{"cli/ux"}
+	for _, e := range entries {
+		for _, topic := range e.Topics {
+			if label := topic.String(); !slices.Contains(topics, label) {
+				topics = append(topics, label)
+			}
+		}
+	}
+	return topics
 }

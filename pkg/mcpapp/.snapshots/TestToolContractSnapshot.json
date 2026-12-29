@@ -225,6 +225,85 @@
     }
   },
   {
+    "description": "Ground a draft before its capture, in one call, within the session named by session (required). Runs a keyword search per term, the live listing of every draft topic, and a search by meaning where an embedding model is set, with the draft's own text and your query, and lists what they found in one merged order. Name the running capture as instance: only reads made through gather inside it ground the capture. Pass ids to open entries in full. An entry already served in full in the same result prints as a pointer with its brief.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "draft": {
+          "description": "without instance: the draft text, searched by meaning as it stands; credits nothing",
+          "type": "string"
+        },
+        "ids": {
+          "description": "entries to open in full; an entry the call already holds serves its pointer",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "instance": {
+          "description": "the running capture this reading grounds. Its reported draft is searched with its own text and its topics listed. Only reads made through gather inside it count for its grounding. Report the draft at assemble first",
+          "type": "string"
+        },
+        "query": {
+          "description": "your search phrase, searched by meaning beside the draft's own text. Write it for one hypothesis about how the sought entry was written: who wrote it, what prompted it, and whether it frames the situation, the solution or the mechanism",
+          "type": "string"
+        },
+        "reread": {
+          "description": "names of served pieces you no longer see; they serve in full again",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "session": {
+          "description": "attached session's handle, from start_session or resume_session; required",
+          "type": "string"
+        },
+        "terms": {
+          "description": "your keyword terms, one search each, matched as whole words regardless of case. Each tests another hypothesis about the sought entry's wording, not a rephrasing of the same guess",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "topics": {
+          "description": "without instance: the draft's topic labels; with one: topics listed beside the draft's own. Each is listed in full",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "gather",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "serve": {
+          "description": "the reads run, entries served in full, the entries to judge and the entries set aside; nothing is cut",
+          "type": "string"
+        }
+      },
+      "required": [
+        "serve"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "description": "Session framing header for the session named by session (required): project, local participant, configured language, and available search modes.",
     "inputSchema": {
       "additionalProperties": false,
@@ -294,7 +373,7 @@
         },
         "report": {
           "additionalProperties": true,
-          "description": "state fields per the served report_schema, or a chooser answer object {chooser, choice, userWords?, reason?, fields?}",
+          "description": "state fields per the served report_schema, or a chooser answer object {chooser, choice, userWords?, reason?, fields?}. Omit report, retry_ref and cancel_ref together to take the move on from where it stands, once what held it has changed",
           "type": "object"
         },
         "reread": {

@@ -311,6 +311,10 @@ steps:
 			if sv, err = replayed.Serve(sv.Instance); err != nil || sv.Step != "draft" || len(sv.Diagnostics) == 0 {
 				t.Fatalf("a resumed session should keep holding the draft, got step %s diagnostics %v err %v", sv.Step, sv.Diagnostics, err)
 			}
+			session.SetDialogue(model.DialogueGuided, "")
+			if released, err := session.Poll(sv.Instance); err != nil || released.Step != "gate" {
+				t.Fatalf("outside an assisted session no gate holds the draft, got %+v err %v", released, err)
+			}
 			sv, err = replayed.Report(sv.Instance, map[string]any{"body": "revised"})
 			if err != nil {
 				t.Fatal(err)

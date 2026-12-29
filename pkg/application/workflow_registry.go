@@ -12,6 +12,8 @@ import (
 	"github.com/networkteam/sdd/internal/serveview"
 	"github.com/networkteam/sdd/internal/truncate"
 	"github.com/networkteam/sdd/pkg/application/types"
+
+	"github.com/networkteam/slogutils"
 )
 
 // serveChainBudget bounds each direction of a served entry chain: the
@@ -39,6 +41,7 @@ func (w *WorkflowSession) buildRegistry() (*engine.Registry, error) {
 		w.registerWorkflowPredicates,
 		w.registerWorkflowWrites,
 		w.registerWorkflowWIP,
+		w.registerWorkflowGrounding,
 		w.registerWorkflowTiming,
 		w.registerAuthorship,
 		w.registerBatch,
@@ -270,18 +273,43 @@ func (w *WorkflowSession) registerWorkflowWrites(registry *engine.Registry) erro
 	}); err != nil {
 		return err
 	}
+	if err := registry.RegisterPredicate(engine.Predicate{
+		Doc: engine.FuncDoc{Name: "preflightCut", Doc: "Pre-flight's model answer was cut at the output token cap, so the model did not judge the draft.", Reads: []string{fieldPreflightCut}},
+		Fn: func(ctx *engine.Context) (bool, error) {
+			cut, _ := workflowStoreString(ctx.Store, fieldPreflightCut)
+			return cut != "", nil
+		},
+	}); err != nil {
+		return err
+	}
+	if err := registry.RegisterPredicate(engine.Predicate{
+		Doc: engine.FuncDoc{Name: "preflightTimedOut", Doc: "Pre-flight's model call ran past llm.timeout, so the model did not judge the draft.", Reads: []string{fieldPreflightTimeout}},
+		Fn: func(ctx *engine.Context) (bool, error) {
+			timeout, _ := workflowStoreString(ctx.Store, fieldPreflightTimeout)
+			return timeout != "", nil
+		},
+	}); err != nil {
+		return err
+	}
 	if err := registry.RegisterCommand(engine.Command{
-		Doc: engine.FuncDoc{Name: "preflightEntry", Doc: "Checks the current capture draft before publication and records its findings.",
-			Reads: captureDraftFields, Writes: []string{"findings", "resolvedCaptureBranch", "preflightOverride"}},
+		Doc: engine.FuncDoc{Name: "preflightEntry", Doc: "Checks the current capture draft before publication and records its findings, or the cut or timeout of its model's call.",
+			Reads: captureDraftFields, Writes: []string{"findings", "resolvedCaptureBranch", "preflightOverride", "preflightCalls", "preflightExcerpted", fieldPreflightCut, fieldPreflightTimeout, fieldPreflightSkip}},
 		GraphIndependent: true,
 		Fn:               w.runWorkflowPreflight,
 	}); err != nil {
 		return err
 	}
 	if err := registry.RegisterCommand(engine.Command{
+		Doc: engine.FuncDoc{Name: "recordPreflightSkip", Doc: "Records the user's skip after pre-flight's model answer was cut or timed out: the entry carries verification: skipped and confidence low. Refused under verify.skip: never and while a high finding is open.",
+			Reads: []string{"entryKind", "findings", fieldPreflightTimeout}, Writes: []string{fieldPreflightSkip}},
+		Fn: w.recordPreflightSkip,
+	}); err != nil {
+		return err
+	}
+	if err := registry.RegisterCommand(engine.Command{
 		Doc: engine.FuncDoc{
 			Name: "newEntry", Doc: "Publishes the recorded entry identity from accepted capture state and immutable staged references.",
-			Reads: []string{"body", "entryKind", "layer", "refs", "topics", "index", "confidence", "intent", "attachments", "participants", "supersedes", "closes", "approves", "reason", "canonical", "aliases", "roleActor", "involvement", "focusActors", "focusWhen", "preflightOverride"}, Writes: []string{"resolvedCaptureBranch", "entryId", "findings"},
+			Reads: []string{"body", "entryKind", "layer", "refs", "topics", "index", "confidence", "intent", "attachments", "participants", "supersedes", "closes", "approves", "reason", "canonical", "aliases", "roleActor", "involvement", "focusActors", "focusWhen", "preflightOverride", "skipGrounding"}, Writes: []string{"resolvedCaptureBranch", "entryId", "findings"},
 		},
 		MutatesGraph:     true,
 		GraphIndependent: true,
@@ -393,6 +421,9 @@ func (w *WorkflowSession) draftFromStore(store *engine.Store) EntryDraft {
 		draft.Reason = cmp.Or(strings.TrimSpace(words), strings.TrimSpace(proposed))
 		draft.confirmed = true
 	}
+	skip, _ := store.Get("skipGrounding")
+	draft.SkipGrounding, _ = skip.(bool)
+	draft.VerificationSkip, _ = workflowStoreString(store, fieldPreflightSkip)
 	if index, ok := workflowStoreDocument(store, "index"); ok {
 		title, _ := index["title"].(string)
 		topic, _ := index["topic"].(string)
@@ -458,6 +489,14 @@ func (w *WorkflowSession) runWorkflowNewEntry(ctx *engine.Context) error {
 	if override, ok := ctx.Store.Get("preflightOverride"); ok {
 		draft.SkipPreflight, _ = override.(bool)
 	}
+	late, err := w.lateBeforeWrite(ctx, draft)
+	if err != nil {
+		return err
+	}
+	if len(late) > 0 {
+		slogutils.FromContext(w.ctx).Info("entries landed before the capture write", "entries", late)
+		return nil
+	}
 	result, err := w.app.CreateEntry(w.ctx, w.identity, target.Project, w.binding, draft)
 	if err != nil {
 		return fmt.Errorf("newEntry: %w", withTargetRemedy(ctx.Intent, err))
@@ -468,6 +507,26 @@ func (w *WorkflowSession) runWorkflowNewEntry(ctx *engine.Context) error {
 	}
 	w.session.LogRead("newEntry", []string{result.EntryID}, nil)
 	return w.session.SinkErr()
+}
+
+// lateBeforeWrite is the write step's late-entries check, once more on a
+// fresh graph right before the write: an entry landing in between leaves the
+// capture unwritten, and publish routes to lateEntries.
+func (w *WorkflowSession) lateBeforeWrite(ctx *engine.Context, draft EntryDraft) ([]string, error) {
+	// A retry whose earlier attempt published but never logged its outcome
+	// finds its entry under the same key, which the check would take for a
+	// late one.
+	published, err := w.app.entryPublicationExists(w.ctx, w.identity, draft.Target, draft.Publication, draft.EntryID)
+	if err != nil {
+		return nil, fmt.Errorf("newEntry: %w", withTargetRemedy(ctx.Intent, err))
+	}
+	if published {
+		return nil, nil
+	}
+	return w.lateEntries(ctx, func() (*model.Graph, error) {
+		w.graphs.Invalidate()
+		return w.graphs.currentForInstance(ctx.Instance, ctx.Store)
+	})
 }
 
 // wipTarget is the WIP marker's authority: the session's current branch,

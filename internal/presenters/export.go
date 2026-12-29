@@ -74,6 +74,8 @@ type exportEntryJSON struct {
 	FocusWhen        *focusWhenJSON         `json:"focus_when,omitempty"`
 	Involvement      []involvementJSON      `json:"involvement,omitempty"`
 	Preflight        string                 `json:"preflight,omitempty"`
+	Grounding        string                 `json:"grounding,omitempty"`
+	Verification     string                 `json:"verification,omitempty"`
 	Warnings         []warningJSON          `json:"warnings,omitempty"`
 	Attachments      []exportAttachmentJSON `json:"attachments,omitempty"`
 }
@@ -192,7 +194,7 @@ func exportEntryJSONFrom(x query.ExportEntry) exportEntryJSON {
 		ApprovedBy: e.ApprovedBy, ReasonBy: e.ReasonBy, IntentBy: e.IntentBy,
 		Heat: x.Heat, InDegree: x.InDegree, Summary: e.Summary, Body: e.Content,
 		Canonical: e.Canonical, Aliases: e.Aliases, Class: e.Class, Actor: e.Actor, Override: e.Override,
-		FocusActors: e.FocusActors, FocusWhen: focusWhenJSONFrom(e.FocusWhen), Preflight: e.Preflight,
+		FocusActors: e.FocusActors, FocusWhen: focusWhenJSONFrom(e.FocusWhen), Preflight: e.Preflight, Grounding: e.Grounding, Verification: e.Verification,
 	}
 	if _, err := model.ParseID(e.ID); err == nil {
 		ej.ShortID = model.ShortID(e.ID)

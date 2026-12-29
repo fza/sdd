@@ -16,11 +16,13 @@ type ProcedureSpec struct {
 // ProcedureVar declares one param or state field. Type is a type expression
 // such as text or list<attachment-handle>.
 type ProcedureVar struct {
-	Type     string `yaml:"type"`
-	Optional bool   `yaml:"optional,omitempty"`
-	Desc     string `yaml:"desc,omitempty"`
-	Default  any    `yaml:"default,omitempty"`
-	PatchOf  string `yaml:"patchOf,omitempty"`
+	Type          string `yaml:"type"`
+	Optional      bool   `yaml:"optional,omitempty"`
+	Desc          string `yaml:"desc,omitempty"`
+	Default       any    `yaml:"default,omitempty"`
+	PatchOf       string `yaml:"patchOf,omitempty"`
+	ConfirmExempt bool   `yaml:"confirmExempt,omitempty"`
+	Seed          string `yaml:"seed,omitempty"`
 }
 
 // ProcedureStep is one node of a procedure's step graph. Collect names state

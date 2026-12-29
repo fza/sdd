@@ -8,9 +8,9 @@ import (
 	"github.com/networkteam/sdd/pkg/application/types"
 )
 
-// EntryWayBack is the call a pointer names to have an entry served in full
+// GatherWayBack is the call a pointer names to have an entry served in full
 // again.
-const EntryWayBack = "show with its id"
+const GatherWayBack = "show with its id"
 
 // Repeats applies the no-repeat rule to a serve: an entry the call already
 // holds in full prints as its pointer (ID and brief, never cut) instead of
@@ -80,7 +80,7 @@ func (r *Repeats) Pointed() bool { return r != nil && r.pointed }
 // serves a pointed entry in full again.
 func (r *Repeats) WriteWayBack(w io.Writer) {
 	if r.Pointed() {
-		fmt.Fprintf(w, "\nAn entry marked served in full is not repeated in this result; to have it again, call %s.\n", EntryWayBack)
+		fmt.Fprintf(w, "\nAn entry marked served in full is not repeated in this result; to have it again, call %s.\n", GatherWayBack)
 	}
 }
 

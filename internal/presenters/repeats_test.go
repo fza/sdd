@@ -53,7 +53,7 @@ func TestRenderView_HeldEntryPrintsAsPointer(t *testing.T) {
 			if strings.Contains(got, other.ID) && (!strings.Contains(got, "Other entry.") || strings.Contains(got, heldPointer(other))) {
 				t.Errorf("an entry not held should print its own line:\n%s", got)
 			}
-			if !strings.Contains(got, presenters.EntryWayBack) {
+			if !strings.Contains(got, presenters.GatherWayBack) {
 				t.Errorf("a serve printing a pointer should name the way back:\n%s", got)
 			}
 		})

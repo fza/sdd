@@ -4,8 +4,9 @@ import "strings"
 
 // authoredFields names, per event, the fields that carry what the agent or
 // the person wrote: reports, chooser answers with the person's words, park
-// notes, reasons and start inputs. sdd echoes these back in templates, and a
-// compaction summary quotes them, so no question asks about them (20261121-230157-d-tac-ym8).
+// reasons and start inputs. sdd echoes these back in templates, and a
+// compaction summary quotes them, so no question asks about them
+// (20261121-230157-d-tac-ym8).
 var authoredFields = map[EventType][]string{
 	EventStarted:       {"params"},
 	EventReport:        {"fields"},

@@ -254,21 +254,20 @@ func TestAuthorship_AGuidedWriteOfAnAutoDraftedDecisionIsThePersons(t *testing.T
 			session.Refresh(t)
 			return session.Answer(t, instance, "playback", "confirm", nil, "capture it")
 		}},
-		{name: "a parked write the person overrides", toGuided: func(t *testing.T, world *proctest.World, session *proctest.Session, instance string) *sdd.WorkflowServe {
-			world.LLM.PreflightFindings = []proctest.PreflightFinding{{Severity: "high", Category: "strain", Observation: "the draft contradicts a standing entry"}}
+		{name: "a parked write the person retries", toGuided: func(t *testing.T, world *proctest.World, session *proctest.Session, instance string) *sdd.WorkflowServe {
+			world.LLM.PreflightErr = preflightTimedOut()
 			serve := session.Decide(t, instance, "playback", "confirm", nil, "the draft holds")
-			proctest.RequireStep(t, serve, "reviseOrOverride")
-			serve = session.Decide(t, instance, "reviseOrOverride", "revise", nil, "the entry it names is retired")
-			proctest.RequireStep(t, serve, "playback")
-			serve = session.Decide(t, instance, "playback", "confirm", nil, "the draft still holds")
+			proctest.RequireStep(t, serve, "preflightTimedOut")
+			serve = session.Decide(t, instance, "preflightTimedOut", "retry", nil, "a slow call may pass")
 			if serve.Parked == nil {
-				t.Fatalf("a second high finding should park the capture, got step %s", serve.Step)
+				t.Fatalf("a second timeout should park the capture, got step %s", serve.Step)
 			}
 			world.SetDialogue("guided")
+			world.LLM.PreflightErr = nil
 			session.Refresh(t)
 			// The agent's confirm is no person's: the draft is played back
 			// to the person before it is written as theirs.
-			serve = session.Answer(t, instance, "reviseOrOverride", "override", nil, "that entry is retired")
+			serve = session.Answer(t, instance, "preflightTimedOut", "retry", nil, "retry it")
 			proctest.RequireStep(t, serve, "playback")
 			if serve.PendingChooser == nil {
 				t.Fatalf("the playback should wait for the person, got %+v", serve)

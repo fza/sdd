@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -66,6 +67,9 @@ func resolveLLMConfig(cmd *cli.Command) (model.LLMConfig, error) {
 	// preflight-model is a legacy alias for --model in the `sdd new` context.
 	if cmd.IsSet("preflight-model") {
 		cfg.Model = cmd.String("preflight-model")
+	}
+	if cmd.IsSet("preflight-extract-timeout") {
+		cfg.ExtractTimeout = cmd.Duration("preflight-extract-timeout").String()
 	}
 	if cmd.IsSet("concurrency") {
 		cfg.Concurrency = int(cmd.Int("concurrency"))
@@ -395,6 +399,7 @@ func New(options Options) *cli.Command {
 			summarizeCmd(),
 			indexCmd(),
 			searchCmd(),
+			gatherCmd(),
 			serveCmd(),
 			sessionsCmd(),
 			syncCmd(),
@@ -680,6 +685,10 @@ func newCmd() *cli.Command {
 				Name:  "skip-preflight",
 				Usage: "Skip pre-flight validation (entry is annotated with preflight: skipped)",
 			},
+			&cli.BoolFlag{
+				Name:  "skip-grounding",
+				Usage: "Record a bypass of the grounding gate where verify.mode enforces grounding (entry is annotated with grounding: skipped and written with confidence low)",
+			},
 			&cli.StringFlag{
 				Name:  "summary",
 				Usage: "Store this summary verbatim, skipping LLM summary generation",
@@ -704,6 +713,11 @@ func newCmd() *cli.Command {
 				Name:  "preflight-timeout",
 				Usage: "Timeout for pre-flight validation (e.g. 120s, 2m)",
 				Value: 120 * time.Second,
+			},
+			&cli.DurationFlag{
+				Name:  "preflight-extract-timeout",
+				Usage: "Timeout for the extraction call a pre-flight response falls back to (e.g. 60s)",
+				Value: model.DefaultLLMExtractTimeout,
 			},
 		},
 		Action: withWriteGate(func(ctx context.Context, cmd *cli.Command) error {
@@ -834,6 +848,7 @@ func newCmd() *cli.Command {
 				Involvement:      involvement,
 				Attachments:      atts,
 				SkipPreflight:    cmd.Bool("skip-preflight"),
+				SkipGrounding:    cmd.Bool("skip-grounding"),
 				Summary:          strings.TrimSpace(cmd.String("summary")),
 				DryRun:           cmd.Bool("dry-run"),
 				PreflightModel:   cmd.String("preflight-model"),
@@ -853,6 +868,10 @@ func newCmd() *cli.Command {
 				return err
 			}
 			cfg, err := loadConfig()
+			if err != nil {
+				return err
+			}
+			err = refuseUngroundedNew(cfg, ncmd)
 			if err != nil {
 				return err
 			}
@@ -1443,6 +1462,10 @@ func initCmd() *cli.Command {
 				Name:  "dialogue-mode",
 				Usage: "Your dialogue mode, guided, auto or assisted, recorded in the project's .sdd/config.local.yaml (prompted interactively while unset)",
 			},
+			&cli.StringFlag{
+				Name:  "verify-mode",
+				Usage: "How carefully drafts are checked against the graph: off, grounding or prose, recorded as verify.mode in the committed .sdd/config.yaml (prompted interactively while unset)",
+			},
 		},
 		Action: withWriteGate(func(ctx context.Context, cmd *cli.Command) error {
 			// `--bump` cannot be honoured from a dev build — fail before
@@ -1486,9 +1509,11 @@ func initCmd() *cli.Command {
 			}
 			recordedParticipant := ""
 			var recordedDialogueMode model.DialogueMode
+			verifyModeRecorded := false
 			if existingMerged != nil {
 				recordedParticipant = existingMerged.Participant
 				recordedDialogueMode = existingMerged.Dialogue.Mode
+				verifyModeRecorded = existingMerged.Verify.Mode != ""
 			}
 			languageFlag := strings.TrimSpace(cmd.String("language"))
 			participantFlag := strings.TrimSpace(cmd.String("participant"))
@@ -1614,6 +1639,20 @@ func initCmd() *cli.Command {
 				targets = chosen
 			}
 
+			var verifyMode model.VerifyMode
+			verifyModeFlag := strings.TrimSpace(cmd.String("verify-mode"))
+			if verifyModeFlag != "" {
+				verifyMode, err = model.ParseVerifyMode(verifyModeFlag)
+				if err != nil {
+					return fmt.Errorf("invalid --verify-mode: %w", err)
+				}
+			} else if !verifyModeRecorded && cliout.IsTerminalReader(cmd.Reader) {
+				verifyMode, err = promptVerifyMode(cmd)
+				if err != nil {
+					return fmt.Errorf("prompt: %w", err)
+				}
+			}
+
 			stableRepoRoot, err := git.StableRepoRoot(repoRoot)
 			if err != nil {
 				return err
@@ -1625,6 +1664,7 @@ func initCmd() *cli.Command {
 				DefaultBranch:  defaultBranch,
 				Participant:    participant,
 				DialogueMode:   dialogueMode,
+				VerifyMode:     verifyMode,
 				Language:       language,
 				BinaryVersion:  cmd.Root().Version,
 				Targets:        targets,
@@ -2149,4 +2189,19 @@ func refKindsForUsage() string {
 		parts[i] = string(k)
 	}
 	return strings.Join(parts, ", ")
+}
+
+// promptVerifyMode asks how carefully drafts are checked against the graph.
+func promptVerifyMode(cmd *cli.Command) (model.VerifyMode, error) {
+	return tui.RunSelect(tui.SelectPrompt[model.VerifyMode]{
+		Reader: cmd.Reader,
+		Writer: cmd.Writer,
+		Header: "How carefully should sdd check a new entry before saving it? (↑/↓ to navigate, enter to confirm)",
+		Cursor: slices.Index(model.DefaultVerifyMode.AllowedValues(), string(model.DefaultVerifyMode)),
+		Options: []tui.SelectOption[model.VerifyMode]{
+			{Label: string(model.VerifyOff), Hint: "a quick check of the entry on its own", Value: model.VerifyOff},
+			{Label: string(model.VerifyGrounding), Hint: "your AI first reads related entries, no check after", Value: model.VerifyGrounding},
+			{Label: string(model.VerifyProse), Hint: "your AI reads related entries, then checks the new one fits", Value: model.VerifyProse},
+		},
+	})
 }

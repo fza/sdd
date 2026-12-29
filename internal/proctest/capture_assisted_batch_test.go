@@ -33,7 +33,10 @@ func batchConfirm(t *testing.T, session *proctest.Session, instance, words strin
 func TestAssistedBatch_TheGateNamesTheOtherSealedDrafts(t *testing.T) {
 	_, session := authorshipWorld(t, proctest.WithAssistedDialogue())
 	instances := sealedDrafts(t, session, 2)
-	serve := session.Position(t, instances[1])
+	serve, err := session.WF.Advance(t.Context(), session.World.Identity, sdd.WorkflowAdvanceRequest{Instance: instances[1]})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(serve.Instructions, instances[0]) || !strings.Contains(serve.Instructions, "batch") {
 		t.Errorf("the playback should name the other sealed draft and how one answer settles both, got:\n%s", serve.Instructions)
 	}
@@ -54,7 +57,11 @@ func TestAssistedBatch_OneAnswerApprovesAllButTheExcluded(t *testing.T) {
 	}
 	for _, instance := range instances[:2] {
 		entry := writeCapture(t, world, session, instance, func() *sdd.WorkflowServe {
-			return session.Position(t, instance)
+			serve, err := session.WF.Advance(t.Context(), session.World.Identity, sdd.WorkflowAdvanceRequest{Instance: instance})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return serve
 		})
 		if entry.ApprovedBy != "Ada" {
 			t.Errorf("each draft the answer approves should be written as the person's, got approved-by %q", entry.ApprovedBy)
@@ -62,7 +69,10 @@ func TestAssistedBatch_OneAnswerApprovesAllButTheExcluded(t *testing.T) {
 	}
 
 	// The excluded draft waits at assemble for its revision, then plays back again.
-	serve = session.Position(t, instances[2])
+	serve, err = session.WF.Advance(t.Context(), session.World.Identity, sdd.WorkflowAdvanceRequest{Instance: instances[2]})
+	if err != nil {
+		t.Fatal(err)
+	}
 	proctest.RequireStep(t, serve, "assemble")
 	if !hasDiagnostic(serve, "sent this draft back") {
 		t.Errorf("the excluded draft should hold for its revision, got diagnostics %v", serve.Diagnostics)
@@ -138,7 +148,11 @@ func TestAssistedBatch_EachDraftedReasonBecomesThePersons(t *testing.T) {
 	proctest.RequireStep(t, serve, "verifySummary")
 	for i := range instances {
 		entry := writeCapture(t, world, session, instances[i], func() *sdd.WorkflowServe {
-			return session.Position(t, instances[i])
+			serve, err := session.WF.Advance(t.Context(), session.World.Identity, sdd.WorkflowAdvanceRequest{Instance: instances[i]})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return serve
 		})
 		if entry.Reason != assistedReason || entry.ReasonBy != "Ada" || entry.ApprovedBy != "Ada" {
 			t.Errorf("draft %d should carry its drafted reason as the person's, got %q by %q approved-by %q", i+1, entry.Reason, entry.ReasonBy, entry.ApprovedBy)
@@ -161,7 +175,10 @@ func TestAssistedBatch_RefusesAnItemThatIsNotAnInstanceID(t *testing.T) {
 		t.Errorf("a refused batch should write nothing, got %d summaries", got)
 	}
 	for _, instance := range instances {
-		serve := session.Position(t, instance)
+		serve, err := session.WF.Advance(t.Context(), session.World.Identity, sdd.WorkflowAdvanceRequest{Instance: instance})
+		if err != nil {
+			t.Fatal(err)
+		}
 		proctest.RequireStep(t, serve, "playback")
 	}
 }

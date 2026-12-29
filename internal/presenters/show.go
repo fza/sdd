@@ -142,6 +142,8 @@ type showEnvelope struct {
 	AgentMark    string               `yaml:"agent-mark,omitempty"`
 	Reason       string               `yaml:"reason,omitempty"`
 	Attachments  []string             `yaml:"attachments,omitempty"`
+	Grounding    string               `yaml:"grounding,omitempty"`
+	Verification string               `yaml:"verification,omitempty"`
 	Status       string               `yaml:"status,omitempty"`
 	Time         string               `yaml:"time"`
 	Params       yaml.Node            `yaml:"params,omitempty"`
@@ -190,6 +192,8 @@ func writeEnvelope(w io.Writer, e types.GraphEntry, opts ShowOptions) {
 		AgentMark:    FormatAgentMark(e.AgentMark),
 		Reason:       e.Reason,
 		Attachments:  envelopeAttachments(e, opts),
+		Grounding:    e.Grounding,
+		Verification: e.Verification,
 		Status:       statusValue(e.Status),
 		Time:         e.Created.Format("2006-01-02 15:04:05"),
 	}

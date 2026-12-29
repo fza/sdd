@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/networkteam/sdd/internal/model"
 	"github.com/networkteam/sdd/internal/proctest"
 	sdd "github.com/networkteam/sdd/pkg/application"
 )
@@ -58,13 +59,39 @@ func TestCaptureWording_GuideReviewNamesSubstantiveFindings(t *testing.T) {
 	}
 }
 
+func TestCaptureWording_LightVerdictNamesSetAsideFindings(t *testing.T) {
+	for _, mode := range []wordingMode{
+		{name: "autonomous", options: []proctest.Option{proctest.WithAutonomousDialogue(), clientActor("light-wording-autonomous")}, want: []string{"Set aside a finding only a person can settle.", "naming each `medium` finding you set aside in what you report."}, unwanted: []string{"to the user in your own words", "Ask the user"}},
+		{name: "guided", guided: true, want: []string{"Ask the user where only they can settle a finding.", "naming each `medium` finding you set aside to the user in your own words."}, unwanted: []string{"in what you report", "only a person can settle"}},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			world, session := newCaptureWorld(t, "light-wording-"+mode.name, append([]proctest.Option{proctest.WithGroundingEnforced(),
+				proctest.WithVerifier(sdd.VerifierPolicy{Mode: "prose"}, 200000)}, mode.options...)...)
+			world.LLM.PreflightFindings = []proctest.PreflightFinding{{Severity: "medium", Category: "outdated", Observation: "the draft leans on a closed gap"}}
+			serve := session.Start(t, "capture", nil)
+			instance := serve.Instance
+			session.Gather(t, instance, captureRef2ID)
+			draft := captureDraft()
+			draft["verdicts"] = []any{map[string]any{"ids": []any{captureRef2ID}, "code": model.VerdictCovered}}
+			serve = session.Report(t, instance, draft)
+			if mode.guided {
+				proctest.RequireStep(t, serve, "playback")
+				serve = session.Answer(t, instance, "playback", "confirm", nil, "write it")
+			}
+			proctest.RequireStep(t, serve, "preflightVerdict")
+			requireWording(t, serve, mode)
+		})
+	}
+}
+
 func TestCaptureWording_PlaybackTellsTheUserOnlyWhenGuided(t *testing.T) {
 	told := []string{
 		"what you present to the user is composed from what you hold plus what the block confirms.",
 		"the entry is written with the local participant alone, so name that person to the user.",
+		"whatever confidence the block shows. Tell the user before they confirm.",
 	}
 	for _, mode := range []wordingMode{
-		{name: "autonomous", options: []proctest.Option{proctest.WithAutonomousDialogue(), clientActor("playback-wording-autonomous")}, want: []string{"the entry is written with the local participant alone."}, unwanted: append([]string{"Tell the user", "to the user"}, told...)},
+		{name: "autonomous", options: []proctest.Option{proctest.WithAutonomousDialogue(), clientActor("playback-wording-autonomous")}, want: []string{"the entry is written with the local participant alone.", "whatever confidence the block shows."}, unwanted: append([]string{"Tell the user", "to the user"}, told...)},
 		{name: "guided", guided: true, want: told},
 	} {
 		t.Run(mode.name, func(t *testing.T) {

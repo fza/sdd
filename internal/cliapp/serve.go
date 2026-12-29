@@ -54,27 +54,11 @@ func serveCmd() *cli.Command {
 			},
 		),
 		Action: withWriteGate(func(ctx context.Context, cmd *cli.Command) error {
-			dir, err := resolveGraphDir(cmd)
-			if err != nil {
-				return err
-			}
-			sddDir, err := resolveSDDDir()
-			if err != nil {
-				return err
-			}
-			runner, err := newRunner(cmd, "")
+			application, project, identity, err := localApplication(ctx, cmd)
 			if err != nil {
 				return err
 			}
 			cfg, err := loadConfig()
-			if err != nil {
-				return err
-			}
-			reg, _, err := defaultRepos()
-			if err != nil {
-				return err
-			}
-			application, _, identity, err := buildLocalApplication(ctx, cmd, dir, sddDir, cfg, reg, runner)
 			if err != nil {
 				return err
 			}
@@ -83,6 +67,9 @@ func serveCmd() *cli.Command {
 				return err
 			}
 			collectSessions(ctx, application, retention)
+
+			stopWarming := warmEmbedder(ctx, application, identity, project)
+			defer stopWarming()
 
 			transport := cmd.String("transport")
 			srv, err := mcpserver.New(mcpserver.Options{SearchSyncMode: sdd.SearchSyncAll,
@@ -110,6 +97,24 @@ func serveCmd() *cli.Command {
 				return fmt.Errorf("invalid transport %q: use stdio or http", cmd.String("transport"))
 			}
 		}),
+	}
+}
+
+// warmEmbedder loads the project's embedding model beside the server, so the
+// first graph check does not wait for it. The returned stop ends the warm-up
+// and waits for it.
+func warmEmbedder(ctx context.Context, application *sdd.Application, identity sdd.RequestIdentity, project sdd.ProjectID) (stop func()) {
+	warmCtx, cancel := context.WithCancel(ctx)
+	var running sync.WaitGroup
+	running.Go(func() {
+		err := application.WarmEmbedder(warmCtx, identity, project)
+		if err != nil && warmCtx.Err() == nil {
+			slogutils.FromContext(ctx).Warn("the embedding model did not answer at serve start; gather fails until it does", "err", err)
+		}
+	})
+	return func() {
+		cancel()
+		running.Wait()
 	}
 }
 
@@ -316,6 +321,32 @@ func (a *localRuntimeAccess) ResolveDependency(_ context.Context, _ sdd.Principa
 	return a.dependencies.resolve(dependency)
 }
 
+// localApplication builds the application over the project the working
+// directory belongs to.
+func localApplication(ctx context.Context, cmd *cli.Command) (*sdd.Application, sdd.ProjectID, sdd.RequestIdentity, error) {
+	graphDir, err := resolveGraphDir(cmd)
+	if err != nil {
+		return nil, "", sdd.RequestIdentity{}, err
+	}
+	sddDir, err := resolveSDDDir()
+	if err != nil {
+		return nil, "", sdd.RequestIdentity{}, err
+	}
+	runner, err := newRunner(cmd, "")
+	if err != nil {
+		return nil, "", sdd.RequestIdentity{}, err
+	}
+	cfg, err := loadConfig()
+	if err != nil {
+		return nil, "", sdd.RequestIdentity{}, err
+	}
+	registry, _, err := defaultRepos()
+	if err != nil {
+		return nil, "", sdd.RequestIdentity{}, err
+	}
+	return buildLocalApplication(ctx, cmd, graphDir, sddDir, cfg, registry, runner)
+}
+
 func buildLocalApplication(ctx context.Context, cmd *cli.Command, graphDir, sddDir string, cfg *model.PerRepoConfig, registry *repos.Registry, runner pkgllm.Runner) (*sdd.Application, sdd.ProjectID, sdd.RequestIdentity, error) {
 	displayName := filepath.Base(filepath.Dir(sddDir))
 	participant := ""
@@ -383,7 +414,7 @@ func buildLocalApplication(ctx context.Context, cmd *cli.Command, graphDir, sddD
 		Project: sdd.ProjectRef{ID: project, DisplayName: displayName}, DefaultBranch: cfg.DefaultBranch, Language: language,
 		Dependencies: dependencies, Graph: localadapter.BranchReadStore{GraphStore: graph, Branches: targets, DefaultBranch: cfg.DefaultBranch}, Targets: targets, Branches: targets, Base: targets,
 		Embedder: embeddings, SearchIndex: optionalSearchIndex(embeddings, baseIndex),
-		LLM: runner,
+		LLM: runner, Grounding: groundingPolicy(cfg), Verifier: verifierPolicy(cfg), ContextTokens: cfg.LLM.ContextTokens,
 	})
 	if err != nil {
 		return nil, "", sdd.RequestIdentity{}, err
@@ -420,6 +451,7 @@ func buildLocalApplication(ctx context.Context, cmd *cli.Command, graphDir, sddD
 				Language: dependencyCfg.Language, Dependencies: dependencyCfg.Dependencies,
 				Embedder: memberEmbedder, SearchIndex: optionalSearchIndex(memberEmbedder, memberIndex), LLM: runner,
 				ExcludeEmbeddedFromIndex: true,
+				Verifier:                 verifierPolicy(dependencyCfg),
 			})
 		}},
 	}

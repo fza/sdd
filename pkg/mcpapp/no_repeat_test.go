@@ -19,10 +19,11 @@ import (
 // result whose lanes wait points at the entries that result sent.
 //
 //	verb             later call                     test
-//	show, view, search: in full again               TestEntriesServeInFullOnEveryRead
+//	show, view, search, gather: in full again       TestEntriesServeInFullOnEveryRead
 //	start_procedure, next: step lanes, report schemas and framing serve short
 //	                 after a right answer           TestTextQuestion* (text_question_test.go)
 //	  entry chains   in full again on a later read  TestEntriesAStepServedServeInFullOnALaterRead
+//	gather           in full again on a later call  TestGatherServesAnEntryInFullAgainOnALaterCall
 //
 // The CLI never cuts, with --session too: TestCLIReadsServeInFullEveryTime
 // (internal/cliapp).

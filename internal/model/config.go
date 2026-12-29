@@ -34,6 +34,12 @@ const (
 	// against (d-tac-b30).
 	DefaultLLMModel = "claude-sonnet-4-6"
 
+	// DefaultLLMExtractTimeout bounds the extraction call a JSON-shaped
+	// check falls back to. Reformatting text the model already produced is
+	// cheap, and a bound of its own keeps a slipping endpoint from spending
+	// twice the configured timeout on one check.
+	DefaultLLMExtractTimeout = time.Minute
+
 	// DefaultLLMConcurrency is the default worker count for concurrent
 	// LLM calls (e.g. sdd summarize --all).
 	DefaultLLMConcurrency = 4
@@ -75,6 +81,10 @@ type BaseConfig struct {
 	Sync      SyncConfig      `yaml:"sync,omitempty"`
 	Sessions  SessionsConfig  `yaml:"sessions,omitempty"`
 	Dialogue  DialogueConfig  `yaml:"dialogue,omitempty"`
+	// Verify makes captures read the graph before they are written and checks
+	// every draft against that reading; DefaultVerifyMode unless a layer sets
+	// its mode.
+	Verify VerifyConfig `yaml:"verify,omitempty"`
 	// Participant is the canonical name used for entry authorship when
 	// --participants / --participant is omitted at capture time. Typically
 	// set once in the user-global config; a per-repo override covers a
@@ -280,12 +290,19 @@ type LLMConfig struct {
 	Model string `yaml:"model,omitempty"`
 	// Timeout is a Go duration string (e.g. "2m") applied per LLM call.
 	Timeout string `yaml:"timeout,omitempty"`
+	// ExtractTimeout is a Go duration string bounding the extraction call a
+	// JSON-shaped check falls back to when its first response does not
+	// parse. Empty means DefaultLLMExtractTimeout.
+	ExtractTimeout string `yaml:"extract_timeout,omitempty"`
 	// Params carries behaviour-affecting, provider-specific model settings —
 	// a reasoning effort, a thinking budget — forwarded verbatim into the
 	// provider request. They also form the call's recorded variant, because a
 	// setting that moves latency and token usage makes a different population
 	// of calls that must not be averaged with the defaults.
 	Params map[string]string `yaml:"params,omitempty"`
+	// ContextTokens is the model's context window in tokens, which sizes the
+	// prose verifier's pre-flight calls. Zero keeps the fixed default budget.
+	ContextTokens int `yaml:"context_tokens,omitempty"`
 	// Concurrency bounds the worker pool for batch operations. Zero means
 	// "use DefaultLLMConcurrency".
 	Concurrency int `yaml:"concurrency,omitempty"`
@@ -396,6 +413,7 @@ func MergeBaseConfig(base, overlay BaseConfig) BaseConfig {
 	if overlay.Dialogue.Mode != "" {
 		out.Dialogue.Mode = overlay.Dialogue.Mode
 	}
+	out.Verify = mergeVerifyConfig(base.Verify, overlay.Verify)
 	return out
 }
 
@@ -499,6 +517,12 @@ func mergeLLMConfig(base, overlay LLMConfig) LLMConfig {
 	}
 	if overlay.Timeout != "" {
 		out.Timeout = overlay.Timeout
+	}
+	if overlay.ExtractTimeout != "" {
+		out.ExtractTimeout = overlay.ExtractTimeout
+	}
+	if overlay.ContextTokens != 0 {
+		out.ContextTokens = overlay.ContextTokens
 	}
 	if overlay.Concurrency != 0 {
 		out.Concurrency = overlay.Concurrency

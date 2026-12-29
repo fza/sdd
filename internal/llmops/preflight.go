@@ -5,10 +5,12 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"text/template"
+	"unicode"
 
 	"github.com/networkteam/sdd/internal/basefacts"
 	"github.com/networkteam/sdd/internal/mdcompose"
@@ -34,12 +36,18 @@ type Finding struct {
 	Severity    Severity
 	Category    string
 	Observation string
+	// Basis lists the entries a light finding rests on; empty outside light.
+	Basis []string
 }
 
 // PreflightResult holds the parsed findings from a pre-flight validator run.
 // An empty Findings slice means the validator reported no findings.
 type PreflightResult struct {
 	Findings []Finding
+	// Calls is how many light calls the reading took; zero outside light.
+	Calls int
+	// Excerpted names the reading entries a light call judged on excerpts.
+	Excerpted []string
 }
 
 // HasBlocking reports whether any finding blocks entry creation. Currently
@@ -65,7 +73,7 @@ func (r *PreflightResult) HasBlocking() bool {
 // `.sdd/config.yaml` (empty string when unset — English default). It feeds
 // the language-drift check which flags entries whose description prose does
 // not match the configured language.
-func Preflight(ctx context.Context, runner llm.Runner, entry *model.Entry, graph *model.Graph, configuredLanguage string) (*PreflightResult, error) {
+func Preflight(ctx context.Context, runner llm.Runner, entry *model.Entry, graph *model.Graph, configuredLanguage string, kindFit *model.KindFit) (*PreflightResult, error) {
 	ct := selectCheckType(entry, graph)
 
 	vocab, err := refKindVocabulary(graph)
@@ -74,23 +82,62 @@ func Preflight(ctx context.Context, runner llm.Runner, entry *model.Entry, graph
 	}
 	pctx := assembleContext(entry, graph, ct, configuredLanguage)
 	pctx.RefKindVocabulary = vocab
+	pctx.KindFit = kindFit
 
 	req, err := renderPreflightPrompt(ct, pctx)
 	if err != nil {
 		return nil, fmt.Errorf("rendering pre-flight prompt: %w", err)
 	}
 
-	output, err := runner.Run(ctx, req)
+	result, err := runJSONCheck(ctx, runner, req, preflightExtraction, parsePreflightResult)
 	if err != nil {
 		return nil, fmt.Errorf("running pre-flight validator: %w", err)
 	}
-
-	result, err := parsePreflightResult(output.Text)
-	if err != nil {
-		return nil, fmt.Errorf("parsing pre-flight result: %w", err)
-	}
+	result.Findings = flagKindFitUnnamed(result.Findings, kindFit)
 	return result, nil
 }
+
+// KindFitUnnamedNote opens the observation of a kind-fit finding that names
+// none of the stricter kinds: it states no misfit, so it does not block.
+const KindFitUnnamedNote = "Names no other kind the body fits, so it does not block: "
+
+// flagKindFitUnnamed marks such a finding and caps it at medium: the kind_fit
+// rubric asks a finding to name the kind the body fits, yet a model can
+// report the chosen kind fitting at high.
+func flagKindFitUnnamed(findings []Finding, fit *model.KindFit) []Finding {
+	if fit == nil {
+		return findings
+	}
+	out := make([]Finding, 0, len(findings))
+	for _, f := range findings {
+		if f.Category == kindFitCategory && !namesAnyKind(f.Observation, fit.Stricter) {
+			if f.Severity == SeverityHigh {
+				f.Severity = SeverityMedium
+			}
+			f.Observation = KindFitUnnamedNote + f.Observation
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+const kindFitCategory = "kind-fit"
+
+func namesAnyKind(text string, kinds []model.KindTest) bool {
+	words := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !unicode.IsLetter(r)
+	})
+	for _, k := range kinds {
+		if slices.Contains(words, string(k.Kind)) {
+			return true
+		}
+	}
+	return false
+}
+
+// lightAxes is what the prose verifier's axes render for: one part of a split
+// reading, or a whole one.
+type lightAxes struct{ Partial bool }
 
 // --- internal helpers ---
 
@@ -188,6 +235,7 @@ type preflightContext struct {
 	// load is failable). The ref-meta consistency rubric renders it instead of
 	// restating the kinds, so the vocabulary is defined once.
 	RefKindVocabulary string
+	KindFit           *model.KindFit
 }
 
 // selectCheckType determines the pre-flight check type from entry properties and graph context.
@@ -482,6 +530,9 @@ var (
 func parsedPreflightTemplates() (*template.Template, error) {
 	preflightTmplOnce.Do(func() {
 		preflightTmpl, preflightTmplErr = template.ParseFS(preflightTemplates, "preflight_templates/*.tmpl")
+		if preflightTmplErr == nil {
+			preflightTmpl, preflightTmplErr = preflightTmpl.ParseFS(sharedPromptTemplates, "shared_templates/*.tmpl")
+		}
 	})
 	return preflightTmpl, preflightTmplErr
 }
@@ -535,6 +586,12 @@ func renderPreflightPrompt(ct checkType, pctx *preflightContext) (llm.Request, e
 	}
 	if err := tmpl.ExecuteTemplate(&userB, base+"_user", pctx); err != nil {
 		return llm.Request{}, fmt.Errorf("executing template %s_user: %w", base, err)
+	}
+	if pctx.KindFit != nil {
+		userB.WriteString("\n\n")
+		if err := tmpl.ExecuteTemplate(&userB, "kind_fit", pctx.KindFit); err != nil {
+			return llm.Request{}, fmt.Errorf("executing template kind_fit: %w", err)
+		}
 	}
 
 	return llm.Request{

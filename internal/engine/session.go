@@ -44,9 +44,10 @@ const (
 	EventAbandoned       EventType = "abandoned"
 	// EventRead records what a read surface served to the session: the tool,
 	// the entry IDs, and the depth — metadata only, never payloads. Reads stay
-	// free and ungated; tracking is logging, not gating (d-tac-dbk). No
-	// instance — the read set is session-level, so evidence inspected by a
-	// dispatching parent counts for its seeded children.
+	// free and ungated; tracking is logging, not gating (d-tac-dbk). The read
+	// set is session-level, so evidence inspected by a dispatching parent
+	// counts for its seeded children. A grounding read alone names an
+	// instance: the capture its payload credits.
 	EventRead EventType = "read"
 	// EventParked records that a running move was deliberately parked back to
 	// the session junction — state kept, resumable through next. Forensic
@@ -68,6 +69,37 @@ const (
 	// every piece in full.
 	EventReoriented EventType = "reoriented"
 )
+
+// procedureRevision rides the started event of every move. This build ships
+// the base procedures revised under their earlier IDs, the capture among
+// them, so a non-shell move whose started event carries a lower revision was
+// begun under a procedure this build cannot continue: it offers only abandon
+// (ForeignMoveGoal). Raise it with the next such revision.
+const procedureRevision = 2
+
+// The serve of a move an earlier build started, and the refusal of every
+// other call on it.
+const (
+	ForeignMoveGoal         = "abandon this move: an earlier sdd build started it"
+	foreignMoveInstructions = "An earlier sdd build started this move under a procedure of the same name, " +
+		"which this build cannot continue: abandon is its only choice. Start the move anew if it is still wanted."
+)
+
+func foreignMoveRefusal(inst *Instance) error {
+	return fmt.Errorf("%s %s was started by an earlier sdd build, which this build cannot continue: abandon it, then start it anew", inst.Spec.Canonical, inst.ID)
+}
+
+// startedRevision reads the procedure revision a started event carries, 0
+// for none.
+func startedRevision(data map[string]any) int {
+	switch rev := data["rev"].(type) {
+	case int:
+		return rev
+	case float64:
+		return int(rev)
+	}
+	return 0
+}
 
 // ReadDepth classifies how deeply an entry was served: full means the body
 // was served (a show primary, an injected chain's primary, or a same-session
@@ -271,6 +303,9 @@ type Session struct {
 	intentStore *Store
 	intentDone  bool
 	cancelled   *MutationCancellation
+	// progressing counts the transitions in flight that passed
+	// checkProgression, which Readmit checks again after a fold.
+	progressing int
 }
 
 // SessionOption configures a session.
@@ -384,19 +419,122 @@ func (s *Session) SetLabel(label string) {
 // — re-reads are part of the forensic record — and folds into the session's
 // read set, where full depth never downgrades. Empty calls append nothing.
 func (s *Session) LogRead(tool string, full, summary []string) {
-	full = s.foldReads(full, ReadFull)
-	summary = s.foldReads(summary, ReadSummary)
-	if len(full) == 0 && len(summary) == 0 {
-		return
+	// A read naming no instance cannot fail.
+	_ = s.Record(Read{Tool: tool, Full: full, Summary: summary})
+}
+
+// Read is what one read surface served: the tool, the entry IDs at full and
+// summary depth, and, for a grounding read, the running instance it credits
+// with the reads as run.
+type Read struct {
+	Tool    string
+	Full    []string
+	Summary []string
+	// Instance names the running instance the grounding payload credits;
+	// empty records a session-level read that credits no instance.
+	Instance  string
+	Grounding model.ReadPayload
+}
+
+// Record logs a read: the IDs fold into the session's read set as LogRead
+// does, and a grounding payload folds into the named instance's reading. Only
+// a running instance takes credit; a read made outside it credits nothing. A
+// read with nothing to record appends nothing.
+func (s *Session) Record(read Read) error {
+	var inst *Instance
+	if read.Instance != "" {
+		if err := s.checkSink(); err != nil {
+			return err
+		}
+		var ok bool
+		inst, ok = s.instances[read.Instance]
+		if !ok {
+			return fmt.Errorf("instance %q not found in session", read.Instance)
+		}
+		if inst.Status != StatusRunning {
+			return fmt.Errorf("instance %s has ended (%s): a read credits only a running move", read.Instance, inst.Outcome)
+		}
+	} else if !read.Grounding.Empty() {
+		return fmt.Errorf("a grounding read must name the instance it credits")
 	}
-	data := map[string]any{"tool": tool}
+	full := s.foldReads(read.Full, ReadFull)
+	summary := s.foldReads(read.Summary, ReadSummary)
+	if len(full) == 0 && len(summary) == 0 && read.Grounding.Empty() {
+		return nil
+	}
+	data := map[string]any{"tool": read.Tool}
 	if len(full) > 0 {
 		data["full"] = full
 	}
 	if len(summary) > 0 {
 		data["summary"] = summary
 	}
+	if inst != nil && !read.Grounding.Empty() {
+		encoded, err := encodeReadPayload(read.Grounding)
+		if err != nil {
+			return err
+		}
+		data["grounding"] = encoded
+		inst.reading.Fold(read.Grounding)
+		writes, err := s.seedReading(inst)
+		if err != nil {
+			return err
+		}
+		if len(writes) > 0 {
+			data["writes"] = writes
+		}
+		s.appendEvent(inst.ID, EventRead, data)
+		return s.checkSink()
+	}
 	s.appendEvent("", EventRead, data)
+	return s.checkSink()
+}
+
+// seedReading writes the instance's reading into every state field declared
+// with SeedReading and returns the writes for the read event, so replay
+// restores them without re-rendering.
+func (s *Session) seedReading(inst *Instance) (map[string]any, error) {
+	writes := map[string]any{}
+	for _, name := range slices.Sorted(maps.Keys(inst.Spec.State)) {
+		if inst.Spec.State[name].Seed != SeedReading {
+			continue
+		}
+		current, _ := inst.Store.Get(name)
+		text, _ := current.(string)
+		seeded := model.WithReadingSeed(text, &inst.reading)
+		err := inst.Store.WriteEngine(name, seeded)
+		if err != nil {
+			return nil, err
+		}
+		writes[name] = seeded
+	}
+	return writes, nil
+}
+
+// encodeReadPayload renders a payload in the JSON-document form a replayed
+// log carries, so live and replayed events hold the same shape.
+func encodeReadPayload(p model.ReadPayload) (map[string]any, error) {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return nil, fmt.Errorf("encoding the grounding read: %w", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, fmt.Errorf("encoding the grounding read: %w", err)
+	}
+	return doc, nil
+}
+
+func decodeReadPayload(v any) (model.ReadPayload, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return model.ReadPayload{}, err
+	}
+	var p model.ReadPayload
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return model.ReadPayload{}, fmt.Errorf("decoding the grounding read: %w", err)
+	}
+	return p, nil
 }
 
 // foldReads folds IDs into the read set at depth (full wins over summary)
@@ -438,12 +576,16 @@ func (s *Session) Park(instanceID, note string) error {
 	if err := s.checkProgression(); err != nil {
 		return err
 	}
+	defer s.endProgression()
 	inst, ok := s.instances[instanceID]
 	if !ok {
 		return fmt.Errorf("instance %q not found in session", instanceID)
 	}
 	if inst.Status != StatusRunning {
 		return fmt.Errorf("instance %s has ended (%s) — only running moves park", instanceID, inst.Outcome)
+	}
+	if inst.foreign {
+		return foreignMoveRefusal(inst)
 	}
 	data := map[string]any{"step": inst.Step}
 	if note != "" {
@@ -497,6 +639,7 @@ func (s *Session) Start(spec *Spec, params map[string]any, parent string) (*Serv
 	if err := s.checkProgression(); err != nil {
 		return nil, err
 	}
+	defer s.endProgression()
 	if len(spec.Steps) == 0 {
 		return nil, fmt.Errorf("procedure %s: no steps", spec.Canonical)
 	}
@@ -530,6 +673,7 @@ func (s *Session) Start(spec *Spec, params map[string]any, parent string) (*Serv
 		"procedure": spec.Canonical,
 		"entry":     spec.EntryID,
 		"step":      inst.Step,
+		"rev":       procedureRevision,
 	}
 	// Shell-ness rides the log so descriptors stay self-derived (no spec
 	// resolution when listing); absent means move, which covers old logs.
@@ -637,12 +781,16 @@ func (s *Session) Report(instanceID string, fields map[string]any) (*Serve, erro
 	if err := s.checkProgression(); err != nil {
 		return nil, err
 	}
+	defer s.endProgression()
 	inst, ok := s.instances[instanceID]
 	if !ok {
 		return nil, fmt.Errorf("instance %q not found in session", instanceID)
 	}
 	if inst.Status != StatusRunning {
 		return nil, fmt.Errorf("instance %s has ended (%s)", instanceID, inst.Outcome)
+	}
+	if inst.foreign {
+		return nil, foreignMoveRefusal(inst)
 	}
 	if len(fields) == 0 {
 		return nil, fmt.Errorf("empty report — send state fields or a chooser answer")
@@ -675,6 +823,30 @@ func (s *Session) Report(instanceID string, fields map[string]any) (*Serve, erro
 	return s.serve(inst)
 }
 
+// Poll cascades the instance from where it stands without writing anything,
+// then serves it: a gate the dialogue mode or the config opened since passes,
+// any other step serves again.
+func (s *Session) Poll(instanceID string) (*Serve, error) {
+	if err := s.checkProgression(); err != nil {
+		return nil, err
+	}
+	defer s.endProgression()
+	inst, ok := s.instances[instanceID]
+	if !ok {
+		return nil, fmt.Errorf("no instance %q", instanceID)
+	}
+	if inst.Status != StatusRunning {
+		return nil, fmt.Errorf("instance %s has ended (%s)", instanceID, inst.Outcome)
+	}
+	if inst.foreign {
+		return nil, foreignMoveRefusal(inst)
+	}
+	if err := s.cascade(inst); err != nil {
+		return nil, err
+	}
+	return s.serve(inst)
+}
+
 // Answer resolves the pending chooser at the instance's current step: the
 // named chooser must be the current step (no early, late, or double
 // answers), the choice must be one of its options, and any carried fields
@@ -698,12 +870,16 @@ func (s *Session) AnswerWith(instanceID, chooser, choice string, fields map[stri
 	if err := s.checkProgression(); err != nil {
 		return nil, err
 	}
+	defer s.endProgression()
 	inst, ok := s.instances[instanceID]
 	if !ok {
 		return nil, fmt.Errorf("instance %q not found in session", instanceID)
 	}
 	if inst.Status != StatusRunning {
 		return nil, fmt.Errorf("instance %s has ended (%s)", instanceID, inst.Outcome)
+	}
+	if inst.foreign {
+		return nil, foreignMoveRefusal(inst)
 	}
 	step := inst.currentStep()
 	if step == nil {
@@ -862,6 +1038,7 @@ func (s *Session) Abandon(instanceID, reason string) error {
 	if err := s.checkProgression(); err != nil {
 		return err
 	}
+	defer s.endProgression()
 	inst, ok := s.instances[instanceID]
 	if !ok {
 		return fmt.Errorf("instance %q not found in session", instanceID)
@@ -895,19 +1072,44 @@ type SpecResolver func(canonical string) (*Spec, error)
 // it on.
 func (e *Engine) ReplaySession(id, participant string, events []Event, resolve SpecResolver, sink EventSink, opts ...SessionOption) (*Session, error) {
 	s := e.NewSession(id, participant, nil, opts...)
+	err := s.fold(events, resolve)
+	if err != nil {
+		return nil, err
+	}
+	s.sink = sink
+	return s, nil
+}
+
+// Fold applies events another writer logged past the position the session
+// holds, as replay applies them, so a long-lived holder continues on the log
+// as it now stands. pending, when not nil, is the event being appended:
+// already applied in memory, it takes the sequence after the folded events.
+func (s *Session) Fold(events []Event, resolve SpecResolver, pending *Event) error {
+	err := s.fold(events, resolve)
+	if err != nil {
+		return err
+	}
+	if pending != nil {
+		s.seq++
+		pending.Seq = s.seq
+	}
+	return nil
+}
+
+func (s *Session) fold(events []Event, resolve SpecResolver) error {
 	for _, ev := range events {
 		if ev.V != LogVersion {
-			return nil, fmt.Errorf("session log event seq %d has version %d, this sdd speaks version %d — sessions do not survive an sdd upgrade mid-flight", ev.Seq, ev.V, LogVersion)
+			return fmt.Errorf("session log event seq %d has version %d, this sdd speaks version %d — sessions do not survive an sdd upgrade mid-flight", ev.Seq, ev.V, LogVersion)
 		}
 		if ev.Seq > s.seq {
 			s.seq = ev.Seq
 		}
-		if err := s.applyEvent(ev, resolve); err != nil {
-			return nil, fmt.Errorf("replaying seq %d (%s): %w", ev.Seq, ev.Event, err)
+		err := s.applyEvent(ev, resolve)
+		if err != nil {
+			return fmt.Errorf("replaying seq %d (%s): %w", ev.Seq, ev.Event, err)
 		}
 	}
-	s.sink = sink
-	return s, nil
+	return nil
 }
 
 func (s *Session) applyEvent(ev Event, resolve SpecResolver) error {
@@ -943,12 +1145,13 @@ func (s *Session) applyEvent(ev Event, resolve SpecResolver) error {
 			return fmt.Errorf("procedure %s has no step %q", canonical, step)
 		}
 		inst := &Instance{
-			ID:     ev.Instance,
-			Spec:   spec,
-			Store:  NewStore(spec),
-			Step:   step,
-			Status: StatusRunning,
-			Parent: parent,
+			ID:      ev.Instance,
+			Spec:    spec,
+			Store:   NewStore(spec),
+			Step:    step,
+			Status:  StatusRunning,
+			Parent:  parent,
+			foreign: startedRevision(ev.Data) < procedureRevision && spec.Class != model.ProcedureClassShell,
 		}
 		if params, ok := ev.Data["params"].(map[string]any); ok {
 			if err := inst.Store.SetStart(declaredInputs(spec, params)); err != nil {
@@ -1106,6 +1309,24 @@ func (s *Session) applyEvent(ev Event, resolve SpecResolver) error {
 							s.reads[id] = key.depth
 						}
 					}
+				}
+			}
+		}
+		if grounding, ok := ev.Data["grounding"]; ok && ev.Instance != "" {
+			inst, err := s.replayInstance(ev)
+			if err != nil {
+				return err
+			}
+			payload, err := decodeReadPayload(grounding)
+			if err != nil {
+				return err
+			}
+			inst.reading.Fold(payload)
+			writes, _ := ev.Data["writes"].(map[string]any)
+			for name, v := range writes {
+				err := inst.Store.importValue(name, ExportedValue{Value: v, Provenance: ProvenanceEngine})
+				if err != nil {
+					return err
 				}
 			}
 		}

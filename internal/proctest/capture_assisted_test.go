@@ -108,7 +108,10 @@ func TestAssisted_ThePlaybackShowsTheDraftedReason(t *testing.T) {
 	second := assistedDirective()
 	second["body"] = strings.Replace(authorshipBody, ".", ", in every suite.", 1)
 	sealedCapture(t, session, second)
-	serve = session.Position(t, first)
+	serve, err := session.WF.Advance(t.Context(), session.World.Identity, sdd.WorkflowAdvanceRequest{Instance: first})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, absent := range []string{"Other: you write", "One reason for all", "A reason per entry", "reasonWords"} {
 		if strings.Contains(serve.Instructions, absent) {
 			t.Errorf("a playback of several drafts should ask no reason question, found %q in:\n%s", absent, serve.Instructions)
@@ -198,6 +201,7 @@ func TestAssisted_AnUnansweredDraftParksAtTheGate(t *testing.T) {
 	t.Run("listed", func(t *testing.T) {
 		world, session := authorshipWorld(t, proctest.WithAssistedDialogue())
 		sealedCapture(t, session, captureDraft())
+		world.Restart(t)
 		sessions, err := world.App.ListWorkflowSessions(t.Context(), world.Identity, "proctest")
 		if err != nil {
 			t.Fatal(err)

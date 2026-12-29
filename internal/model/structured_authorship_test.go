@@ -17,6 +17,8 @@ func TestStructuredEntryCarriesAuthorshipAndProvenance(t *testing.T) {
 	)
 	agent := agentEntry(origin)
 	agent.Reason = "The tests need it."
+	agent.Grounding = "skipped"
+	agent.Verification = "skipped"
 	agent.ApprovedBy, agent.ReasonBy, agent.IntentBy = "alice", "bob", "carol"
 	agent.Approves = []string{builtOn}
 	agent.RunBy = "capture"
@@ -28,9 +30,9 @@ func TestStructuredEntryCarriesAuthorshipAndProvenance(t *testing.T) {
 		Approves:  []string{builtOn},
 		DecidedBy: "agent", RunBy: "capture", Reason: "The tests need it.",
 		ApprovedBy: "alice", ReasonBy: "bob", IntentBy: "carol",
-		Brief: model.EntryBrief(agent),
+		Grounding: "skipped", Verification: "skipped", Brief: model.EntryBrief(agent),
 	}
-	fields := []string{"Approves", "DecidedBy", "RunBy", "Reason", "ApprovedBy", "ReasonBy", "IntentBy", "Brief"}
+	fields := []string{"Approves", "DecidedBy", "RunBy", "Reason", "ApprovedBy", "ReasonBy", "IntentBy", "Grounding", "Verification", "Brief"}
 	for _, field := range fields {
 		gotValue := reflect.ValueOf(got).FieldByName(field).Interface()
 		wantValue := reflect.ValueOf(want).FieldByName(field).Interface()

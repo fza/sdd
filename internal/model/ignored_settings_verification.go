@@ -1,12 +1,14 @@
 package model
 
-// dialogue.mode is a person's own: the committed config may not set it.
+// dialogue.mode is a person's own; verify values outside their closed sets
+// are read past in any layer.
 func init() {
 	ignoredSettingRules = append(ignoredSettingRules, func(layer BaseConfig, source ConfigValueSource) []IgnoredSetting {
+		var ignored []IgnoredSetting
 		if reason := ignoredDialogueMode(layer.Dialogue.Mode, source == ConfigSourceProject); reason != "" {
-			return []IgnoredSetting{{Key: "dialogue.mode", Reason: reason}}
+			ignored = append(ignored, IgnoredSetting{Key: "dialogue.mode", Reason: reason})
 		}
-		return nil
+		return append(ignored, ignoredVerifyValues(layer.Verify)...)
 	})
 	committedStrips = append(committedStrips, func(cfg *PerRepoConfig) bool {
 		if cfg.Dialogue.Mode == "" {

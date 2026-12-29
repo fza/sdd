@@ -74,7 +74,15 @@ type Instance struct {
 	// retiredStep is the logged position when the log placed the instance on
 	// a step its procedure no longer has (see ReplaySession).
 	retiredStep string
+	// reading folds the grounding reads credited to this instance; replay
+	// restores it from the read events.
+	reading model.Reading
+	// foreign marks a move an earlier build started (procedureRevision).
+	foreign bool
 }
+
+// Reading returns the instance's credited grounding reads.
+func (i *Instance) Reading() *model.Reading { return &i.reading }
 
 // loggedStep is the instance's position as its log records it.
 func (i *Instance) loggedStep() string {
@@ -243,7 +251,7 @@ func (s *Session) funcContext(inst *Instance) (*Context, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolving current graph: %w", err)
 	}
-	ctx := &Context{Instance: inst.ID, Store: inst.Store, Graph: graph, Step: inst.Step, Reads: s.reads}
+	ctx := &Context{Instance: inst.ID, Store: inst.Store, Graph: graph, Step: inst.Step, Reads: s.reads, Reading: &inst.reading}
 	if s.DialogueMode == model.DialogueAssisted {
 		ctx.sealed = inst.sealed
 	}
@@ -389,7 +397,7 @@ func (s *Session) runCommand(inst *Instance, name, to string) error {
 	if !ok {
 		return fmt.Errorf("instance %s: %q is not a registered command", inst.ID, name)
 	}
-	ctx := &Context{Instance: inst.ID, Store: inst.Store, Step: inst.Step, Reads: s.reads, agentAnswers: s.DialogueMode.AgentAnswers()}
+	ctx := &Context{Instance: inst.ID, Store: inst.Store, Step: inst.Step, Reads: s.reads, Reading: &inst.reading, agentAnswers: s.DialogueMode.AgentAnswers()}
 	if step := inst.currentStep(); step != nil {
 		ctx.approval = s.approvalGateAt(inst, step)
 	}
@@ -554,6 +562,13 @@ func (s *Session) serveWith(inst *Instance, fullDraft bool) (*Serve, error) {
 			sv.Instructions = CancellationNotice(cancellation)
 			sv.Lanes = []ServeLane{{Name: "cancellation", Text: sv.Instructions}}
 		}
+		return sv, nil
+	}
+	if inst.foreign {
+		sv.Step = inst.loggedStep()
+		sv.Goal = ForeignMoveGoal
+		sv.Instructions = foreignMoveInstructions
+		sv.Sizes = []PartSize{{Part: "foreign", Bytes: len(sv.Instructions)}}
 		return sv, nil
 	}
 
@@ -745,7 +760,8 @@ func (s *Session) missingFields(inst *Instance, step *Step) []string {
 }
 
 // transitionDiagnostics evaluates the step's transition guards and returns
-// the predicates that are false across them — why no transition fired.
+// the clauses that block them — why no transition fired. A transition ruled
+// out by a selector is off the step's path and blocks on no clause.
 func (s *Session) transitionDiagnostics(inst *Instance, step *Step) []FailedPredicate {
 	seen := make(map[string]bool)
 	var failing []FailedPredicate
@@ -791,8 +807,13 @@ func (s *Session) renderUnit(inst *Instance, step *Step) ([]ServeLane, []PartSiz
 	// applies only here, on the unit context — inject args render against the
 	// raw store (renderInjectArgs), and the draft lane carries its own bound.
 	storeCap := serveview.Default().Cap(serveview.PartStoreValue)
+	injected := make(map[string]bool, len(step.Inject))
+	for _, inj := range step.Inject {
+		injected[inj.EffectiveID()] = true
+	}
 	for _, name := range slices.Sorted(maps.Keys(tmplCtx)) {
-		if !inst.Store.Has(name) {
+		// An inject under a store value's name replaces it with its own bound.
+		if !inst.Store.Has(name) || injected[name] {
 			continue
 		}
 		bounded, cut := serveview.BoundValue(tmplCtx[name], storeCap)

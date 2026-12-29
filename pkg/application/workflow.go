@@ -594,15 +594,28 @@ func (w *WorkflowSession) Start(ctx context.Context, identity RequestIdentity, r
 	if parent == "" {
 		parent = w.shell
 	}
-	// The target is settled before the instance exists, so a project the
-	// session may not work in refuses the start rather than leaving an
-	// instance behind that derives the wrong one.
 	if err := w.refuseNamelessCapture(spec, request.ClientName); err != nil {
 		return nil, err
 	}
+	// The target is settled before the instance exists, so a project the
+	// session may not work in refuses the start rather than leaving an
+	// instance behind that derives the wrong one.
 	project, err := w.startProjectFor(request.Project)
 	if err != nil {
 		return nil, err
+	}
+	// A move that publishes an entry into another project, named or derived
+	// from its parent, is refused at its start when it may not write there,
+	// not after the dialogue it costs.
+	target := project
+	if derived := w.instanceProject(parent); target == "" && derived != w.project {
+		target = derived
+	}
+	if target != "" && publishesEntry(spec) {
+		err = w.authorizeTarget(target, AccessWrite)
+		if err != nil {
+			return nil, err
+		}
 	}
 	w.startProject, w.startClient = project, &request.ClientName
 	serve, err := w.session.Start(spec, request.Params, parent)
@@ -623,8 +636,8 @@ func (w *WorkflowSession) Advance(ctx context.Context, identity RequestIdentity,
 			inputs++
 		}
 	}
-	if request.Instance == "" || inputs != 1 {
-		return nil, fmt.Errorf("instance and exactly one of report, retry_ref or cancel_ref are required")
+	if request.Instance == "" || inputs > 1 {
+		return nil, fmt.Errorf("instance and at most one of report, retry_ref or cancel_ref are required; none takes the move on from where it stands")
 	}
 	if request.Report != nil && len(request.Report) == 0 {
 		return nil, fmt.Errorf("report must not be empty")
@@ -639,12 +652,15 @@ func (w *WorkflowSession) Advance(ctx context.Context, identity RequestIdentity,
 	}
 	var (
 		serve   *engine.Serve
-		settled string
 		err     error
+		landed  string
+		settled string
 	)
 	chooser, hasChooser := request.Report["chooser"].(string)
 	choice, hasChoice := request.Report["choice"].(string)
-	if request.CancelRef != 0 {
+	if inputs == 0 {
+		serve, err = w.session.Poll(request.Instance)
+	} else if request.CancelRef != 0 {
 		serve, err = w.session.Cancel(request.Instance, request.CancelRef)
 	} else if request.RetryRef != 0 {
 		serve, err = w.session.Retry(request.Instance, request.RetryRef)
@@ -675,6 +691,10 @@ func (w *WorkflowSession) Advance(ctx context.Context, identity RequestIdentity,
 			settled, err = w.answerBatch(chooser, words, batch)
 		}
 	} else {
+		landed, err = w.listLanded(ctx, identity, request.Instance, request.Report)
+		if err != nil {
+			return nil, err
+		}
 		serve, err = w.session.Report(request.Instance, request.Report)
 	}
 	if err != nil {
@@ -692,6 +712,9 @@ func (w *WorkflowSession) Advance(ctx context.Context, identity RequestIdentity,
 	}
 	if settled != "" {
 		result.Instructions = strings.TrimSpace(result.Instructions + "\n\n" + settled)
+	}
+	if landed != "" {
+		result.Instructions = strings.TrimSpace(result.Instructions + "\n\n" + landed)
 	}
 	if serve.Status != engine.StatusRunning {
 		// The shell ending is the dialogue ending: its serve carries the way on
@@ -941,7 +964,7 @@ func (w *WorkflowSession) BindBranch(ctx context.Context, identity RequestIdenti
 	if !errors.As(err, &appErr) || appErr.Code != ErrorSessionConflict {
 		return err
 	}
-	if err := w.resyncBindingVersion(); err != nil {
+	if err := w.catchUp(nil); err != nil {
 		return err
 	}
 	err = w.bindBranchOnce(branch, clear)
@@ -1294,6 +1317,21 @@ func (a *Application) AbandonWorkflowSession(ctx context.Context, identity Reque
 	if request.SessionID == "" {
 		return WorkflowAbandonResult{}, fmt.Errorf("sdd: session ID is required")
 	}
+	result, err := a.abandonOnce(ctx, identity, request, reason)
+	if isSessionConflict(err) {
+		result, err = a.abandonOnce(ctx, identity, request, reason)
+		if isSessionConflict(err) {
+			return WorkflowAbandonResult{}, fmt.Errorf("%w; %s", err, reorientSuffix)
+		}
+	}
+	return result, err
+}
+
+// abandonOnce replays the stored log, abandons its running instances and
+// records the end in one append. Another attach appending since the load
+// fails that append as a session conflict, which AbandonWorkflowSession
+// retries once on a fresh load (20260914-113737-d-cpt-qst bounds the retry).
+func (a *Application) abandonOnce(ctx context.Context, identity RequestIdentity, request WorkflowResumeRequest, reason string) (WorkflowAbandonResult, error) {
 	_, runtime, stored, err := a.resolveSession(ctx, identity, request.SessionID)
 	if err != nil {
 		return WorkflowAbandonResult{}, err
@@ -1530,7 +1568,8 @@ func (w *WorkflowSession) publicServe(serve *engine.Serve) (*WorkflowServe, erro
 		}
 		result.PendingChooser = chooser
 	}
-	if inst, ok := w.session.Instance(serve.Instance); ok && inst.Spec.Class == model.ProcedureClassTask {
+	inst, ok := w.session.Instance(serve.Instance)
+	if ok && inst.Spec.Class == model.ProcedureClassTask {
 		result.Execution = ExecutionForkPreferred
 	}
 	return result, nil
@@ -1563,8 +1602,23 @@ func (g *workflowGraphs) CurrentFor(store *engine.Store) (*model.Graph, error) {
 	return view.snapshot.graph, nil
 }
 
+// currentForInstance resolves the graph of instance's target from store; a
+// command passes its instance, because its candidate store is a clone
+// projectFor cannot place.
+func (g *workflowGraphs) currentForInstance(instance string, store *engine.Store) (*model.Graph, error) {
+	view, err := g.projectView(g.workflow.instanceProject(instance), store)
+	if err != nil {
+		return nil, err
+	}
+	return view.snapshot.graph, nil
+}
+
 func (g *workflowGraphs) viewFor(store *engine.Store) (*materializedGraphView, error) {
-	target, source := g.workflow.effectiveTargetSource(g.workflow.projectFor(store), store)
+	return g.projectView(g.workflow.projectFor(store), store)
+}
+
+func (g *workflowGraphs) projectView(project ProjectID, store *engine.Store) (*materializedGraphView, error) {
+	target, source := g.workflow.effectiveTargetSource(project, store)
 	view, err := g.targetView(target, source == targetSourceBinding)
 	if err != nil && source != "" && source != targetSourceBinding {
 		// The acquisition boundary speaks of a mutation target; a graph read
@@ -1646,36 +1700,23 @@ func (s *workflowSink) Append(event engine.Event) (uint64, error) {
 	if event.Event == engine.EventServed {
 		return 0, nil
 	}
-	payload, err := json.Marshal(event)
-	if err != nil {
-		return 0, err
-	}
-	events := []StoredEvent{{CodecVersion: SessionCodecVersion, Code: WorkflowEventCode, Payload: payload}}
-	// The started instance's target and client land in the same append as its
-	// start, so no instance ever exists without them.
 	w := s.workflow
-	position := w.binding.Version + 1
+	// The started instance's target lands in the same append as its start, so
+	// no instance ever exists without the project it was started in.
 	var project ProjectID
 	var client *string
 	if event.Event == engine.EventStarted {
 		project, client = w.startProject, w.startClient
 		w.startProject, w.startClient = "", nil
 	}
-	if project != "" {
-		record, err := instanceProjectRecord(event.Instance, project)
-		if err != nil {
-			return 0, err
-		}
-		events = append(events, record)
-	}
-	if client != nil {
-		record, err := instanceClientRecord(event.Instance, *client)
-		if err != nil {
-			return 0, err
-		}
-		events = append(events, record)
-	}
-	if err := w.appendStoredEvents(events); err != nil {
+	var events []StoredEvent
+	// A catch-up moves the event's sequence, so each try encodes it anew.
+	err := w.appendCaughtUp(&event, func() ([]StoredEvent, error) {
+		var err error
+		events, err = sinkEvents(event, project, client)
+		return events, err
+	})
+	if err != nil {
 		return 0, err
 	}
 	if project != "" {
@@ -1684,7 +1725,35 @@ func (s *workflowSink) Append(event engine.Event) (uint64, error) {
 	if client != nil {
 		w.instanceClients[event.Instance] = *client
 	}
-	return position, nil
+	return w.binding.Version - uint64(len(events)) + 1, nil
+}
+
+func sinkEvents(event engine.Event, project ProjectID, client *string) ([]StoredEvent, error) {
+	payload, err := json.Marshal(event)
+	if err != nil {
+		return nil, err
+	}
+	events := []StoredEvent{{CodecVersion: SessionCodecVersion, Code: WorkflowEventCode, Payload: payload}}
+	if project != "" {
+		record, err := instanceProjectRecord(event.Instance, project)
+		if err != nil {
+			return nil, err
+		}
+		events = append(events, record)
+	}
+	if client != nil {
+		record, err := instanceClientRecord(event.Instance, *client)
+		if err != nil {
+			return nil, err
+		}
+		events = append(events, record)
+	}
+	return events, nil
+}
+
+func isSessionConflict(err error) bool {
+	var appErr *ApplicationError
+	return errors.As(err, &appErr) && appErr.Code == ErrorSessionConflict
 }
 
 // appendStoredEvent appends one of the session's own events with the activity
@@ -1693,30 +1762,108 @@ func (w *WorkflowSession) appendStoredEvent(code string, payload json.RawMessage
 	return w.appendStoredEvents([]StoredEvent{{CodecVersion: SessionCodecVersion, Code: code, Payload: payload}})
 }
 
-// appendStoredEvents refuses events computed before another writer changed the session.
+// appendStoredEvents appends events no engine state depends on, catching up
+// when another attach of the session wrote meanwhile (appendCaughtUp).
 func (w *WorkflowSession) appendStoredEvents(events []StoredEvent) error {
-	err := w.appendStoredEventsOnce(events)
-	var appErr *ApplicationError
-	if errors.As(err, &appErr) && appErr.Code == ErrorSessionConflict {
+	return w.appendCaughtUp(nil, func() ([]StoredEvent, error) { return events, nil })
+}
+
+// sessionCatchUps bounds how often one append catches up with the other
+// writers of its session before it surfaces the conflict. A catch-up folds
+// all that landed before it, so the next one is owed only to yet another
+// append landing between that fold and the retry: eight in a row is past
+// what the parallel calls of one client stack up, and the bound keeps a
+// writer that never stops from holding a call forever.
+const sessionCatchUps = 8
+
+// appendCaughtUp appends what encode returns and, each time another writer
+// of the session got ahead, catches up (catchUp) and tries again, at most
+// sessionCatchUps times. pending is the engine event the append carries, nil
+// for none: a catch-up that finds its instance changed ends the tries as the
+// conflict it is.
+func (w *WorkflowSession) appendCaughtUp(pending *engine.Event, encode func() ([]StoredEvent, error)) error {
+	events, err := encode()
+	if err != nil {
+		return err
+	}
+	err = w.appendStoredEventsOnce(events)
+	for range sessionCatchUps {
+		if !isSessionConflict(err) {
+			return err
+		}
+		err = w.catchUp(pending)
+		if err != nil {
+			break
+		}
+		events, err = encode()
+		if err != nil {
+			return err
+		}
+		err = w.appendStoredEventsOnce(events)
+	}
+	if isSessionConflict(err) {
 		return fmt.Errorf("%w; %s", err, reorientSuffix)
 	}
 	return err
 }
 
-// resyncBindingVersion reloads the session and advances the observed version to
-// the store's so a retried append passes the version CAS; an ended session
-// surfaces typed instead of being written on.
-func (w *WorkflowSession) resyncBindingVersion() error {
+// catchUp folds the events another attach of the session (another serve)
+// logged past the version this holder saw, the way replay folds them, and
+// moves the holder to the stored version. pending is the engine event being
+// appended, already applied in memory: when a folded event names its
+// instance, the holder computed that instance on a state the other attach
+// changed, and catchUp refuses as the conflict it is. A transition an
+// operation the folded events opened would have refused is refused alike
+// (Readmit). An ended session surfaces typed.
+func (w *WorkflowSession) catchUp(pending *engine.Event) error {
 	_, _, stored, err := w.app.resolveSession(w.ctx, w.identity, w.ID())
 	if err != nil {
 		return err
 	}
-	if err := verifyOwnership(stored, w.binding); err != nil {
+	err = verifyOwnership(stored, w.binding)
+	if err != nil {
 		return err
+	}
+	var newer []StoredEvent
+	for _, event := range stored.Events {
+		if event.Sequence > w.binding.Version {
+			newer = append(newer, event)
+		}
+	}
+	if len(newer) == 0 {
+		return &ApplicationError{Code: ErrorSessionConflict, Message: "session version changed"}
+	}
+	events, err := decodeWorkflowEvents(newer)
+	if err != nil {
+		return err
+	}
+	if pending != nil && pending.Instance != "" {
+		for _, event := range events {
+			if event.Instance == pending.Instance {
+				return &ApplicationError{Code: ErrorSessionConflict, Message: fmt.Sprintf("instance %s changed in another attach of the session", pending.Instance)}
+			}
+		}
+	}
+	err = w.restoreStagedBlobs(newer)
+	if err != nil {
+		return err
+	}
+	err = w.restoreInstanceProjects(newer)
+	if err != nil {
+		return err
+	}
+	err = w.restoreInstanceClients(newer)
+	if err != nil {
+		return err
+	}
+	resolve := func(canonical string) (*engine.Spec, error) { return w.loadProcedure(canonical) }
+	err = w.session.Fold(events, resolve, pending)
+	if err != nil {
+		return fmt.Errorf("folding session %s: %w", w.ID(), err)
 	}
 	w.binding.Version = stored.Version
 	w.setBranch(stored.Metadata.Branch)
-	return nil
+	return codedRefusal(w.session.Readmit(events))
 }
 
 func (w *WorkflowSession) appendStoredEventsOnce(events []StoredEvent) error {

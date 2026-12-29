@@ -43,6 +43,15 @@ type ProjectRuntimeOptions struct {
 	// connected repo. The base runtime leaves it false — its store includes
 	// embedded entries. The rule is applied identically at index and read time.
 	ExcludeEmbeddedFromIndex bool
+	// Grounding is the project's grounding policy; the zero value leaves
+	// grounding off.
+	Grounding GroundingPolicy
+	// Verifier is the project's draft verifier policy; the zero value leaves
+	// it off.
+	Verifier VerifierPolicy
+	// ContextTokens is llm.context_tokens, the model window a prose verifier
+	// call is sized from; 0 keeps the fixed default budget.
+	ContextTokens int
 }
 
 func NewProjectRuntime(options ProjectRuntimeOptions) (*ProjectRuntime, error) {

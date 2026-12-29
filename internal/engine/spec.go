@@ -73,7 +73,19 @@ type VarDecl struct {
 	// patch field itself is never stored (20260826-120330-d-tac-8f8). Requires
 	// an optional list<search-replace> declaration; validated at load.
 	PatchOf string
+	// ConfirmExempt keeps the field out of the playback confirmation's state
+	// snapshot: a report of it after the confirm leaves the confirmation
+	// current. For answers that are not entry content, such as a capture's
+	// verdicts.
+	ConfirmExempt bool
+	// Seed names what the engine writes into the field: SeedReading renders
+	// the instance's credited reading into it on every grounding read, keeping
+	// the text around the seed. State text fields only.
+	Seed string
 }
+
+// SeedReading is the Seed value of a field the instance's reading seeds.
+const SeedReading = "reading"
 
 // ChooserKind classifies who advances a step: the engine (gate,
 // auto-advance on guards), the agent (advisory pick, logged with evidence),
@@ -352,8 +364,21 @@ func ParseSpec(entry *model.Entry) (*Spec, error) {
 		}
 		spec.State[name] = decl
 	}
+	for _, name := range slices.Sorted(maps.Keys(stored.Params)) {
+		d := stored.Params[name]
+		if d.ConfirmExempt || d.Seed != "" {
+			addProblem("params.%s: confirmExempt and seed apply to state fields only", name)
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(spec.State)) {
 		decl := spec.State[name]
+		switch {
+		case decl.Seed == "":
+		case decl.Seed != SeedReading:
+			addProblem("state.%s: unknown seed %q (%s)", name, decl.Seed, SeedReading)
+		case decl.Type.List || (decl.Type.Base != TypeText && decl.Type.Base != TypeProse):
+			addProblem("state.%s: seed requires a text state field, got %s", name, decl.Type)
+		}
 		if decl.PatchOf == "" {
 			continue
 		}
@@ -481,7 +506,7 @@ func parseVarDecl(name string, d types.ProcedureVar) (VarDecl, error) {
 	if err != nil {
 		return VarDecl{}, err
 	}
-	decl := VarDecl{Type: t, Optional: d.Optional, Desc: d.Desc, PatchOf: d.PatchOf}
+	decl := VarDecl{Type: t, Optional: d.Optional, Desc: d.Desc, PatchOf: d.PatchOf, ConfirmExempt: d.ConfirmExempt, Seed: d.Seed}
 	if d.Default != nil {
 		dv, err := t.ValidateValue(d.Default)
 		if err != nil {

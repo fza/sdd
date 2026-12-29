@@ -20,6 +20,7 @@ func TestMergeConfigCarriesEveryField(t *testing.T) {
 		{"LLM", func(c *model.PerRepoConfig) any { return &c.LLM }},
 		{"Embedding", func(c *model.PerRepoConfig) any { return &c.Embedding }},
 		{"Sync", func(c *model.PerRepoConfig) any { return &c.Sync }},
+		{"Verify", func(c *model.PerRepoConfig) any { return &c.Verify }},
 	} {
 		t.Run(tc.section, func(t *testing.T) {
 			overlay := &model.PerRepoConfig{}
@@ -66,6 +67,11 @@ func setDistinctive(t *testing.T, f reflect.Value) {
 	t.Helper()
 	switch f.Kind() {
 	case reflect.String:
+		// A closed value outside its set merges as unset (VerifyConfig.KnownValues).
+		if closed, ok := f.Interface().(model.ClosedValues); ok {
+			f.SetString(closed.AllowedValues()[0])
+			return
+		}
 		f.SetString("x")
 	case reflect.Int, reflect.Int64:
 		f.SetInt(7)
@@ -73,7 +79,11 @@ func setDistinctive(t *testing.T, f reflect.Value) {
 		f.SetFloat(1.5)
 	case reflect.Map:
 		m := reflect.MakeMap(f.Type())
-		m.SetMapIndex(reflect.ValueOf("k"), reflect.ValueOf("v"))
+		key := reflect.New(f.Type().Key()).Elem()
+		setDistinctive(t, key)
+		value := reflect.New(f.Type().Elem()).Elem()
+		setDistinctive(t, value)
+		m.SetMapIndex(key, value)
 		f.Set(m)
 	case reflect.Struct:
 		for i := 0; i < f.NumField(); i++ {

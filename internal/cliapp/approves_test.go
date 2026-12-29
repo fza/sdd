@@ -22,7 +22,7 @@ func TestNewWritesAnApproval(t *testing.T) {
 
 	runApp(t, project,
 		"new", "decision", "tactical", "--intent", "settled",
-		"--approves", "d-tac-agt",
+		"--approves", "d-tac-agt", "--skip-grounding",
 		"--confidence", "high", "--skip-preflight",
 		"--summary", "Ada approves the agent's plan.",
 		"# Approval of the agent's build plan\n\nThe agent's plan holds: Ada checked it against the build.",

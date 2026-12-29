@@ -97,16 +97,34 @@ func TestUnattended_ASecondBlockParksTheCapture(t *testing.T) {
 	}
 }
 
+func TestUnattended_ATimedOutPreflightRetriesOnceThenParks(t *testing.T) {
+	world, session := newCaptureWorld(t, "unattended-timeout", proctest.WithAutonomousDialogue(), clientActor("unattended-timeout"))
+	world.LLM.PreflightErr = preflightTimedOut()
+	serve := session.Start(t, "capture", nil)
+	instance := serve.Instance
+	session.Report(t, instance, captureDraft())
+	serve = session.Decide(t, instance, "playback", "confirm", nil, "the draft holds")
+	proctest.RequireStep(t, serve, "preflightTimedOut")
+	if _, err := session.DecideErr(t, instance, "preflightTimedOut", "skip", nil, "skip it"); err == nil || !strings.Contains(err.Error(), `preflightTimedOut refuses "skip"`) {
+		t.Fatalf("a skip should be refused in an autonomous session, got %v", err)
+	}
+	serve = session.Decide(t, instance, "preflightTimedOut", "retry", nil, "a slow call may pass")
+	if serve.Parked == nil || serve.Parked.Step != "preflightTimedOut" {
+		t.Fatalf("a second timeout should park the capture, got step %s parked %+v", serve.Step, serve.Parked)
+	}
+}
+
 func TestUnattended_AParkedCaptureResumesForAPerson(t *testing.T) {
 	world, session, instance := blockedAutonomousCapture(t, "unattended-resume")
 	parkAfterSecondBlock(t, session, instance)
 
+	world.Restart(t)
 	sessions, err := world.App.ListWorkflowSessions(t.Context(), world.Identity, "proctest")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if parked := parkedMove(sessions, session.ID); parked == nil || parked.Step != "reviseOrOverride" {
-		t.Fatalf("the parked capture should be listed, got %+v", sessions)
+		t.Fatalf("the parked capture should be listed after a restart, got %+v", sessions)
 	}
 
 	world.SetDialogue("guided")
