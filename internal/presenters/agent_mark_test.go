@@ -7,6 +7,7 @@ import (
 
 	"github.com/networkteam/sdd/internal/model"
 	"github.com/networkteam/sdd/internal/presenters"
+	"github.com/networkteam/sdd/internal/query"
 )
 
 // agentChainGraph holds an agent's directive, a person's plan, and two agent
@@ -87,5 +88,21 @@ func TestRenderAgentChains(t *testing.T) {
 	presenters.RenderAgentChains(&buf, nil)
 	if buf.Len() != 0 {
 		t.Errorf("no chain should render nothing, got %q", buf.String())
+	}
+}
+
+// A search hit names who decided and approved its entry, as every listing
+// does.
+func TestRenderSearch_AuthorshipMarks(t *testing.T) {
+	g, _, second, _ := agentChainGraph()
+	approved := entry("20260410-140000-d-tac-apr", withIntent(model.IntentSettled), withParticipants("Ada"), withSummary("The retry stands"))
+	approved.ApprovedBy, approved.ReasonBy = "Ada", "Ada"
+	result := &query.SearchResult{Entries: []query.SearchEntry{{Entry: second, Owner: g}, {Entry: approved, Owner: model.NewGraph([]*model.Entry{approved})}}}
+	var out bytes.Buffer
+	presenters.RenderSearch(&out, result.Structured(), nil)
+	for _, want := range []string{"[decided-by: agent] [run-by: Ada] (Claude) ", "{agent-reasoned via d-tac-agt, 2 steps}", "[approved-by: Ada] [reason-by: Ada] (Ada) "} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("a search hit should carry %q, got:\n%s", want, out.String())
+		}
 	}
 }
