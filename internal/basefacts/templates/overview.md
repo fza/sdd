@@ -96,10 +96,6 @@ Entries connect: every entry carries typed references naming why it points at pr
 
 Every entry also names its **layer**, the depth of the thinking:
 
-- strategic — why, direction
-- conceptual — approach, shape
-- tactical — structures, trade-offs
-- operational — individual steps
-- process — how we work
+{{ .Layers }}
 
 This is the map, not the depth. Each kind has its own authoring fact carrying its meaning, make-up, and craft — pull it before drafting that kind. And when two kinds compete and the tests above do not settle it, the discrimination fact `20260818-120000-s-prc-dsc` carries every remaining test, sorted by the situation you are in.

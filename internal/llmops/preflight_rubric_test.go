@@ -44,7 +44,7 @@ func TestPreflightRubricLeavesTheReadingAndInapplicableRulesOut(t *testing.T) {
 		settled       = "## Settled-directive justification"
 		settledReason = "A choice alone is not a reason"
 		settledCheck  = "**Settled justification**"
-		settledRefs   = "states no reason it needs no follow-up (check 6)"
+		settledRefs   = "states no reason it needs no follow-up (check 7)"
 		settledClose  = "states no reason it needs no follow-up (check 5)"
 	)
 	for _, tc := range []struct {

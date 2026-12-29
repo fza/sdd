@@ -330,6 +330,10 @@ func (p *preflightContext) HasCloses() bool { return !p.rubric || len(p.entry.Cl
 // Settled guards a rule on the proposed entry being a settled directive.
 func (p *preflightContext) Settled() bool { return !p.rubric || p.entry.IsSettled() }
 
+// LayerGuide is the layer meanings the capture serves, so the layer check
+// judges by the same definitions.
+func (p *preflightContext) LayerGuide() string { return model.LayerGuide() }
+
 // selectCheckType determines the pre-flight check type from entry properties and graph context.
 // Dispatch is kind-aware: the same structural shape (signal with closes) routes to different
 // templates based on the entry's kind and the closed target's kind.
