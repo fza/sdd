@@ -374,3 +374,70 @@ func TestAuthorship_TheCatchUpListsUnreviewedAgentDecisions(t *testing.T) {
 		t.Errorf("an approved decision should leave the catch-up lane, got:\n%s", serve.Instructions)
 	}
 }
+
+const bareWriteProcedure = `---
+type: decision
+kind: procedure
+layer: process
+canonical: bare-write
+confidence: high
+summary: A project's own procedure that checks a draft and parks none.
+state:
+    body: {type: prose, desc: the entry}
+    entryKind: {type: entry-kind, desc: its kind}
+    layer: {type: layer, desc: its layer}
+    intent: {type: intent, desc: a directive's intent}
+    confidence: {type: confidence, desc: how sure}
+steps:
+    - id: draft
+      collect: [body, entryKind, layer, intent, confidence]
+      transitions:
+          - when: hasBody
+            to: check
+    - id: check
+      op: preflightEntry
+      transitions:
+          - when: noHighFindings
+            to: passed
+          - otherwise: blocked
+    - id: passed
+      chooser: agent
+      options:
+          - {choice: done, to: end(completed)}
+    - id: blocked
+      chooser: agent
+      render: blocked
+      options:
+          - {choice: done, to: end(completed)}
+---
+
+## unit: blocked
+
+{{range .findings}}{{.observation}}
+{{end}}
+`
+
+// The check before a write holds the agent limit itself, whatever procedure
+// leads to it: a project's own one may carry no step that parks the draft.
+func TestAuthorship_TheCheckRefusesADraftPastTheAgentLimit(t *testing.T) {
+	procedure, err := model.ParseEntry("20260101-090300-d-prc-bar.md", bareWriteProcedure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for layer, step := range map[string]string{"conceptual": "blocked", "tactical": "passed"} {
+		t.Run(layer, func(t *testing.T) {
+			world, session := authorshipWorld(t, proctest.WithAutonomousDialogue(), proctest.WithEntries(procedure))
+			serve := session.Start(t, "bare-write", nil)
+			serve = session.Report(t, serve.Instance, map[string]any{
+				"body": authorshipBody, "entryKind": "directive", "layer": layer, "intent": "pending", "confidence": "medium",
+			})
+			proctest.RequireStep(t, serve, step)
+			if limited := strings.Contains(serve.Instructions, authorshipLimit); limited != (step == "blocked") {
+				t.Errorf("the check names the agent limit = %t at %s, got:\n%s", limited, step, serve.Instructions)
+			}
+			if got := world.LLM.Calls("preflight"); step == "blocked" && got != 0 {
+				t.Errorf("a refused draft should spend no pre-flight call, got %d", got)
+			}
+		})
+	}
+}
