@@ -35,6 +35,9 @@ func TestReaderVerdictJoin_TheImplicitDismissalRanksLowest(t *testing.T) {
 	if got := implicit.Join(model.ReaderVerdict{}); got.Code != model.ReaderImplicit {
 		t.Errorf("join with no answer = %+v: the implicit dismissal should stay", got)
 	}
+	if got := implicit.Join(model.ReaderVerdict{Code: model.ReaderReferenced, Audit: true, Floor: true}); !got.Floor || !got.Join(implicit).Floor {
+		t.Errorf("join with a floor sample = %+v: the floor bit should stay, in either order", got)
+	}
 	flipped := implicit.Join(model.ReaderVerdict{Code: model.ReaderImplicit, Flipped: true})
 	if flipped.Code != model.ReaderImplicit || !flipped.Flipped || !flipped.Audit {
 		t.Errorf("join with a flip = %+v: the implicit record should carry the flip", flipped)
@@ -137,7 +140,7 @@ func TestVerdictReasonByte_RoundTripsEveryCode(t *testing.T) {
 const (
 	subject   = "20261109-120000-d-cpt-sub"
 	candidate = "20261101-090000-s-tac-can"
-	judge     = "generate:gpt-5-mini"
+	judge     = "systemone:jev-1.14.0"
 )
 
 func TestRelevanceLedgerLookup(t *testing.T) {
@@ -164,6 +167,7 @@ func TestRelevanceLedgerLookup(t *testing.T) {
 			Scores:  []model.ScoreRecord{{Pair: pair, Score: model.FilterScore{Judge: judge, Score: 10}}},
 		}, calibrated, model.RelevanceRelevant},
 		{"a low score sets aside", model.RelevanceBatch{Scores: []model.ScoreRecord{{Pair: pair, Score: model.FilterScore{Judge: judge, Score: 10}}}}, calibrated, model.RelevanceNotRelevant},
+		{"a score below both thresholds is set aside", model.RelevanceBatch{Scores: []model.ScoreRecord{{Pair: pair, Score: model.FilterScore{Judge: judge, Score: 10}}}}, model.RelevanceThresholds{Valid: true, SetAside: 0.2, Relevant: 0.012}, model.RelevanceNotRelevant},
 		{"a high score is relevant", model.RelevanceBatch{Scores: []model.ScoreRecord{{Pair: pair, Score: model.FilterScore{Judge: judge, Score: 200}}}}, calibrated, model.RelevanceRelevant},
 		{"a middle score stays to judge", model.RelevanceBatch{Scores: []model.ScoreRecord{{Pair: pair, Score: model.FilterScore{Judge: judge, Score: 100}}}}, calibrated, model.RelevanceUndecided},
 		{"uncalibrated scores decide nothing", model.RelevanceBatch{Scores: []model.ScoreRecord{{Pair: pair, Score: model.FilterScore{Judge: judge, Score: 10}}}}, model.RelevanceThresholds{}, model.RelevanceUndecided},
@@ -236,5 +240,50 @@ func TestReaderVerdictJoin_AnOpeningLeavesTheReadersLabel(t *testing.T) {
 	got := dismissed.Join(model.ReaderVerdict{OpenedHidden: true})
 	if got.Code != model.ReaderDismissed || got.Reason != 1 || !got.OpenedHidden {
 		t.Fatalf("join = %+v: an opening should keep the dismissal and add its flag", got)
+	}
+}
+
+// A replaced score stands even below the old one, in either direction; the
+// judge's other pairs and other judges keep theirs.
+func TestRelevanceLedger_ReplaceScoresReplacesTheJudgesScoresOfItsPairs(t *testing.T) {
+	const subject = "20260601-000000-d-tac-sub"
+	replaced := model.NewRelevancePair("20260101-000000-s-tac-one", subject)
+	kept := model.NewRelevancePair("20260101-000001-s-tac-two", subject)
+	ledger := model.NewRelevanceLedger(model.RelevanceBatch{Scores: []model.ScoreRecord{
+		{Pair: replaced, Score: model.FilterScore{Judge: "j", Direction: model.DirectionFrom(replaced, subject), Score: 200}},
+		{Pair: replaced, Score: model.FilterScore{Judge: "k", Score: 100}},
+		{Pair: kept, Score: model.FilterScore{Judge: "j", Score: 180}},
+	}})
+	ledger.ReplaceScores(model.RelevanceBatch{Scores: []model.ScoreRecord{{Pair: replaced, Score: model.FilterScore{Judge: "j", Score: 50}}}})
+	for _, tc := range []struct {
+		pair  model.RelevancePair
+		judge string
+		want  uint8
+	}{{replaced, "j", 50}, {replaced, "k", 100}, {kept, "j", 180}} {
+		if got, ok := ledger.Score(tc.pair, subject, tc.judge); !ok || got != tc.want {
+			t.Errorf("%s score of %v = %d, %v; want %d", tc.judge, tc.pair, got, ok, tc.want)
+		}
+	}
+	if got := len(ledger.Batch().Scores); got != 3 {
+		t.Errorf("%d scores: the judge's old one-way score should be gone", got)
+	}
+}
+
+// The scorable pairs are the labelled ones a score calibrates, scored or not.
+func TestRelevanceLedger_ScorableListsThePositiveAndNegativeLabels(t *testing.T) {
+	const subject = "20260601-000000-d-tac-sub"
+	positive := model.NewRelevancePair("20260101-000000-s-tac-one", subject)
+	negative := model.NewRelevancePair("20260101-000001-s-tac-two", subject)
+	covered := model.NewRelevancePair("20260101-000002-s-tac-thr", subject)
+	ledger := model.NewRelevanceLedger(model.RelevanceBatch{
+		Readers: []model.ReaderRecord{
+			{Pair: positive, Verdict: model.ReaderVerdict{Code: model.ReaderReferenced}},
+			{Pair: negative, Verdict: model.ReaderVerdict{Code: model.ReaderImplicit}},
+			{Pair: covered, Verdict: model.ReaderVerdict{Code: model.ReaderOpened}},
+		},
+		Scores: []model.ScoreRecord{{Pair: positive, Score: model.FilterScore{Judge: "j", Score: 200}}},
+	})
+	if got := ledger.Scorable(); !reflect.DeepEqual(got, []model.RelevancePair{positive, negative}) {
+		t.Errorf("scorable = %v, want the positive and the negative label", got)
 	}
 }

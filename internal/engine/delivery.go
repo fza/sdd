@@ -114,6 +114,16 @@ func WithCourier(courier Courier) SessionOption {
 	return func(s *Session) { s.courier = courier }
 }
 
+// StepDone runs as instance, a move of procedure, leaves step, before the
+// next step's work starts; an error holds the instance at the step.
+type StepDone func(instance, procedure, step string) error
+
+// WithStepDone sets what runs as an instance of the session leaves a step.
+// Replaying the session's log runs none of it.
+func WithStepDone(done StepDone) SessionOption {
+	return func(s *Session) { s.stepDone = done }
+}
+
 // NonInteractive reports whether no user is present: the session is a
 // delegate child session.
 func (s *Session) NonInteractive() bool { return s.Lineage != nil }
@@ -733,4 +743,14 @@ func (s *Session) Forks(instanceID string) []Fork {
 		out = append(out, copied)
 	}
 	return out
+}
+
+// UserWords returns the person's words relayed with the instance's answers,
+// in order: what the person said during the move.
+func (s *Session) UserWords(instanceID string) []string {
+	inst, ok := s.instances[instanceID]
+	if !ok {
+		return nil
+	}
+	return slices.Clone(inst.userWords)
 }

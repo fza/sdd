@@ -33,6 +33,9 @@ type Options struct {
 	// Version is the SDD version the info tool reports, and the server
 	// implementation version under New.
 	Version string
+	// OnRequest runs as each request arrives at a server New builds; nil for
+	// none.
+	OnRequest func()
 }
 
 // toolSet carries what SDD's tool handlers need, independent of the server
@@ -91,6 +94,7 @@ func Register(server *mcp.Server, opts Options) error {
 // add no tools of their own. It owns the transport and the lifecycle.
 type Server struct {
 	mcp *mcp.Server
+	app *sdd.Application
 
 	lifecycleMu sync.Mutex
 	closing     bool
@@ -113,8 +117,12 @@ func New(opts Options) (*Server, error) {
 		}, &mcp.ServerOptions{
 			Instructions: Instructions,
 		}),
+		app: opts.Application,
 	}
 	s.mcp.AddReceivingMiddleware(s.refuseWhileClosing)
+	if opts.OnRequest != nil {
+		s.mcp.AddReceivingMiddleware(noteRequest(opts.OnRequest))
+	}
 	tools.register(s.mcp)
 	return s, nil
 }
@@ -129,6 +137,16 @@ func (s *Server) RunStdio(ctx context.Context) error {
 func (s *Server) Run(ctx context.Context, transport mcp.Transport) error {
 	runErr := s.mcp.Run(ctx, transport)
 	return errors.Join(runErr, s.Shutdown(context.Background()))
+}
+
+// noteRequest reports each request the server receives before it runs.
+func noteRequest(onRequest func()) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			onRequest()
+			return next(ctx, method, req)
+		}
+	}
 }
 
 func (s *Server) refuseWhileClosing(next mcp.MethodHandler) mcp.MethodHandler {
@@ -172,9 +190,10 @@ func (s *Server) Connect(ctx context.Context, t mcp.Transport) (*mcp.ServerSessi
 }
 
 // Shutdown stops admitting requests and closes every live MCP connection in
-// parallel. Closing a connection touches no session — a dialogue ends only by
-// a participant act (d-cpt-aen) — so the context bounds only the close wait; a
-// host that reaches its deadline should force-close its HTTP transport.
+// parallel, then waits for the application's background work. Closing a
+// connection touches no session — a dialogue ends only by a participant act
+// (d-cpt-aen) — so the context bounds only the waits; a host that reaches its
+// deadline should force-close its HTTP transport.
 func (s *Server) Shutdown(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("mcpapp: shutdown context is required")
@@ -208,7 +227,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	case <-done:
 		errMu.Lock()
 		defer errMu.Unlock()
-		return errors.Join(errs...)
+		return errors.Join(append(errs, s.app.Shutdown(ctx))...)
 	case <-ctx.Done():
 		errMu.Lock()
 		defer errMu.Unlock()

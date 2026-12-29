@@ -23,9 +23,9 @@ import (
 type Purpose string
 
 const (
-	// PurposeGatherQuery writes the semantic query and the keyword terms a
-	// grounding reading runs for a draft.
-	PurposeGatherQuery Purpose = "gather-query"
+	// PurposeScan asks whether entries a hiding rule hid duplicate or
+	// contradict a written entry.
+	PurposeScan Purpose = "hidden-scan"
 	// PurposeRelevance rates one candidate entry against a draft for the
 	// grounding prefilter's generate bridge.
 	PurposeRelevance Purpose = "relevance"

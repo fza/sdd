@@ -10,25 +10,13 @@ import (
 	"time"
 )
 
-// Audit and drift constants.
-const (
-	// AuditShare is the share of the prefilter's set-asides shown blind as
-	// ordinary lines to judge.
-	AuditShare = 0.03
-	// DriftWindow is how many of the latest audit labels the drift rule
-	// reads; DriftMinimum how many it needs before it acts.
-	DriftWindow  = 200
-	DriftMinimum = 50
-	// DriftMissShare is the referenced share of audit samples above which
-	// the set-aside threshold steps down.
-	DriftMissShare = 0.02
-	// DriftInterval is the least time between two steps of one judge.
-	DriftInterval = 24 * time.Hour
-)
+// AuditShare is the share of the entries the deep verifier's reading hides
+// that it ranks blind among the ones it shows.
+const AuditShare = 0.03
 
 // AuditSample picks the set-aside entries shown blind: ceil(AuditShare of
 // them), chosen by a hash of seed and ID so every gather of one reading
-// picks the same ones. The rest stay set aside; both come back sorted.
+// picks the same ones. The rest stay hidden; both come back sorted.
 func AuditSample(setAside []string, seed string) (audit, kept []string) {
 	if len(setAside) == 0 {
 		return nil, nil
@@ -47,85 +35,15 @@ func AuditSample(setAside []string, seed string) (audit, kept []string) {
 	return audit, kept
 }
 
-// AuditLabels returns judge's labels of audit samples, latest first: by
-// the later entry of each pair, which is the capture that judged it.
-func AuditLabels(labels []RelevanceLabel) []RelevanceLabel {
-	var audit []RelevanceLabel
-	for _, label := range labels {
-		if label.Audit && (label.Kind == LabelPositive || label.Kind == LabelNegative || label.Kind == LabelCounted) {
-			audit = append(audit, label)
-		}
-	}
-	slices.SortStableFunc(audit, func(a, b RelevanceLabel) int {
-		if c := strings.Compare(b.Pair.B, a.Pair.B); c != 0 {
-			return c
-		}
-		return strings.Compare(b.Pair.A, a.Pair.A)
-	})
-	return audit
-}
-
-// DriftWindowMisses counts the referenced audit samples among the latest
-// DriftWindow audit labels, and the labels counted.
-func DriftWindowMisses(labels []RelevanceLabel) (misses, counted int) {
-	misses, counted, _ = driftWindow(labels)
-	return misses, counted
-}
-
-// driftWindow is DriftWindowMisses with the weighted miss share.
-func driftWindow(labels []RelevanceLabel) (misses, counted int, share float64) {
-	audit := AuditLabels(labels)
-	if len(audit) > DriftWindow {
-		audit = audit[:DriftWindow]
-	}
-	missed, weight := 0.0, 0.0
-	for _, label := range audit {
-		weight += label.Weight
-		if label.Kind == LabelPositive {
-			misses++
-			missed += label.Weight
-		}
-	}
-	if weight > 0 {
-		share = missed / weight
-	}
-	return misses, len(audit), share
-}
-
-// DriftStepDue returns the step the drift rule takes now: when the latest
-// audit labels, at least DriftMinimum, hold a weighted share of referenced
-// samples above DriftMissShare and no step of the judge came within
-// DriftInterval, the set-aside threshold halves. It never rises. Only labels
-// of captures after the judge's last step count, so a window the last step
-// already answered never halves the threshold again.
-func DriftStepDue(labels []RelevanceLabel, steps []DriftStep, judge string, now time.Time) (DriftStep, bool) {
-	var last time.Time
-	for _, step := range steps {
-		if step.Judge != judge {
-			continue
-		}
-		if now.Sub(step.At) < DriftInterval {
-			return DriftStep{}, false
-		}
-		if step.At.After(last) {
-			last = step.At
-		}
-	}
-	since := labels
-	if !last.IsZero() {
-		// Entry IDs are stamped in the zone of the clock now comes from.
-		mark := last.In(now.Location()).Format("20060102-150405")
-		since = slices.DeleteFunc(slices.Clone(labels), func(label RelevanceLabel) bool { return label.Pair.B <= mark })
-	}
-	_, counted, share := driftWindow(since)
-	if counted < DriftMinimum || share <= DriftMissShare {
-		return DriftStep{}, false
-	}
-	thresholds := Calibrate(labels, steps, judge)
-	if !thresholds.Valid {
-		return DriftStep{}, false
-	}
-	return DriftStep{Judge: judge, At: now.UTC(), SetAside: ScoreByte(thresholds.SetAside) / 2}, true
+// CalibrationRun is a background calibration run a status names
+// (application.CalibrationRun).
+type CalibrationRun struct {
+	Judge     string
+	Started   time.Time
+	Stage     float64
+	Scored    int
+	Waiting   bool
+	Replaying bool
 }
 
 // CodePrecision is how the pairs a judge would serve in full were answered,
@@ -154,19 +72,71 @@ type CalibrationReport struct {
 	// those a later entry flipped to bearing.
 	Implicit, Flipped int
 	// Misses are the positives scoring below the set-aside threshold;
-	// RecallBound the Wilson lower bound of recall at it.
-	Misses      int
-	RecallBound float64
-	// AuditMisses of AuditCounted are the referenced audit samples in the
-	// drift window.
-	AuditMisses, AuditCounted int
-	Steps                     []DriftStep
-	// PassedInFull counts the labelled pairs scoring at or above the
-	// relevant threshold, Referenced how many of them were referenced, and
-	// SetAside how many were set aside with each code, the dominant first.
+	// RecallBound the Wilson lower bound of recall at it; PositiveWeight the
+	// weight of the positive labels, which decides the stage (StageHeld).
+	Misses         int
+	RecallBound    float64
+	PositiveWeight float64
+	Steps          []DriftStep
+	// PassedInFull counts the live labelled pairs scoring at or above the
+	// relevant threshold, which rests on them alone, Referenced how many of
+	// them were referenced, and SetAside how many were set aside with each
+	// code, the dominant first.
 	PassedInFull int
 	Referenced   int
 	SetAside     []CodePrecision
+	Ranking      RankingHealth
+}
+
+// The ranking health rule: a judge's ranking recall is the weighted share of
+// its positive labels it scores at or above RankingRecallLine. Measured from
+// RankingRecallMinimum positives on, a recall below RankingRecallBar makes
+// the judge weak, and the deep reading it ranks widens its tiers.
+const (
+	RankingRecallLine    = 0.5
+	RankingRecallBar     = 0.9
+	RankingRecallMinimum = 20
+)
+
+// RankingHealth is a judge's ranking recall over its positive labels.
+type RankingHealth struct {
+	Positives int
+	Recall    float64
+	Measured  bool
+}
+
+// Weak reports a measured recall below RankingRecallBar.
+func (h RankingHealth) Weak() bool { return h.Measured && h.Recall < RankingRecallBar }
+
+// JudgeRankingHealth applies the ranking health rule to a judge's labels.
+func JudgeRankingHealth(labels []RelevanceLabel) RankingHealth {
+	var health RankingHealth
+	total, above := 0.0, 0.0
+	for _, label := range labels {
+		if label.Kind != LabelPositive {
+			continue
+		}
+		health.Positives++
+		total += label.Weight
+		if ScoreValue(label.Score) >= RankingRecallLine {
+			above += label.Weight
+		}
+	}
+	if total > 0 {
+		health.Recall = above / total
+	}
+	health.Measured = health.Positives >= RankingRecallMinimum
+	return health
+}
+
+// NextStage is the recall stage above the one the report's positive labels
+// hold, and the positive weight it still needs; 0 for both at the top.
+func (r CalibrationReport) NextStage() (stage, needed float64) {
+	stage = NextStage(StageHeld(r.PositiveWeight))
+	if stage == 0 {
+		return 0, 0
+	}
+	return stage, StagePositives(stage) - r.PositiveWeight
 }
 
 // Precision is the referenced share of the pairs passed in full.
@@ -205,7 +175,7 @@ func (l *RelevanceLedger) Calibration(judge string, excludeReplay bool, readable
 	if excludeReplay {
 		labels = live
 	}
-	report := CalibrationReport{Judge: judge, Thresholds: Calibrate(labels, steps, judge), Unscored: len(l.UnscoredReadable(judge, readable)), Live: len(live), Replay: replayed, ReplayExcluded: excludeReplay}
+	report := CalibrationReport{Judge: judge, Thresholds: Calibrate(labels, steps, judge), Unscored: len(l.UnscoredReadable(judge, readable)), Live: len(live), Replay: replayed, ReplayExcluded: excludeReplay, Ranking: JudgeRankingHealth(labels)}
 	for _, verdict := range l.readers {
 		if verdict.OpenedHidden && verdict.Code != ReaderReferenced {
 			report.OpenedHidden++
@@ -236,7 +206,7 @@ func (l *RelevanceLedger) Calibration(judge string, excludeReplay bool, readable
 		default:
 			report.Excluded++
 		}
-		if !report.Thresholds.Valid || ScoreValue(label.Score) < report.Thresholds.Relevant {
+		if label.Source != SourceLive || !report.Thresholds.Valid || ScoreValue(label.Score) < report.Thresholds.Relevant {
 			continue
 		}
 		report.PassedInFull++
@@ -255,7 +225,7 @@ func (l *RelevanceLedger) Calibration(judge string, excludeReplay bool, readable
 		}
 	}
 	report.RecallBound = WilsonLowerWeighted(total-missed, total)
-	report.AuditMisses, report.AuditCounted = DriftWindowMisses(labels)
+	report.PositiveWeight = total
 	for code, count := range byCode {
 		report.SetAside = append(report.SetAside, CodePrecision{Code: code, Count: count})
 	}
@@ -266,17 +236,6 @@ func (l *RelevanceLedger) Calibration(judge string, excludeReplay bool, readable
 		return strings.Compare(a.Code, b.Code)
 	})
 	return report
-}
-
-// InsertBlind places audit samples among the lines to judge at positions drawn
-// from seed, unscored, so nothing tells them from the band the prefilter left.
-func InsertBlind(toJudge, audit []GatherCandidate, seed string) []GatherCandidate {
-	out := slices.Clone(toJudge)
-	for _, candidate := range audit {
-		candidate.Score = nil
-		out = slices.Insert(out, blindPosition(seed, candidate.Entry.ID, len(out)), candidate)
-	}
-	return out
 }
 
 // blindPosition draws where an audit sample goes among n lines from seed.

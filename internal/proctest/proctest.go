@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 
@@ -23,6 +24,7 @@ import (
 	test "github.com/networkteam/sdd/internal/testsupport"
 	sdd "github.com/networkteam/sdd/pkg/application"
 	"github.com/networkteam/sdd/pkg/llm"
+	"github.com/networkteam/sdd/pkg/llm/embed"
 	localadapter "github.com/networkteam/sdd/pkg/local"
 )
 
@@ -59,11 +61,7 @@ type LLMScript struct {
 	DuringPreflight func()
 	// PreflightErr, when set, fails every pre-flight call with it.
 	PreflightErr error
-	// GatherQuery is the semantic query the gather query writer answers
-	// with, and its one keyword term.
-	GatherQuery string
-	GatherTerm  string
-	Summary     string
+	Summary      string
 }
 
 // Prompts returns the requests the runner ran for the purpose, in order.
@@ -104,8 +102,6 @@ func (s *LLMScript) Run(_ context.Context, request llm.Request) (llm.Result, err
 			return llm.Result{}, s.PreflightErr
 		}
 		return marshalFindings(s.PreflightFindings)
-	case llm.PurposeGatherQuery:
-		return marshalGatherQuery(s.GatherQuery, s.GatherTerm)
 	case llm.PurposeWritingGuide:
 		return marshalFindings(s.GuideFindings)
 	default:
@@ -177,6 +173,12 @@ type config struct {
 	relevance     sdd.RelevanceStore
 	prefilter     sdd.Prefilter
 	events        sdd.EventStore
+	proofs        sdd.ProofStore
+	ranking       sdd.Ranking
+	embedder      embed.Embedder
+	searchIndex   sdd.SearchIndexStore
+	noEmbedder    bool
+	staged        func(sdd.StagedBlobStore) sdd.StagedBlobStore
 }
 
 // Option configures NewWorld.
@@ -249,6 +251,48 @@ func WithEvents(store sdd.EventStore) Option {
 // WithPrefilter gives the world's project a relevance scorer.
 func WithPrefilter(prefilter sdd.Prefilter) Option {
 	return func(c *config) { c.prefilter = prefilter }
+}
+
+// WithProofs gives the world's project a store of proof records.
+func WithProofs(store sdd.ProofStore) Option {
+	return func(c *config) { c.proofs = store }
+}
+
+// WithEmbedder gives the world's project an embedding model over an
+// in-memory search index in place of flatEmbedder.
+func WithEmbedder(embedder embed.Embedder) Option {
+	return func(c *config) { c.embedder = embedder }
+}
+
+// WithoutEmbedder leaves the world's project without an embedding model.
+func WithoutEmbedder() Option {
+	return func(c *config) { c.noEmbedder = true }
+}
+
+// flatEmbedder gives every text the same vector, so a search by meaning
+// lists every entry and no entry is nearer the draft than another.
+var flatEmbedder = embed.EmbedderFunc{Space: "test:flat", Run: func(_ context.Context, request embed.Request) (embed.Result, error) {
+	result := embed.Result{Identity: llm.Identity{Provider: "test", Model: "flat"}}
+	for range request.Texts {
+		result.Vectors = append(result.Vectors, []float32{1, 0})
+	}
+	return result, nil
+}}
+
+// WithRanking gives the world's project the deep reading's ranking.
+func WithRanking(ranking sdd.Ranking) Option {
+	return func(c *config) { c.ranking = ranking }
+}
+
+// WithStagedStore has the application work on view's view of the world's
+// staged store; World.Staged stays the store itself.
+func WithStagedStore(view func(sdd.StagedBlobStore) sdd.StagedBlobStore) Option {
+	return func(c *config) { c.staged = view }
+}
+
+// WithSearch sets up search by meaning over the embedder and index.
+func WithSearch(embedder embed.Embedder, index sdd.SearchIndexStore) Option {
+	return func(c *config) { c.embedder, c.searchIndex = embedder, index }
 }
 
 // WithFinalizers configures required completion after publication.
@@ -327,6 +371,17 @@ type World struct {
 	Identity sdd.RequestIdentity
 	GraphDir string
 	LLM      *LLMScript
+	// StagedBlobDir holds the staged attachments, <subject>/<session>/ below.
+	StagedBlobDir string
+	// Staged is the staged store over StagedBlobDir.
+	Staged *localadapter.FilesystemStagedBlobStore
+	// GatherQuery and GatherTerms are the searches Session.Gather passes, as
+	// an agent writes them for its capture's check.
+	GatherQuery string
+	GatherTerms []string
+	// GatherTopics are the topics it lists: the fixture draft's and every
+	// fixture entry's (fixtureTopics).
+	GatherTopics []string
 	// Sessions is the session store the application appends to.
 	Sessions sdd.SessionStore
 	// SessionsDir holds the session logs Sessions writes, <session>.jsonl.
@@ -334,9 +389,10 @@ type World struct {
 	// Rounds runs the rounds a world with a delegate launcher launches.
 	Rounds *test.RoundProcesses
 
-	options  sdd.ApplicationOptions
-	sessions *test.ProcessSessions
-	dropped  map[string]bool
+	options        sdd.ApplicationOptions
+	runtimeOptions sdd.ProjectRuntimeOptions
+	sessions       *test.ProcessSessions
+	dropped        map[string]bool
 }
 
 // DropBranch removes a registered branch's checkout: from here every read,
@@ -415,7 +471,8 @@ func NewWorld(t *testing.T, opts ...Option) *World {
 	if err != nil {
 		t.Fatal(err)
 	}
-	blobs, err := localadapter.NewFilesystemStagedBlobStoreAt(t.TempDir())
+	stagedBlobDir := t.TempDir()
+	blobs, err := localadapter.NewFilesystemStagedBlobStoreAt(stagedBlobDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,6 +480,16 @@ func NewWorld(t *testing.T, opts ...Option) *World {
 	options := sdd.ProjectRuntimeOptions{
 		Project: sdd.ProjectRef{ID: "proctest"}, DefaultBranch: "main",
 		Graph: graph, LLM: script, Finalizers: cfg.finalizers, Grounding: cfg.grounding, Verifier: cfg.verifier, Checkout: cfg.checkout, Relevance: cfg.relevance, Prefilter: cfg.prefilter, Events: cfg.events, ContextTokens: cfg.contextTokens,
+		Proofs: cfg.proofs, Ranking: cfg.ranking,
+	}
+	if !cfg.noEmbedder {
+		if cfg.embedder == nil {
+			cfg.embedder = flatEmbedder
+		}
+		options.Embedder, options.SearchIndex = cfg.embedder, localadapter.NewMemorySearchIndexStore()
+		if cfg.searchIndex != nil {
+			options.SearchIndex = cfg.searchIndex
+		}
 	}
 	var dropped map[string]bool
 	if len(cfg.branchDirs) > 0 {
@@ -443,9 +510,14 @@ func NewWorld(t *testing.T, opts ...Option) *World {
 	if err != nil {
 		t.Fatal(err)
 	}
-	world := &World{Identity: sdd.RequestIdentity{Subject: "tester"}, GraphDir: cfg.graphDir, LLM: script, Sessions: sessions, SessionsDir: sessionsDir, dropped: dropped}
+	world := &World{Identity: sdd.RequestIdentity{Subject: "tester"}, GraphDir: cfg.graphDir, LLM: script, Sessions: sessions, SessionsDir: sessionsDir, dropped: dropped,
+		StagedBlobDir: stagedBlobDir, Staged: blobs, GatherQuery: "the fixture graph", GatherTerms: []string{"fixture"}, GatherTopics: fixtureTopics(cfg.entries), runtimeOptions: options}
+	var staged sdd.StagedBlobStore = blobs
+	if cfg.staged != nil {
+		staged = cfg.staged(blobs)
+	}
 	world.options = sdd.ApplicationOptions{
-		Access: &accessResolver{runtime: runtime, participant: cfg.participant, dialogue: cfg.dialogue}, Sessions: sessions, StagedBlobs: blobs, DelegateLauncher: cfg.launcher, Clock: cfg.clock,
+		Access: &accessResolver{runtime: runtime, participant: cfg.participant, dialogue: cfg.dialogue}, Sessions: sessions, StagedBlobs: staged, DelegateLauncher: cfg.launcher, Clock: cfg.clock,
 	}
 	if cfg.launcher != nil {
 		world.Rounds = test.NewRoundProcesses(t)
@@ -456,13 +528,18 @@ func NewWorld(t *testing.T, opts ...Option) *World {
 	return world
 }
 
-// Restart replaces the world's application with a fresh one over the same
-// stores, as a server that started anew; the one it replaces writes nothing
-// more.
+// Restart replaces the world's application and project runtime with fresh
+// ones over the same stores, as a server that started anew, holding nothing
+// in memory; the application it replaces writes nothing more.
 func (w *World) Restart(t *testing.T) {
 	t.Helper()
 	if w.sessions != nil {
 		w.sessions.Kill()
+		runtime, err := sdd.NewProjectRuntime(w.runtimeOptions)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.options.Access.(*accessResolver).runtime = runtime
 	}
 	w.sessions = &test.ProcessSessions{SessionStore: w.options.Sessions}
 	options := w.options
@@ -621,10 +698,23 @@ func (s *Session) DecideErr(t *testing.T, instance, chooser, choice string, fiel
 }
 
 // Gather runs the grounding read inside instance, opening ids in full, as the
-// MCP gather tool does.
+// MCP gather tool does, with the world's searches.
 func (s *Session) Gather(t *testing.T, instance string, ids ...string) sdd.GatherResult {
 	t.Helper()
-	result, err := s.WF.Gather(t.Context(), s.World.Identity, sdd.WorkflowGatherRequest{Instance: instance, IDs: ids, SyncMode: sdd.SearchSyncNone})
+	return s.gather(t, sdd.WorkflowGatherRequest{Instance: instance, IDs: ids, Query: s.World.GatherQuery, Terms: s.World.GatherTerms, Topics: s.World.GatherTopics})
+}
+
+// Open opens ids inside instance as an agent does by gather with ids alone:
+// once the reading began, nothing else runs.
+func (s *Session) Open(t *testing.T, instance string, ids ...string) sdd.GatherResult {
+	t.Helper()
+	return s.gather(t, sdd.WorkflowGatherRequest{Instance: instance, IDs: ids})
+}
+
+func (s *Session) gather(t *testing.T, request sdd.WorkflowGatherRequest) sdd.GatherResult {
+	t.Helper()
+	request.SyncMode = sdd.SearchSyncLocal
+	result, err := s.WF.Gather(t.Context(), s.World.Identity, request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -687,7 +777,17 @@ func (w *World) Delegate(t *testing.T, dispatch *sdd.WorkflowDispatch) *Session 
 	return &Session{World: w, WF: workflow, ID: dispatch.Session}
 }
 
-func marshalGatherQuery(query, term string) (llm.Result, error) {
-	output, err := json.Marshal(map[string]any{"query": query, "terms": []string{term}})
-	return llm.Result{Text: string(output), Identity: scriptIdentity}, err
+// fixtureTopics are the topics a world's check lists by default: the
+// fixture draft's, cli/ux, and every topic of the entries the world starts
+// with, so a small fixture graph is listed whole, the draft reported or not.
+func fixtureTopics(entries []*model.Entry) []string {
+	topics := []string{"cli/ux"}
+	for _, e := range entries {
+		for _, topic := range e.Topics {
+			if label := topic.String(); !slices.Contains(topics, label) {
+				topics = append(topics, label)
+			}
+		}
+	}
+	return topics
 }

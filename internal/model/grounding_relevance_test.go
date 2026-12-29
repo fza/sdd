@@ -67,7 +67,7 @@ func TestCaptureRelevance_GivesEveryShownEntryOneState(t *testing.T) {
 	)
 	reading := &model.Reading{}
 	reading.Fold(model.ReadPayload{
-		Reads:     []model.GroundingRead{{Mode: model.GroundingBriefs, IDs: []string{ref, dismissed, opened, left, sample, aside}}},
+		Reads:     []model.GroundingRead{{Mode: model.GroundingSemantic, IDs: []string{ref, dismissed, opened, left, sample, aside}}},
 		Full:      []string{opened},
 		Shown:     []string{ref, dismissed, left, sample, entry},
 		Prefilter: &model.PrefilterPayload{Judge: "j", Audit: []string{sample}},
@@ -89,21 +89,67 @@ func TestCaptureRelevance_GivesEveryShownEntryOneState(t *testing.T) {
 	}
 }
 
-// Scores answer the draft they were given against: a revised draft finds
-// none to reuse, and its own scores replace the earlier ones.
-func TestReadingScores_AnswerTheDraftTheyScored(t *testing.T) {
-	first, revised := model.RelevanceSubjectHash("gap\nthe first draft"), model.RelevanceSubjectHash("gap\nthe revised draft")
+// An audit sample of a far floor set-aside carries the floor bit beside the
+// audit bit, from the capture and from the verifier alike; a candidate
+// below the floor that was no sample carries neither.
+func TestRelevanceRecords_MarkAuditSamplesOfTheFloor(t *testing.T) {
+	const (
+		entry     = "20261110-120000-d-tac-new"
+		floored   = "20261101-120000-s-tac-flr"
+		threshold = "20261102-120000-s-tac-thr"
+		unsampled = "20261103-120000-s-tac-uns"
+		opened    = "20261104-120000-s-tac-opn"
+	)
 	reading := &model.Reading{}
-	reading.Fold(model.ReadPayload{Prefilter: &model.PrefilterPayload{Judge: "j", Subject: first, Scores: map[string]uint8{"a": 200, "b": 10}}})
-	if scores, _ := reading.Scores("j", first); scores["a"] != 200 {
-		t.Fatalf("the scored draft should find its scores, got %v", scores)
+	reading.Fold(model.ReadPayload{
+		Reads: []model.GroundingRead{{Mode: model.GroundingSemantic, IDs: []string{floored, threshold, unsampled, opened}}},
+		Shown: []string{floored, threshold},
+		Prefilter: &model.PrefilterPayload{Judge: "j", Subject: "s", Scores: map[string]uint8{floored: 3, threshold: 2, unsampled: 1, opened: 1},
+			Below: []string{floored, unsampled, opened}, Audit: []string{floored, threshold}},
+	})
+	batch, err := model.CaptureRelevance(entry, reading, []string{floored, unsampled}, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if scores, _ := reading.Scores("j", revised); scores != nil {
-		t.Fatalf("a revised draft should find no scores to reuse, got %v", scores)
+	want := []model.ReaderRecord{
+		{Pair: model.NewRelevancePair(entry, floored), Verdict: model.ReaderVerdict{Code: model.ReaderReferenced, Audit: true, Floor: true}},
+		{Pair: model.NewRelevancePair(entry, unsampled), Verdict: model.ReaderVerdict{Code: model.ReaderReferenced}},
+		{Pair: model.NewRelevancePair(entry, threshold), Verdict: model.ReaderVerdict{Code: model.ReaderImplicit, Audit: true}},
 	}
-	reading.Fold(model.ReadPayload{Prefilter: &model.PrefilterPayload{Judge: "j", Subject: revised, Scores: map[string]uint8{"a": 20}}})
-	scores, _ := reading.Scores("j", revised)
-	if scores["a"] != 20 || len(scores) != 1 {
-		t.Fatalf("the revised draft's scores should replace the earlier ones, got %v", scores)
+	if !slices.Equal(batch.Readers, want) {
+		t.Fatalf("records %+v\nwant %+v", batch.Readers, want)
+	}
+	findings := []model.DeepFinding{{Verdict: "rests on both", Basis: []string{floored, threshold, opened}}}
+	got := model.VerifierRelevance(entry, reading, findings, []string{opened})
+	want = []model.ReaderRecord{
+		{Pair: model.NewRelevancePair(entry, floored), Verdict: model.ReaderVerdict{Code: model.ReaderReferenced, Audit: true, Floor: true}},
+		{Pair: model.NewRelevancePair(entry, threshold), Verdict: model.ReaderVerdict{Code: model.ReaderReferenced, Audit: true}},
+		{Pair: model.NewRelevancePair(entry, opened), Verdict: model.ReaderVerdict{Code: model.ReaderReferenced, Audit: true, Floor: true}},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("records %+v\nwant %+v", got, want)
+	}
+}
+
+func TestRefPairs_PairsEachEntryWithWhatItAnswers(t *testing.T) {
+	const (
+		old    = "20260101-000000-d-tac-old"
+		gap    = "20260101-000001-s-tac-gap"
+		actor  = "20260101-000002-d-ops-act"
+		newer  = "20260102-000000-d-tac-new"
+		closer = "20260103-000000-s-tac-don"
+	)
+	g := model.NewGraph([]*model.Entry{
+		{ID: old, Type: model.TypeDecision, Kind: model.KindDirective},
+		{ID: gap, Type: model.TypeSignal, Kind: model.KindGap},
+		{ID: actor, Type: model.TypeDecision, Kind: model.KindActor},
+		{ID: newer, Type: model.TypeDecision, Kind: model.KindDirective, Refs: []model.Ref{{ID: gap}, {ID: actor}, {ID: "20250101-000000-s-tac-gon"}}, Supersedes: []string{old}},
+		{ID: closer, Type: model.TypeSignal, Kind: model.KindDone, Refs: []model.Ref{{ID: gap}}, Closes: []string{newer, gap}},
+		{ID: "20260104-000000-s-prc-bas", Type: model.TypeSignal, Kind: model.KindInsight, Embedded: true, Refs: []model.Ref{{ID: gap}}},
+		{ID: "20260105-000000-s-tac-emb", Type: model.TypeSignal, Kind: model.KindGap, Refs: []model.Ref{{ID: "20260104-000000-s-prc-bas"}}},
+	})
+	want := []model.RelevancePair{model.NewRelevancePair(old, newer), model.NewRelevancePair(gap, newer), model.NewRelevancePair(gap, closer), model.NewRelevancePair(newer, closer)}
+	if got := model.RefPairs(g); !slices.Equal(got, want) {
+		t.Fatalf("pairs %v, want %v: each answered entry the graph holds once, no actor and no entry the binary ships", got, want)
 	}
 }

@@ -126,51 +126,50 @@ func TestDeepReadingHeader(t *testing.T) {
 	}
 }
 
-// A closed brief beside its closer comes short, its brief kept; served in
-// full, or with its closer outside the reading, it keeps its whole block.
+// Every block serves its entry in full under its header.
 func TestDeepReadingBlock(t *testing.T) {
-	closed := readingEntry("20261101-090000-s-tac-cls", "The writer drops attachments.", "The closed gap's body.", "capture/attachments")
-	closer := readingEntry("20261101-100000-s-tac-dne", "The writer keeps them now.", "Body.", "capture/attachments")
-	closer.Kind = model.KindDone
-	closer.Closes = []string{closed.ID}
-	graph := lightGraph(t, closed, closer)
-	whole := llmops.DeepReadingHeader(graph, closed, model.LightRoleBrief, "")
-	inReading := func(id string) bool { return id == closed.ID || id == closer.ID }
-	elsewhere := func(id string) bool { return id == closed.ID }
-	for _, tc := range []struct {
-		name string
-		role model.LightRole
-		code string
-		full bool
-		held func(string) bool
-		want string
-	}{
-		{name: "brief beside its closer", role: model.LightRoleBrief, held: inReading,
-			want: "---\n\nID: " + closed.ID + " | kind: gap | Status: closed by " + closer.ID + "\n\nThe writer drops attachments."},
-		{name: "set aside beside its closer", role: model.LightRoleSetAside, code: model.VerdictCovered, held: inReading,
-			want: "---\n\nID: " + closed.ID + " | kind: gap | Status: closed by " + closer.ID + "\nRole in the reading: set aside (code: " + model.VerdictCovered + ")\n\nThe writer drops attachments."},
-		{name: "read in full", role: model.LightRoleFull, full: true, held: inReading,
-			want: "---\n\n" + llmops.DeepReadingHeader(graph, closed, model.LightRoleFull, "") + "\nThe closed gap's body."},
-		{name: "closer outside the reading", role: model.LightRoleBrief, held: elsewhere,
-			want: "---\n\n" + whole + "\nThe writer drops attachments."},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			block := llmops.DeepReadingBlock(graph, closed, tc.role, tc.code, tc.full, tc.held)
-			if block.ID != closed.ID || block.Text != tc.want {
-				t.Errorf("the block should come short only for a brief whose closer the reading holds, got:\n%s", block.Text)
-			}
-		})
+	entry := readingEntry("20261101-090000-s-tac-cls", "The writer drops attachments.", "The gap's body.", "capture/attachments")
+	graph := lightGraph(t, entry)
+	block := llmops.DeepReadingBlock(graph, entry, model.LightRoleSetAside, model.VerdictCovered)
+	want := "---\n\n" + llmops.DeepReadingHeader(graph, entry, model.LightRoleSetAside, model.VerdictCovered) + "\nThe gap's body."
+	if block.ID != entry.ID || block.Text != want {
+		t.Errorf("the block should hold the entry's header and its whole body, got:\n%s", block.Text)
 	}
 }
 
-func TestDeepCompactBlock_MarksOnlyImplicitDismissals(t *testing.T) {
-	shown := readingEntry("20261101-090000-s-tac-shn", "Shown and left unanswered.", "Body.", "capture/attachments")
-	listed := readingEntry("20261101-100000-s-tac-lst", "Listed only.", "Body.", "capture/attachments")
-	block := llmops.DeepCompactBlock([]*model.Entry{shown, listed}, func(id string) bool { return id == shown.ID })
-	_, lines, _ := strings.Cut(block.Text, "Open one with show when its brief bears on the draft.\n\n")
-	want := shown.ID + "  Shown and left unanswered.  (implicitly dismissed)\n" + listed.ID + "  Listed only."
-	if block.ID != llmops.DeepCompactID || lines != want {
-		t.Errorf("each entry should keep one line, only the implicit one marked, got:\n%s", block.Text)
+// The closing block lists what the reading does not serve: the marked lines
+// with why sdd marked them and what the drafter did, the lines in doubt, the
+// lower ranks and one count per set-aside reason.
+func TestDeepLinesBlock(t *testing.T) {
+	marked := readingEntry("20261101-090000-s-tac-mrk", "The writer drops attachments.", "Body.", "capture/attachments")
+	doubt := readingEntry("20261101-100000-s-tac-dbt", "Staging keeps every handle.", "Body.", "capture/staging")
+	title := readingEntry("20261101-110000-s-tac-ttl", "Summaries drift on long bodies. More text.", "Body.", "capture/summary")
+	graph := lightGraph(t, marked, doubt, title)
+	block := llmops.DeepLinesBlock(graph, model.Lines{
+		Bearing:  []model.Line{{Entry: marked, Marked: true, Reason: "top score"}},
+		Doubt:    []model.Line{{Entry: doubt}},
+		Lower:    []model.Line{{Entry: title}},
+		Counted:  []string{"20261101-120000-s-tac-cnt"},
+		SetAside: []model.GatherSetAside{{Reason: "below the threshold", IDs: []string{"20261101-130000-s-tac-a11", "20261101-140000-s-tac-a22"}}},
+	}, func(id string) string {
+		if id == marked.ID {
+			return "drafter: read"
+		}
+		return ""
+	})
+	if block.ID != llmops.DeepListedID {
+		t.Fatalf("block %q should name what it lists", block.ID)
+	}
+	for _, want := range []string{
+		"## marked for you (1)", "top score · drafter: read", "## in doubt (1)", doubt.ID,
+		"## lower ranks (1)", title.ID + "  Summaries drift on long bodies.\n", "+1 more, not listed", "## set aside (2)", "2 below the threshold",
+	} {
+		if !strings.Contains(block.Text, want) {
+			t.Errorf("the block lacks %q:\n%s", want, block.Text)
+		}
+	}
+	if strings.Contains(block.Text, "20261101-130000-s-tac-a11") {
+		t.Errorf("a set-aside entry should only be counted:\n%s", block.Text)
 	}
 }
 

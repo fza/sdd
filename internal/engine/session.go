@@ -264,7 +264,8 @@ type Session struct {
 	// on every session a user dialogue opened.
 	Lineage *Link
 
-	courier Courier
+	courier  Courier
+	stepDone StepDone
 	// received holds the IDs of accepted deliveries, so a repeated one lands
 	// once.
 	received  map[string]bool

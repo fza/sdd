@@ -98,7 +98,7 @@ func TestGatherServesAnEntryInFullAgainOnALaterCall(t *testing.T) {
 	for range 2 {
 		var opened mcpserver.GatherResult
 		call(t, cs, "gather", map[string]any{"session": session, "ids": []string{fixtureGapID}}, &opened)
-		if !strings.Contains(opened.Serve, "# relevant") || !strings.Contains(opened.Serve, "id: "+fixtureGapID) || strings.Contains(opened.Serve, pointerMark) {
+		if !strings.Contains(opened.Serve, "## opened (1)") || !strings.Contains(opened.Serve, "id: "+fixtureGapID) || strings.Contains(opened.Serve, pointerMark) {
 			t.Fatalf("gather with ids should serve the entry in full on every call:\n%s", opened.Serve)
 		}
 	}
@@ -112,7 +112,7 @@ func TestGatherCreditsTheNamedCapture(t *testing.T) {
 	call(t, cs, "start_procedure", map[string]any{"session": session, "canonical": "capture"}, &serve)
 
 	var served mcpserver.GatherResult
-	call(t, cs, "gather", map[string]any{"session": session, "instance": serve.Instance}, &served)
+	call(t, cs, "gather", map[string]any{"session": session, "instance": serve.Instance, "draft": "A draft about gather credit.", "terms": []string{"gather"}}, &served)
 	reads := readEvents(t, env, session, "gather")
 	if len(reads) != 1 || reads[0].Instance != serve.Instance {
 		t.Fatalf("gather should log one read credited to the capture: %+v", reads)
