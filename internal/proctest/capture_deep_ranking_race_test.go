@@ -85,7 +85,7 @@ func revisedBesideRanking(t *testing.T, connID string) revisedCapture {
 	before := len(judge.Scored())
 	capture.asked = func() []string { return judge.Scored()[before:] }
 	revised.Store(true)
-	capture.serve = session.Answer(t, instance, "playback", "adjust", map[string]any{"body": "A tactical gap: the fixture observes something twice."}, "say it happens twice")
+	capture.serve = session.Answer(t, instance, "playback", "adjust", map[string]any{"body": titledBody("A tactical gap: the fixture observes something twice.")}, "say it happens twice")
 	return capture
 }
 
