@@ -174,10 +174,9 @@ type VerifyConfig struct {
 	RankingTimeout VerifyDuration `yaml:"ranking_timeout,omitempty"`
 	// JudgeTimeout and JudgeMinimum bound the ranking judge of a graph
 	// check (ResolvedJudgeTimeout, ResolvedJudgeMinimum).
-	JudgeTimeout  JudgeDuration        `yaml:"judge_timeout,omitempty"`
-	JudgeMinimum  *int                 `yaml:"judge_minimum,omitempty"`
-	Depth         GroundingDepthConfig `yaml:"depth,omitempty"`
-	PrefilterFrom *int                 `yaml:"prefilter_from,omitempty"`
+	JudgeTimeout  JudgeDuration `yaml:"judge_timeout,omitempty"`
+	JudgeMinimum  *int          `yaml:"judge_minimum,omitempty"`
+	PrefilterFrom *int          `yaml:"prefilter_from,omitempty"`
 	// Prefilter switches the prefilter on; on by default.
 	Prefilter *bool `yaml:"prefilter,omitempty"`
 	// AutoCalibrate lets `sdd serve` score the ranking judge's unscored
@@ -499,12 +498,6 @@ func mergeVerifyConfig(base, overlay VerifyConfig) VerifyConfig {
 			out.Kinds = make(map[Kind]VerifyMode, len(overlay.Kinds))
 		}
 		maps.Copy(out.Kinds, overlay.Kinds)
-	}
-	if overlay.Depth.Down != nil {
-		out.Depth.Down = overlay.Depth.Down
-	}
-	if overlay.Depth.Up != nil {
-		out.Depth.Up = overlay.Depth.Up
 	}
 	if overlay.Prefilter != nil {
 		out.Prefilter = overlay.Prefilter

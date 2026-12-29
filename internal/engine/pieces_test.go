@@ -210,20 +210,27 @@ func TestARightAnswerServesShortUnlessAPartIsLost(t *testing.T) {
 }
 
 func TestNoQuestionIsAskedTwice(t *testing.T) {
-	session := newPieceSession(nil)
-	asked := map[string]bool{}
-	_, q := respond(t, session, "", map[engine.Piece]string{stepLane: stepText})
-	for range 60 {
-		for _, question := range test.Questions(q) {
-			if asked[question.Ask] {
-				t.Fatalf("a question should never be asked twice, got %q again", question.Ask)
+	for name, given := range map[string]func(q string) string{
+		"answered right": func(q string) string { return answer(t, q, stepText) },
+		"answered lost":  func(string) string { return model.LostAnswer },
+	} {
+		t.Run(name, func(t *testing.T) {
+			session := newPieceSession(nil)
+			asked := map[string]bool{}
+			_, q := respond(t, session, "", map[engine.Piece]string{stepLane: stepText})
+			for range 60 {
+				for _, question := range test.Questions(q) {
+					if asked[question.Ask] {
+						t.Fatalf("a question should never be asked twice, got %q again", question.Ask)
+					}
+					asked[question.Ask] = true
+				}
+				_, q = respond(t, session, given(q), map[engine.Piece]string{stepLane: stepText})
+				if q == "" {
+					break
+				}
 			}
-			asked[question.Ask] = true
-		}
-		_, q = respond(t, session, answer(t, q, stepText), map[engine.Piece]string{stepLane: stepText})
-		if q == "" {
-			break
-		}
+		})
 	}
 }
 
@@ -327,6 +334,30 @@ func TestNoQuestionPhraseOccursInWhatTheAgentReported(t *testing.T) {
 	replayed.BeginCall("", nil)
 	if q := replayed.Ask(); q != "" {
 		t.Errorf("after a restart, no question's phrase should occur in what the agent reported, got %q", q)
+	}
+}
+
+// The agent's own reason for a choice it takes is its writing too.
+func TestNoQuestionPhraseOccursInTheAgentsReason(t *testing.T) {
+	machine := `steps:
+    - id: gate
+      chooser: user
+      delegable: true
+      options:
+          - {choice: again, to: gate}
+          - {choice: done, to: end(completed)}`
+	spec := mustParseLanes(t, machine, "## unit: gate\n\nDecide.\n")
+	session := engine.New(engine.NewRegistry(), engine.StaticGraphs{Graph: model.NewGraph(nil)}).
+		NewSession("s_pieces", "tester", nil, engine.WithDialogue(model.DialogueAuto, ""))
+	sv, err := session.Start(spec, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.AnswerWith(sv.Instance, "gate", "again", nil, engine.AnswerWords{Reason: strings.ReplaceAll(stepText, "\n", " ")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, q := respond(t, session, "", map[engine.Piece]string{stepLane: stepText}); strings.Contains(q, stepLane.Name) {
+		t.Errorf("no question's phrase should occur in the agent's reason, got %q", q)
 	}
 }
 

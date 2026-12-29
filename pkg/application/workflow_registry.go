@@ -342,7 +342,7 @@ func nearestTitlesUnavailable(err error) string {
 
 func (w *WorkflowSession) registerWorkflowWrites(registry *engine.Registry) error {
 	if err := registry.RegisterPredicate(engine.Predicate{
-		Doc: engine.FuncDoc{Name: "capturePreflightCurrent", Doc: "The recorded preflight covers the current draft, staged attachments and target.", Reads: captureDraftFields},
+		Doc: engine.FuncDoc{Name: "capturePreflightCurrent", Doc: "An accepted preflight, one without a high finding or one a person overrode, covers the current draft, staged attachments and target.", Reads: captureDraftFields},
 		Fn:  w.capturePreflightCurrent,
 	}); err != nil {
 		return err

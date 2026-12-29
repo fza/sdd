@@ -234,8 +234,8 @@ func (w *WorkflowSession) stagedAt(position uint64) (map[string]string, error) {
 }
 
 func (w *WorkflowSession) capturePreflightCurrent(ctx *engine.Context) (bool, error) {
-	current, _, err := w.capturePreflightState(ctx)
-	return current, err
+	current, accepted, err := w.capturePreflightState(ctx)
+	return current && accepted, err
 }
 
 func (w *WorkflowSession) verifyCapturePreflight(ctx *engine.Context) error {
