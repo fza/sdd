@@ -3,10 +3,13 @@ package application_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/networkteam/sdd/internal/basefacts"
+	"github.com/networkteam/sdd/internal/finders"
 	"github.com/networkteam/sdd/internal/model"
 	sdd "github.com/networkteam/sdd/pkg/application"
 )
@@ -220,7 +223,16 @@ func TestFramingServesHeldEntriesInFull(t *testing.T) {
 	const principlesFactID = "20260810-190000-s-prc-way"
 	workflow, identity, _ := newRepeatWorkflow(t)
 	workflow.CutRepeats()
-	holdEntry(t, workflow, principlesFactID)
+	facts, err := basefacts.Entries(finders.LiveViewVocabulary())
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := slices.IndexFunc(facts, func(e *model.Entry) bool { return e.ID == principlesFactID })
+	if at < 0 {
+		t.Fatalf("the base facts should carry the working principles %s", principlesFactID)
+	}
+	workflow.BeginCall("", nil)
+	workflow.ServeEntry(principlesFactID, model.EntryHash(facts[at]), facts[at].Content)
 	blocks, err := workflow.Framing(t.Context(), identity)
 	if err != nil {
 		t.Fatal(err)

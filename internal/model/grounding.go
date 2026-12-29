@@ -9,25 +9,14 @@ import (
 
 // Grounding defaults.
 const (
-	DefaultGroundingDepthDown     = 2
-	DefaultGroundingDepthUp       = 1
 	DefaultGroundingPrefilterFrom = 30
 	DefaultGroundingPrefilter     = true
 	DefaultGroundingAutoCalibrate = true
 )
 
-// GroundingDepthConfig is the grounding depth: how far up and down a
-// candidate's chain the reading scopes candidates.
-type GroundingDepthConfig struct {
-	Down *int `yaml:"down,omitempty"`
-	Up   *int `yaml:"up,omitempty"`
-}
-
 // GroundingPolicy is the resolved grounding configuration of one project.
 type GroundingPolicy struct {
 	Enforce       bool
-	DepthDown     int
-	DepthUp       int
 	PrefilterFrom int
 	Prefilter     bool
 	AutoCalibrate bool
@@ -42,8 +31,6 @@ func (c VerifyConfig) GroundingPolicy() GroundingPolicy {
 	enforce, _ := c.ResolvedMode().Settings()
 	return GroundingPolicy{
 		Enforce:       enforce,
-		DepthDown:     intOr(c.Depth.Down, DefaultGroundingDepthDown),
-		DepthUp:       intOr(c.Depth.Up, DefaultGroundingDepthUp),
 		PrefilterFrom: intOr(c.PrefilterFrom, DefaultGroundingPrefilterFrom),
 		Prefilter:     boolOr(c.Prefilter, DefaultGroundingPrefilter),
 		AutoCalibrate: boolOr(c.AutoCalibrate, DefaultGroundingAutoCalibrate),
