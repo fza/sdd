@@ -45,6 +45,13 @@ type GraphEntry struct {
 	Index *FactIndex
 	// Procedure is set on procedure entries.
 	Procedure *ProcedureSpec
+	// Hash keys the entry's stored summary and body, so a surface serving
+	// it tells an unchanged entry it already served from a changed one.
+	Hash string
+	// Brief is the pointer text the no-repeat rule prints for an entry the
+	// consumer already holds in full; empty for an entry of a connected
+	// repo's graph.
+	Brief string
 }
 
 // FactIndex is a fact's index enrollment.

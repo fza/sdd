@@ -128,6 +128,10 @@ func (g *Graph) StructuredEntry(e *Entry, repo RepoID, summaryOnly bool) types.G
 	for _, a := range e.Attachments {
 		out.Attachments = append(out.Attachments, strings.TrimPrefix(a, dir+"/"))
 	}
+	out.Hash = EntryHash(e)
+	if out.DisplayID == e.ID {
+		out.Brief = EntryBrief(e)
+	}
 	return out
 }
 

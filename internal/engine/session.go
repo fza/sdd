@@ -52,14 +52,19 @@ const (
 	// the session junction — state kept, resumable through next. Forensic
 	// only: a resuming agent can tell a shelved move from one that drifted.
 	EventParked EventType = "parked"
-	// EventServedBlocks records the content hashes of rendered blocks served
-	// to the session's consumer in full, so what the consumer already holds is
-	// derived from the ledger rather than from the transport (d-cpt-aen). No
-	// instance — the served set is session-level like the read set.
+	// EventServedBlocks is a log written before the text question: replay
+	// reads past it.
 	EventServedBlocks EventType = "served_blocks"
+	// EventTexts records the pieces a call served in full, each text with its
+	// content the first time, and the question its answer answered, so a
+	// restarted server still asks and checks (Session.RecordServed). No
+	// instance: the served memory is session-level like the read set.
+	EventTexts EventType = "texts"
+	// EventQuestion records the question a response ended with (Session.Ask).
+	EventQuestion EventType = "question"
 	// EventReoriented records that the consumer asked for the session's
-	// position — the declaration that it needs re-serving. It resets the
-	// served set; blocks accumulate again after it.
+	// position — the declaration that it needs re-serving. Its call serves
+	// every piece in full.
 	EventReoriented EventType = "reoriented"
 )
 
@@ -228,9 +233,29 @@ type Session struct {
 	// design: a parent's inspections count for children dispatched in the same
 	// session, and replay restores the set from the logged read events.
 	reads map[string]ReadDepth
-	// served folds the served-block events since the last reorientation: the
-	// content hashes the session's consumer holds in full.
-	served map[string]bool
+	// texts folds the texts events: each text served in full with its latest
+	// copy, numbered by copies. questions and asked fold the question
+	// events. call is the tool call in flight; rnd draws questions.
+	texts     map[Piece]*heldText
+	copies    int
+	questions []askedQuestion
+	asked     map[string]bool
+	// authored folds what the agent and the person wrote into the session
+	// (noteAuthored), lower case and single-spaced, which no question's
+	// phrase may occur in.
+	authored map[string]bool
+	// lastShort is set while the session's last answering call served a
+	// piece short; lateCatches counts the lost or wrong answers right after
+	// one (LateCatches).
+	lastShort   bool
+	lateCatches int
+	// changed folds the content hash each piece that serves once per change
+	// last served under its name.
+	changed map[string]string
+	// onceTexts folds the text of each content those pieces served.
+	onceTexts map[Piece]string
+	call      pieceCall
+	rnd       model.RandomSource
 	// sinkErr carries a deferred log-append failure; surfaced by the next
 	// advance call so a durability problem can't pass silently.
 	sinkErr     error
@@ -258,7 +283,6 @@ func (e *Engine) NewSession(id, participant string, sink EventSink, opts ...Sess
 		now:         time.Now,
 		instances:   map[string]*Instance{},
 		reads:       map[string]ReadDepth{},
-		served:      map[string]bool{},
 	}
 	for _, o := range opts {
 		o(s)
@@ -327,33 +351,10 @@ func (s *Session) ReadDepthOf(id string) ReadDepth {
 	return s.reads[id]
 }
 
-// ServedBefore reports whether a block with this content hash was served in
-// full since the last reorientation.
-func (s *Session) ServedBefore(hash string) bool {
-	return s.served[hash]
-}
-
-// RecordServed logs the content hashes of blocks just served in full and folds
-// them into the served set. Hashes already held or empty append nothing.
-func (s *Session) RecordServed(hashes []string) {
-	var fresh []string
-	for _, hash := range hashes {
-		if hash == "" || s.served[hash] {
-			continue
-		}
-		s.served[hash] = true
-		fresh = append(fresh, hash)
-	}
-	if len(fresh) == 0 {
-		return
-	}
-	s.appendEvent("", EventServedBlocks, map[string]any{"hashes": fresh})
-}
-
 // Reorient records the consumer's request for the session's position and
-// clears the served set, so the position re-serves in full.
+// makes the call in flight serve every piece in full.
 func (s *Session) Reorient() {
-	s.served = map[string]bool{}
+	s.call.full = true
 	s.appendEvent("", EventReoriented, nil)
 }
 
@@ -383,6 +384,7 @@ func (s *Session) Park(instanceID, note string) error {
 // appendEvent writes one event to the log. Sink errors fail loudly at the
 // call sites that can surface them; here the event is built centrally.
 func (s *Session) appendEvent(instance string, typ EventType, data map[string]any) uint64 {
+	s.noteAuthored(typ, data)
 	if s.sinkErr != nil {
 		return 0
 	}
@@ -740,6 +742,7 @@ func (s *Session) Inject(instanceID string, call InjectCall) (any, *truncate.Cut
 	if err != nil {
 		return nil, nil, err
 	}
+	ctx.Cap = effectiveCap(q, call)
 	result, err := q.Fn(ctx, args)
 	if err != nil {
 		return nil, nil, err
@@ -804,6 +807,7 @@ func (e *Engine) ReplaySession(id, participant string, events []Event, resolve S
 }
 
 func (s *Session) applyEvent(ev Event, resolve SpecResolver) error {
+	s.noteAuthored(ev.Event, ev.Data)
 	switch ev.Event {
 	case EventSessionMeta:
 		if p, ok := ev.Data["participant"].(string); ok && p != "" {
@@ -994,19 +998,13 @@ func (s *Session) applyEvent(ev Event, resolve SpecResolver) error {
 			}
 		}
 
-	case EventServedBlocks:
-		if hashes, ok := ev.Data["hashes"].([]any); ok {
-			for _, v := range hashes {
-				if hash, ok := v.(string); ok && hash != "" {
-					s.served[hash] = true
-				}
-			}
-		}
+	case EventTexts:
+		s.foldTexts(ev.Data)
 
-	case EventReoriented:
-		s.served = map[string]bool{}
+	case EventQuestion:
+		s.foldQuestion(ev.Data)
 
-	case EventServed, EventParked:
+	case EventServed, EventParked, EventServedBlocks, EventReoriented:
 		// Forensic only — no state effect.
 
 	default:

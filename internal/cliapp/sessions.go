@@ -91,6 +91,13 @@ func renderSessions(writer io.Writer, sessions []sdd.WorkflowSessionSummary) {
 		if session.Branch != "" {
 			line += " · branch " + session.Branch
 		}
+		switch session.LateCatches {
+		case 0:
+		case 1:
+			line += " · 1 compaction caught one call late"
+		default:
+			line += fmt.Sprintf(" · %d compactions caught one call late", session.LateCatches)
+		}
 		fmt.Fprintln(writer, line)
 		if session.Label != "" {
 			fmt.Fprintf(writer, "  %s\n", session.Label)

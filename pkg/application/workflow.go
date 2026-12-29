@@ -154,19 +154,6 @@ type WorkflowServe struct {
 	Collected map[string]any
 }
 
-// ReminderInstructions composes the short reminder used when a host has
-// already served this instruction unit, while retaining any gate diagnostics.
-// The stub assumes the caller still holds the earlier full text; if a context
-// compaction dropped it, the breadcrumb names the one-shot escape so an
-// amnesiac agent is not left following instructions it no longer has.
-func (s *WorkflowServe) ReminderInstructions() string {
-	if s == nil {
-		return ""
-	}
-	reminder := fmt.Sprintf("(step %s instructions were served earlier this session — follow them; goal: %s. Lost them to a context compaction? resume_session with this session's handle re-serves this position in full.)", s.Step, s.Goal)
-	return s.ComposeInstructions(reminder)
-}
-
 // ComposeInstructions joins host-recomposed unit text (e.g. the deduped lane
 // subset) with this serve's diagnostics — the engine's one composition rule
 // applied host-side.
@@ -190,6 +177,9 @@ type WorkflowSessionSummary struct {
 	LastActivity time.Time
 	Attachment   *Attachment
 	Active       bool
+	// LateCatches counts the compactions the text question caught one call
+	// late (engine.LateCatches).
+	LateCatches int
 }
 
 type WorkflowResumeResult struct {
@@ -241,6 +231,14 @@ type WorkflowSession struct {
 	// startProject is the project the instance being started targets, which
 	// the sink records in the same append as the engine's start event.
 	startProject ProjectID
+	// cutRepeats applies the no-repeat rule to the step serves (CutRepeats).
+	cutRepeats bool
+	// laneFull collects the entries the framing lane in render serves in full;
+	// framingFull keeps them per block of the last Framing call. framing is
+	// set while the lanes render.
+	laneFull    []string
+	framingFull map[string][]string
+	framing     bool
 }
 
 func (a *Application) OpenWorkflow(ctx context.Context, identity RequestIdentity, project ProjectID, request WorkflowOpenRequest) (*WorkflowSession, *WorkflowServe, error) {
@@ -436,25 +434,8 @@ func joinKinds(kinds []model.Kind) string {
 
 func (w *WorkflowSession) ID() SessionID { return w.binding.SessionID }
 
-// ServedBefore reports whether the session's consumer already holds a block
-// with this content hash, derived from the session ledger (d-cpt-aen).
-func (w *WorkflowSession) ServedBefore(hash string) bool {
-	return w.session.ServedBefore(hash)
-}
-
-// RecordServed logs the content hashes of blocks just served in full. A
-// finished session records nothing: its last serve is the one that ended it.
-func (w *WorkflowSession) RecordServed(ctx context.Context, identity RequestIdentity, hashes []string) error {
-	if len(hashes) == 0 || w.Finished() {
-		return nil
-	}
-	w.setOperation(ctx, identity)
-	w.session.RecordServed(hashes)
-	return w.session.SinkErr()
-}
-
-// Reorient records the consumer's request for the session's position and
-// resets the served set, so the position re-serves in full.
+// Reorient records the consumer's request for the session's position; the
+// call in flight serves every piece in full.
 func (w *WorkflowSession) Reorient(ctx context.Context, identity RequestIdentity) error {
 	if w.Finished() {
 		return nil
@@ -639,14 +620,30 @@ func (w *WorkflowSession) ServeShell(ctx context.Context, identity RequestIdenti
 }
 
 func (w *WorkflowSession) ServeAll(ctx context.Context, identity RequestIdentity) (WorkflowResumeResult, error) {
+	result, _, err := w.ServeAllWithin(ctx, identity, nil)
+	return result, err
+}
+
+// ServeAllWithin is ServeAll keeping only the instances keep takes, asked in
+// order as each renders; it returns the others apart. An instance left out
+// withdraws the pieces it served, so a later instance serves them in full
+// rather than as a pointer to text the agent never got. A nil keep takes
+// every instance.
+func (w *WorkflowSession) ServeAllWithin(ctx context.Context, identity RequestIdentity, keep func(WorkflowServe) bool) (WorkflowResumeResult, []WorkflowServe, error) {
 	w.setOperation(ctx, identity)
-	return w.resumeResult()
+	return w.resumeWithin(keep)
 }
 
 func (w *WorkflowSession) resumeResult() (WorkflowResumeResult, error) {
+	result, _, err := w.resumeWithin(nil)
+	return result, err
+}
+
+func (w *WorkflowSession) resumeWithin(keep func(WorkflowServe) bool) (WorkflowResumeResult, []WorkflowServe, error) {
+	var omitted []WorkflowServe
 	cancelled, err := w.session.Cancellation()
 	if err != nil {
-		return WorkflowResumeResult{}, err
+		return WorkflowResumeResult{}, nil, err
 	}
 	result := WorkflowResumeResult{Session: w.ID(), Participant: w.session.Participant, Label: w.session.Label, Branch: w.branch, PendingOperation: w.pendingOperation(), Cancellation: workflowCancellation(cancelled)}
 	// The notice rides the instance it belongs to; the resume carries it
@@ -660,9 +657,10 @@ func (w *WorkflowSession) resumeResult() (WorkflowResumeResult, error) {
 		if inst.Status != engine.StatusRunning {
 			continue
 		}
+		mark := w.session.PieceMark()
 		serve, err := w.session.Serve(inst.ID)
 		if err != nil {
-			return WorkflowResumeResult{}, err
+			return WorkflowResumeResult{}, nil, err
 		}
 		// The collected projection is the honest-surfacing half of the
 		// re-entry contract: a resuming agent sees the values this instance
@@ -670,12 +668,17 @@ func (w *WorkflowSession) resumeResult() (WorkflowResumeResult, error) {
 		// state-free so door, next, and base-junction serves are unchanged.
 		ws, err := w.publicServe(serve)
 		if err != nil {
-			return WorkflowResumeResult{}, err
+			return WorkflowResumeResult{}, nil, err
 		}
 		ws.Collected = inst.Store.Collected()
+		if keep != nil && !keep(*ws) {
+			w.session.DropPiecesSince(mark)
+			omitted = append(omitted, *ws)
+			continue
+		}
 		result.Open = append(result.Open, *ws)
 	}
-	return result, nil
+	return result, omitted, nil
 }
 
 func (w *WorkflowSession) Abandon(ctx context.Context, identity RequestIdentity, instance, reason string) (WorkflowAbandonResult, error) {
@@ -1024,7 +1027,11 @@ func (w *WorkflowSession) framingLanes() ([]string, error) {
 		return nil, nil
 	}
 	var lanes []string
+	w.framingFull = map[string][]string{}
+	w.framing = true
+	defer func() { w.laneFull, w.framing = nil, false }()
 	for _, call := range inst.Spec.Framing {
+		w.laneFull = nil
 		result, cut, err := w.session.Inject(w.shell, call)
 		if err != nil {
 			return nil, fmt.Errorf("framing lane %s: %w", call.Fn, err)
@@ -1038,9 +1045,27 @@ func (w *WorkflowSession) framingLanes() ([]string, error) {
 		}
 		if text = strings.TrimSpace(text); text != "" {
 			lanes = append(lanes, text)
+			if cut == nil && len(w.laneFull) > 0 {
+				w.framingFull[text] = w.laneFull
+			}
 		}
 	}
 	return lanes, nil
+}
+
+// FramingFullIDs returns the entries a block of the last Framing call served
+// in full, whole: a lane cut for size names none.
+func (w *WorkflowSession) FramingFullIDs(block string) []string {
+	return w.framingFull[block]
+}
+
+// CutRepeats applies the no-repeat rule to the step serves the session
+// renders, as the MCP surface serves them: an injected entry chain or
+// view prints an entry the call proves it holds as its pointer, and tags
+// every entry it serves in full. Framing lanes never cut (composeFraming in
+// the MCP surface). Off by default: the CLI never cuts.
+func (w *WorkflowSession) CutRepeats() {
+	w.cutRepeats = true
 }
 
 // framingCutNotice renders one framing lane's cut in this surface's register,
@@ -1678,6 +1703,7 @@ func deriveWorkflowSummary(id SessionID, events []engine.Event) WorkflowSessionS
 		}
 		result.Open = append(result.Open, WorkflowInstanceSummary{Instance: instance, Procedure: item.procedure, Step: item.step})
 	}
+	result.LateCatches = engine.LateCatches(events)
 	return result
 }
 

@@ -22,6 +22,8 @@ type ShowOptions struct {
 	// Off by default — the body renders right after the envelope, and the
 	// summary is only needed for human drift-review.
 	WithSummary bool
+	// Repeats applies the no-repeat rule; nil serves everything in full.
+	Repeats *Repeats
 	// Width is the target wrap width for the styled renderer's glamour body
 	// (terminal columns). Zero falls back to a sensible default. Ignored by
 	// the plain renderer, which never reflows the body.
@@ -47,17 +49,24 @@ func RenderShow(w io.Writer, entries []types.ShownEntry, opts ShowOptions) {
 		}
 		renderShown(w, shown, opts)
 	}
+	opts.Repeats.WriteWayBack(w)
 }
 
 // ShowText is the plain show output as the MCP surface and engine injection
-// serve it: default options, trailing newlines trimmed.
-func ShowText(entries []types.ShownEntry) string {
+// serve it: default options under r's no-repeat rule, trailing newlines
+// trimmed.
+func ShowText(entries []types.ShownEntry, r *Repeats) string {
 	var b strings.Builder
-	RenderShow(&b, entries, ShowOptions{})
+	RenderShow(&b, entries, ShowOptions{Repeats: r})
 	return strings.TrimRight(b.String(), "\n")
 }
 
 func renderShown(w io.Writer, g types.ShownEntry, opts ShowOptions) {
+	if pointer, held := opts.Repeats.entryPointer(&g.Entry); held {
+		fmt.Fprintln(w, pointer)
+		renderShownChains(w, g, opts)
+		return
+	}
 	writeEnvelope(w, g.Entry, opts)
 	fmt.Fprintln(w)
 	// Top-level `# body` heading with the body demoted beneath it, so an
@@ -65,14 +74,17 @@ func renderShown(w io.Writer, g types.ShownEntry, opts ShowOptions) {
 	// (d-cpt-5wv).
 	fmt.Fprintln(w, "# body")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, mdcompose.DemoteTo(g.Entry.Body, bodyHeadingLevel))
+	fmt.Fprintln(w, opts.Repeats.serveEntry(g.Entry, mdcompose.DemoteTo(g.Entry.Body, bodyHeadingLevel)))
+	renderShownChains(w, g, opts)
+}
 
+func renderShownChains(w io.Writer, g types.ShownEntry, opts ShowOptions) {
 	if len(g.Upstream) > 0 || len(g.UpstreamTruncated) > 0 {
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "# upstream")
 		fmt.Fprintln(w)
 		for _, item := range g.Upstream {
-			renderTreeItem(w, item, g.Entry.DisplayID)
+			renderTreeItem(w, item, g.Entry.DisplayID, opts.Repeats)
 		}
 		renderDirectionCut(w, g.UpstreamTruncated)
 	}
@@ -82,7 +94,7 @@ func renderShown(w io.Writer, g types.ShownEntry, opts ShowOptions) {
 		fmt.Fprintln(w, "# downstream")
 		fmt.Fprintln(w)
 		for _, item := range g.Downstream {
-			renderTreeItem(w, item, g.Entry.DisplayID)
+			renderTreeItem(w, item, g.Entry.DisplayID, opts.Repeats)
 		}
 		renderDirectionCut(w, g.DownstreamTruncated)
 	}
@@ -187,7 +199,7 @@ func writeEnvelope(w io.Writer, e types.GraphEntry, opts ShowOptions) {
 // sub-line follows when the ref carries a desc, and unexpanded children at the
 // depth boundary render as an indented child-level truncation line — never
 // inline on this node.
-func renderTreeItem(w io.Writer, item types.ShowTreeItem, primaryID string) {
+func renderTreeItem(w io.Writer, item types.ShowTreeItem, primaryID string, r *Repeats) {
 	bulletIndent := strings.Repeat("  ", item.Depth-1)
 	subIndent := strings.Repeat("  ", item.Depth)
 
@@ -196,14 +208,23 @@ func renderTreeItem(w io.Writer, item types.ShowTreeItem, primaryID string) {
 	line.WriteString("- ")
 	line.WriteString(treeVerb(item))
 	line.WriteString(" ")
-	line.WriteString(item.TargetID)
-	if qual := treeQualifier(item); qual != "" {
-		line.WriteString(" ")
-		line.WriteString(qual)
+	pointer, held := "", false
+	if item.Entry != nil && !item.ShownAbove && !item.ShownBelow {
+		pointer, held = r.entryPointer(item.Entry)
 	}
-	if sentence := treeSentence(item, primaryID); sentence != "" {
-		line.WriteString(" — ")
-		line.WriteString(sentence)
+	switch {
+	case held:
+		line.WriteString(pointer)
+	default:
+		line.WriteString(item.TargetID)
+		if qual := treeQualifier(item); qual != "" {
+			line.WriteString(" ")
+			line.WriteString(qual)
+		}
+		if sentence := treeSentence(item, primaryID); sentence != "" {
+			line.WriteString(" — ")
+			line.WriteString(sentence)
+		}
 	}
 	fmt.Fprintln(w, line.String())
 

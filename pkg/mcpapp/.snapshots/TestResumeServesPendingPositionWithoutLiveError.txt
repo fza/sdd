@@ -44,6 +44,18 @@ instructions: |
   continuing, and continue through next, carrying this session's handle. If you
   lose your place again later, resume_session with this handle re-serves this
   list in full.
+
+  Every response that starts, resumes or advances the session ends with two
+  questions about texts sdd served you, one per line, such as
+  q <text name>: 2 words after "<a phrase>"? | lost
+  Your next call that advances the session (start_procedure, next, park,
+  abandon) must answer both in answer, in their order and parted by ;, as in
+  reach sdd ; 280: the words each asks for, looked up in its text, or lost
+  for one whose text you no longer see. A response with one question takes
+  one answer; saw no question, answer lost. Never guess. Both right serve
+  repeated instructions, report schemas and framing short; lost or a wrong
+  answer to either serves them in full. List in reread the name of a piece
+  you no longer see: it serves in full again.
 open_instances:
   -
     goal: dialogue freely; start a move when something crystallizes
@@ -140,10 +152,10 @@ open_instances:
     instance: i_2
     instructions: This operation did not finish. Tell the user in a sentence. Retry, saying so, when trying again can help. When it cannot, or has stopped helping, put both choices to the user: retry, or cancel. It can stay pending until they choose. Retry is safe: it reuses the recorded input, and effects already applied are recognized, not repeated. Cancel leaves what exists in place.
     pending_operation:
-      cancel_ref: 14
+      cancel_ref: 20
       command: newEntry
       instance: i_2
-      retry_ref: 14
+      retry_ref: 20
       values:
         branch: main
         entryId: 20260921-120000-s-tac-op1
@@ -156,15 +168,16 @@ open_instances:
     step: write
 participant: Tester
 pending_operation:
-  cancel_ref: 14
+  cancel_ref: 20
   command: newEntry
   instance: i_2
-  retry_ref: 14
+  retry_ref: 20
   values:
     branch: main
     entryId: 20260921-120000-s-tac-op1
     project: test
     source: base
 project: test
+question: <question drawn per response>
 session: <session-1>
 

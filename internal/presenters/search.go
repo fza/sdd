@@ -34,7 +34,10 @@ import (
 // match counts and hybrid RRF scores live on different scales than
 // cosine — but ALL citations within a single result set share whatever
 // scale the active mode uses).
-func RenderSearch(w io.Writer, hits []types.SearchHit) {
+//
+// r applies the no-repeat rule: a held hit prints as its pointer, without its
+// citations. nil serves everything in full.
+func RenderSearch(w io.Writer, hits []types.SearchHit, r *Repeats) {
 	if len(hits) == 0 {
 		fmt.Fprintln(w, "  (no matches)")
 		return
@@ -42,18 +45,23 @@ func RenderSearch(w io.Writer, hits []types.SearchHit) {
 
 	maxScore := globalMaxCitationScore(hits)
 	for _, hit := range hits {
+		if pointer, held := r.entryPointer(&hit.Entry); held {
+			fmt.Fprintf(w, "  %s\n", pointer)
+			continue
+		}
 		entryLineCore(w, &hit.Entry, math.NaN(), hit.Entry.DisplayID)
 		for _, c := range hit.Citations {
 			renderCitation(w, c, maxScore)
 		}
 	}
+	r.WriteWayBack(w)
 }
 
-// SearchText is the search output as the MCP surface serves it, trailing
-// newlines trimmed.
-func SearchText(hits []types.SearchHit) string {
+// SearchText is the search output as the MCP surface serves it under r's
+// no-repeat rule, trailing newlines trimmed.
+func SearchText(hits []types.SearchHit, r *Repeats) string {
 	var b strings.Builder
-	RenderSearch(&b, hits)
+	RenderSearch(&b, hits, r)
 	return strings.TrimRight(b.String(), "\n")
 }
 

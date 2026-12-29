@@ -225,7 +225,7 @@ func (a *Application) viewFromSnapshot(ctx context.Context, identity RequestIden
 		return ViewResult{}, err
 	}
 	var rendered bytes.Buffer
-	presenters.RenderView(&rendered, viewResult)
+	presenters.RenderViewRepeats(&rendered, viewResult, repeatsFor(request.Held, request.Served))
 	// Matched count is a read-side fact owned by the finder; sum it across the
 	// local graph and every queried dependency so "empty" means nothing
 	// rendered anywhere, not just an empty rendered string (which is also false
@@ -260,11 +260,14 @@ func (a *Application) viewFromSnapshot(ctx context.Context, identity RequestIden
 	if matched == 0 && layout.UsesFunction("participant") {
 		knownParticipants = snapshot.graph.AllParticipants()
 	}
+	full, summary := viewResult.ServedIDs()
 	return ViewResult{
 		Project:           runtime.options.Project,
 		Sections:          strings.TrimRight(rendered.String(), "\n"),
 		MatchedCount:      matched,
 		KnownParticipants: knownParticipants,
+		FullIDs:           full,
+		SummaryIDs:        summary,
 	}, nil
 }
 
@@ -844,3 +847,12 @@ func publicProcedureSignature(head *model.Entry) (string, error) {
 }
 
 var errVectorUnavailable = errors.New("vector search requires an Embedder and a SearchIndexStore")
+
+// repeatsFor applies the no-repeat rule for a consumer holding the entries
+// held reports; nil serves everything in full.
+func repeatsFor(held func(id, hash string) bool, served func(id, hash, body string)) *presenters.Repeats {
+	if held == nil {
+		return nil
+	}
+	return &presenters.Repeats{Held: held, Served: served}
+}
