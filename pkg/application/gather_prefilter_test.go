@@ -23,15 +23,19 @@ import (
 const gatherJudge = "test:scripted"
 
 // scriptedScorer scores candidates from a table, 0.5 for any other, fails
-// the candidates it is told to and holds slow ones until the call ends.
+// the candidates it is told to, holds slow ones until the call ends and
+// reads no blind one.
 type scriptedScorer struct {
 	mu      sync.Mutex
 	scores  map[string]float64
 	fail    map[string]bool
 	slow    map[string]bool
+	blind   map[string]bool
 	failAll bool
-	// short answers one score fewer than asked.
+	// short answers one score fewer than asked, in every call or, with a
+	// limit, in a call of more candidates than it.
 	short    bool
+	limit    int
 	maxBatch int
 	requests []llmrelevance.Request
 }
@@ -40,6 +44,22 @@ func (s *scriptedScorer) Direction() llmrelevance.Direction { return llmrelevanc
 func (s *scriptedScorer) MaxBatch() int                     { return s.maxBatch }
 func (s *scriptedScorer) MaxInputTokens() int               { return 0 }
 func (s *scriptedScorer) MaxPairTokens() int                { return 0 }
+
+func (s *scriptedScorer) Reads(candidate llmrelevance.Candidate) bool {
+	return !s.blind[candidate.ID]
+}
+
+// carried reports whether a request held id.
+func (s *scriptedScorer) carried(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, request := range s.requests {
+		if slices.ContainsFunc(request.Candidates, func(c llmrelevance.Candidate) bool { return c.ID == id }) {
+			return true
+		}
+	}
+	return false
+}
 
 func (s *scriptedScorer) Score(ctx context.Context, request llmrelevance.Request) (llmrelevance.Result, error) {
 	for _, candidate := range request.Candidates {
@@ -62,7 +82,7 @@ func (s *scriptedScorer) Score(ctx context.Context, request llmrelevance.Request
 		}
 		result.Scores = append(result.Scores, score)
 	}
-	if s.short {
+	if s.short && len(request.Candidates) > s.limit {
 		result.Scores = result.Scores[:len(result.Scores)-1]
 	}
 	return result, nil
@@ -82,7 +102,7 @@ func prefilterFixture(t *testing.T, scorer *scriptedScorer) *gatherFixture {
 }
 
 func prefilterPolicy(from int) sdd.GroundingPolicy {
-	return sdd.GroundingPolicy{BriefAllBelow: 10_000, Prefilter: true, PrefilterFrom: from}
+	return sdd.GroundingPolicy{Prefilter: true, PrefilterFrom: from}
 }
 
 func TestGather_PrefilterBelowItsThresholdRunsNoCall(t *testing.T) {
@@ -94,10 +114,13 @@ func TestGather_PrefilterBelowItsThresholdRunsNoCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	if scorer.calls() != 0 {
-		t.Fatalf("%d prefilter calls: below verify.prefilter_from the agent judges the briefs", scorer.calls())
+		t.Fatalf("%d prefilter calls: below verify.prefilter_from the agent judges the lines", scorer.calls())
 	}
-	if !strings.Contains(result.Text, "pairs to judge, below verify.prefilter_from (100): judge the briefs") || !strings.Contains(result.Text, "prefilter: off: ") {
+	if !strings.Contains(result.Text, "pairs to judge, below verify.prefilter_from (100): judge the lines yourself") || !strings.Contains(result.Text, "prefilter: off: ") {
 		t.Fatalf("the header should say why the prefilter did not run:\n%s", result.Text)
+	}
+	if strings.Contains(result.Text, "judge the briefs") {
+		t.Fatalf("a check serves lines, so its header should name no briefs:\n%s", result.Text)
 	}
 }
 
@@ -162,22 +185,55 @@ func TestGather_PrefilterOnlySortsUntilTheRecallBoundHolds(t *testing.T) {
 	}
 }
 
-func TestGather_CalibratedPrefilterSetsAsideAndServesInFull(t *testing.T) {
+func rankedID(i int) string { return fmt.Sprintf("20260102-%02d%02d00-s-tac-rnk", i/60, i%60) }
+
+// Below the first recall stage the best five scores are marked and the
+// scored candidates past the next DoubtLines are listed as lower ranks: listed, so
+// a verdict may answer them, but not shown, so publish records no implicit
+// dismissal for them.
+func TestGather_UncalibratedPrefilterListsTheLowerRanksUnmarked(t *testing.T) {
+	scorer := &scriptedScorer{scores: map[string]float64{}}
+	f := prefilterFixture(t, scorer)
+	for i := range model.FallbackMarks + model.DoubtLines + 15 {
+		id := rankedID(i)
+		f.write(t, id, "gap", fmt.Sprintf("Ranked gap %d.", i), "topics:\n  - testing/ranked\n")
+		scorer.scores[id] = 0.99 - float64(i)/1000
+	}
+	application := f.app(t, prefilterPolicy(1), nil)
+	result, err := gather(t, application, sdd.GatherRequest{Draft: "A draft about ranked gaps.", Topics: []string{"testing/ranked"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := rankedID(model.FallbackMarks + model.DoubtLines + 14)
+	top := rankedID(0)
+	if !slices.Contains(result.SummaryIDs, top) || slices.Contains(result.SummaryIDs, last) || len(result.SummaryIDs) != model.FallbackMarks+model.DoubtLines {
+		t.Fatalf("%d shown: the five marked and the next lines in doubt should show and the rest go unshown:\n%s", len(result.SummaryIDs), result.Text)
+	}
+	if !strings.HasPrefix(lineOf(result.Text, top), "! .99") || !strings.HasPrefix(lineOf(result.Text, rankedID(model.FallbackMarks)), "  .") {
+		t.Fatalf("the five best scores should carry the mark and the next none:\n%s", result.Text)
+	}
+	if !strings.Contains(result.Text, "\n## lower ranks (") || !strings.Contains(result.Text+"\n", "\n  "+last+"  Ranked gap 119.\n") {
+		t.Fatalf("the lower ranks should be listed by ID and first summary sentence:\n%s", result.Text)
+	}
+}
+
+func TestGather_CalibratedPrefilterSetsAsideAndMarks(t *testing.T) {
 	scorer := &scriptedScorer{scores: map[string]float64{gatherAlpha: 0.95, gatherBeta: 0.0, gatherUnrelated: 0.01}}
 	f := prefilterFixture(t, scorer)
-	f.relevance = calibratedLedger(t)
+	f.relevance, f.proofs = calibratedLedger(t), provenThreshold(t)
 	application := f.app(t, prefilterPolicy(1), nil)
 	result, err := gather(t, application, sdd.GatherRequest{Draft: "A draft about alpha."})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.FullIDs) != 1 || result.FullIDs[0] != gatherAlpha {
-		t.Fatalf("full %v: a score above the relevant threshold should be served in full", result.FullIDs)
+	if len(result.FullIDs) != 0 || !strings.HasPrefix(lineOf(result.Text, gatherAlpha), "! .95") {
+		t.Fatalf("full %v: a score above the relevant threshold should be a marked line, not served in full:\n%s", result.FullIDs, result.Text)
 	}
-	line := setAsideLine(result.Text, model.SetAsideFiltered)
-	lowSetAside := (strings.Contains(line, gatherBeta) || slices.Contains(result.SummaryIDs, gatherBeta)) && (strings.Contains(line, gatherUnrelated) || slices.Contains(result.SummaryIDs, gatherUnrelated))
-	if !lowSetAside || strings.Contains(line, gatherAlpha) || len(result.SummaryIDs) != 2 {
-		t.Fatalf("scores below the calibrated threshold should be set aside, but for the audit lines:\n%s", result.Text)
+	if slices.Contains(result.SummaryIDs, gatherBeta) || slices.Contains(result.SummaryIDs, gatherUnrelated) || setAsideCount(result.Text, model.SetAsideFiltered) < 2 {
+		t.Fatalf("scores below the calibrated threshold should be set aside:\n%s", result.Text)
+	}
+	if strings.Contains(result.Text, gatherBeta) && !slices.Contains(result.SummaryIDs, gatherBeta) {
+		t.Fatalf("a set-aside entry should be counted without its ID:\n%s", result.Text)
 	}
 }
 
@@ -196,7 +252,7 @@ func TestGather_PrefilterFailureLeavesEveryAffectedCandidateToJudge(t *testing.T
 		t.Run(tc.name, func(t *testing.T) {
 			scorer := &scriptedScorer{fail: tc.fail, failAll: tc.all, short: tc.short, maxBatch: 1, scores: map[string]float64{gatherAlpha: 0.95, gatherBeta: 0.0, gatherUnrelated: 0.0}}
 			f := prefilterFixture(t, scorer)
-			f.relevance = calibratedLedger(t)
+			f.relevance, f.proofs = calibratedLedger(t), provenThreshold(t)
 			application := f.app(t, prefilterPolicy(1), nil)
 			result, err := gather(t, application, sdd.GatherRequest{Draft: "A draft about alpha."})
 			if err != nil {
@@ -207,8 +263,8 @@ func TestGather_PrefilterFailureLeavesEveryAffectedCandidateToJudge(t *testing.T
 			}
 			for id := range tc.fail {
 				line := lineOf(result.Text, id)
-				if line == "" || strings.Contains(line, "score") || !strings.HasPrefix(line, "- ") {
-					t.Fatalf("failed candidate %s should be listed to judge, unscored:\n%s", id, result.Text)
+				if line == "" || !strings.HasPrefix(line[1:], " ?") {
+					t.Fatalf("failed candidate %s should be listed as a line, marked not judged:\n%s", id, result.Text)
 				}
 			}
 		})
@@ -254,9 +310,9 @@ func TestGather_PrefilterNoteNamesTheScoreOrderOnlyOverScores(t *testing.T) {
 	}
 }
 
-// A scorer taking one pair per call rates each candidate in a call of its
-// own: a failed or slow call costs only its candidate, under a deadline of
-// its own.
+// A scorer taking one pair per call, as chat does at the end of its
+// halving, rates each candidate in a call of its own: a failed or slow
+// call costs only its candidate, under a deadline of its own.
 func TestGather_OnePairCallsLoseOnlyTheLostCall(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -271,7 +327,7 @@ func TestGather_OnePairCallsLoseOnlyTheLostCall(t *testing.T) {
 			f := newGatherFixture(t)
 			f.seed(t)
 			f.prefilter = sdd.Prefilter{Scorer: llmrelevance.Bounded(inner, 200*time.Millisecond), Judge: gatherJudge}
-			f.relevance = calibratedLedger(t)
+			f.relevance, f.proofs = calibratedLedger(t), provenThreshold(t)
 			application := f.app(t, prefilterPolicy(1), nil)
 			result, err := gather(t, application, sdd.GatherRequest{Draft: "A draft about alpha."})
 			if err != nil {
@@ -280,8 +336,8 @@ func TestGather_OnePairCallsLoseOnlyTheLostCall(t *testing.T) {
 			if !strings.Contains(result.Text, "prefilter: partial") || !strings.Contains(result.Text, ", 1 unanswered and left to judge (") {
 				t.Fatalf("one lost call should cost only its candidate and leave the pass partial:\n%s", result.Text)
 			}
-			if !slices.Contains(result.FullIDs, gatherAlpha) {
-				t.Fatalf("the answered calls should keep their scores: %v", result.FullIDs)
+			if !strings.HasPrefix(lineOf(result.Text, gatherAlpha), "! .95") {
+				t.Fatalf("the answered calls should keep their scores:\n%s", result.Text)
 			}
 		})
 	}
@@ -304,64 +360,100 @@ func calibratedLedger(t *testing.T) *localadapter.MemoryRelevanceStore {
 	return store
 }
 
+// provenThreshold holds 189 replayed checks by gatherJudge, each keeping its
+// needed entry at calibratedLedger's score: a full proof of the threshold
+// that moves none of its thresholds.
+func provenThreshold(t *testing.T) *localadapter.MemoryProofStore {
+	t.Helper()
+	var records model.ProofRecords
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := range 189 {
+		records.Replays = append(records.Replays, model.ReplayCheck{
+			Subject: fmt.Sprintf("20250701-%06d-d-tac-rpl", i), Judge: gatherJudge, At: at, GraphSize: 100000,
+			Candidates: []model.ReplayCandidate{{ID: fmt.Sprintf("20250102-%06d-s-tac-ned", i), Score: 200, Needed: true}},
+		})
+	}
+	segment, err := relevance.EncodeProofs(records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := localadapter.NewMemoryProofStore()
+	if err := store.Append(t.Context(), segment); err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+// lineOf returns the marked line that lists id, empty when none does.
 func lineOf(text, id string) string {
 	for _, line := range strings.Split(text, "\n") {
-		if strings.HasPrefix(line, "- "+id) {
+		if regexp.MustCompile(`^[! ] (\?|\.\d\d|1\.0) `).MatchString(line) && strings.Contains(line, "  "+id) {
 			return line
 		}
 	}
 	return ""
 }
 
-func setAsideLine(text, reason string) string {
+// setAsideCount returns the count a check gives reason, 0 when it names none.
+func setAsideCount(text, reason string) int {
 	for _, line := range strings.Split(text, "\n") {
-		if strings.HasPrefix(line, "- "+reason+":") {
-			return line
+		var count int
+		if strings.HasSuffix(line, " "+reason) {
+			_, err := fmt.Sscanf(strings.TrimSpace(line), "%d", &count)
+			if err == nil {
+				return count
+			}
 		}
 	}
-	return ""
+	return 0
 }
 
-func TestGather_ShowsAShareOfTheSetAsidesBlind(t *testing.T) {
+// No set-aside returns among the lines to judge: the hiding rules rest on
+// replay proofs, not on samples the agent answers.
+func TestGather_ShowsNoSetAsideBlind(t *testing.T) {
 	scorer := &scriptedScorer{scores: map[string]float64{gatherAlpha: 0.95}}
 	f := prefilterFixture(t, scorer)
-	f.relevance = calibratedLedger(t)
+	f.relevance, f.proofs = calibratedLedger(t), provenThreshold(t)
 	application := f.app(t, prefilterPolicy(1), nil)
 	result, err := gather(t, application, sdd.GatherRequest{Draft: "A draft about alpha."})
 	if err != nil {
 		t.Fatal(err)
 	}
-	setAside := setAsideLine(result.Text, model.SetAsideFiltered)
-	var audited []string
-	for _, id := range result.SummaryIDs {
-		if line := lineOf(result.Text, id); line != "" && !strings.Contains(setAside, id) {
-			audited = append(audited, id)
-		}
+	if setAsideCount(result.Text, model.SetAsideFiltered) == 0 || !slices.Equal(result.SummaryIDs, []string{gatherAlpha}) {
+		t.Fatalf("every candidate below the cut should be set aside, none shown blind:\n%s", result.Text)
 	}
-	if len(audited) != 2 {
-		t.Fatalf("audited %v: ceil(3%%) of the 34 set-asides should be shown blind to judge:\n%s", audited, result.Text)
-	}
-	if strings.Contains(result.Text, "· score") {
-		t.Fatalf("no line should show a score that tells a sample apart:\n%s", result.Text)
-	}
-	again, err := gather(t, application, sdd.GatherRequest{Draft: "A draft about alpha."})
+}
+
+// Without a proof the threshold hides nothing and the gather names what it
+// would have set aside.
+func TestGather_ThresholdWithoutAProofHidesNothing(t *testing.T) {
+	scorer := &scriptedScorer{scores: map[string]float64{gatherAlpha: 0.95, gatherBeta: 0.0, gatherUnrelated: 0.01}}
+	f := prefilterFixture(t, scorer)
+	f.relevance = calibratedLedger(t)
+	result, err := gather(t, f.app(t, prefilterPolicy(1), nil), sdd.GatherRequest{Draft: "A draft about alpha."})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(again.SummaryIDs, result.SummaryIDs) {
-		t.Fatal("a repeated gather of one graph should audit the same entries")
+	if setAsideCount(result.Text, model.SetAsideFiltered) != 0 || !slices.Contains(result.SummaryIDs, gatherBeta) || !slices.Contains(result.SummaryIDs, gatherUnrelated) {
+		t.Fatalf("a threshold without a proof should set nothing aside:\n%s", result.Text)
+	}
+	if !regexp.MustCompile(`; the threshold holds no step to hide at and would set aside \d+`).MatchString(result.Text) {
+		t.Fatalf("the prefilter note should name what the threshold would have set aside:\n%s", result.Text)
+	}
+	if !strings.HasPrefix(lineOf(result.Text, gatherAlpha), "! .95") {
+		t.Fatalf("marking a line likely bearing hides nothing and holds without a proof:\n%s", result.Text)
 	}
 }
 
 func TestGroundingStatus_ReportsTheJudgesCalibration(t *testing.T) {
 	f := prefilterFixture(t, &scriptedScorer{})
-	f.relevance = calibratedLedger(t)
+	f.relevance, f.proofs = calibratedLedger(t), provenThreshold(t)
 	application := f.app(t, prefilterPolicy(1), nil)
-	status, err := application.GroundingStatus(t.Context(), sdd.RequestIdentity{Subject: "tester"}, gatherProject, sdd.GroundingStatusRequest{})
+	status, err := application.GroundingStatus(t.Context(), sdd.RequestIdentity{Subject: "tester"}, gatherProject, sdd.GroundingStatusRequest{Verbose: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"judge: " + gatherJudge, "labels: 189 referenced", "thresholds: set aside below 0.784", "audit: 3% of set-asides shown blind", "precision: 189 of 189 pairs passed in full were referenced"} {
+	for _, want := range []string{"judge: " + gatherJudge, "labels: 189 referenced", "thresholds: set aside below 0.784", "threshold: full · proof: 0 of 189 needed entries hidden in 189 replays", "precision: 189 of 189 live labelled pairs passed in full were referenced"} {
 		if !strings.Contains(status.Text, want) {
 			t.Errorf("status lacks %q:\n%s", want, status.Text)
 		}
@@ -370,7 +462,7 @@ func TestGroundingStatus_ReportsTheJudgesCalibration(t *testing.T) {
 
 // A judge change computes its recall bound from the stored labelled pairs once
 // the new judge has scored them.
-func TestRescoreRelevance_CalibratesANewJudgeFromStoredLabels(t *testing.T) {
+func TestUpdateGrounding_CalibratesANewJudgeFromStoredLabels(t *testing.T) {
 	f := newGatherFixture(t)
 	var batch model.RelevanceBatch
 	subject := "20260201-000000-d-tac-sub"
@@ -392,24 +484,24 @@ func TestRescoreRelevance_CalibratesANewJudgeFromStoredLabels(t *testing.T) {
 	application := f.app(t, prefilterPolicy(1), nil)
 	identity := sdd.RequestIdentity{Subject: "tester"}
 
-	before, err := application.GroundingStatus(t.Context(), identity, gatherProject, sdd.GroundingStatusRequest{})
+	before, err := application.GroundingStatus(t.Context(), identity, gatherProject, sdd.GroundingStatusRequest{Verbose: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(before.Text, "unscored: 189 labelled pairs") || !strings.Contains(before.Text, "thresholds: none yet") {
 		t.Fatalf("a new judge should start without thresholds and name the unscored pairs:\n%s", before.Text)
 	}
-	result, err := application.RescoreRelevance(t.Context(), identity, gatherProject)
+	updated, err := application.UpdateGrounding(t.Context(), identity, gatherProject, sdd.GroundingUpdateRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Scored != 189 || scorer.calls() != 1 {
+	if result := updated.Scored; result.Scored != 189 || scorer.calls() != 1 {
 		t.Fatalf("result %+v after %d calls: one pass should score every labelled pair", result, scorer.calls())
 	}
 	if !strings.Contains(scorer.requests[0].Subject, "The subject decision.") {
 		t.Fatal("each pair should be scored from its later entry, the one that judged it")
 	}
-	after, err := application.GroundingStatus(t.Context(), identity, gatherProject, sdd.GroundingStatusRequest{})
+	after, err := application.GroundingStatus(t.Context(), identity, gatherProject, sdd.GroundingStatusRequest{Verbose: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -418,13 +510,13 @@ func TestRescoreRelevance_CalibratesANewJudgeFromStoredLabels(t *testing.T) {
 	}
 }
 
-// An entry the prefilter serves in full that the consumer already holds prints
-// as its pointer, and still counts as read; opened by ID it is the way back
-// and serves in full.
+// A marked line whose entry the consumer already holds prints its pointer,
+// and still counts as shown; opened by ID it is the way back and serves in
+// full.
 func TestGather_RelevantEntryTheConsumerHoldsPrintsAsItsPointer(t *testing.T) {
 	scorer := &scriptedScorer{scores: map[string]float64{gatherAlpha: 0.95, gatherBeta: 0.0, gatherUnrelated: 0.01}}
 	f := prefilterFixture(t, scorer)
-	f.relevance = calibratedLedger(t)
+	f.relevance, f.proofs = calibratedLedger(t), provenThreshold(t)
 	application := f.app(t, prefilterPolicy(1), nil)
 	held := func(id, _ string) bool { return id == gatherAlpha }
 	pointer := gatherAlpha + " — The alpha entry is about alpha matters. (served in full above or in the result before)"
@@ -439,8 +531,8 @@ func TestGather_RelevantEntryTheConsumerHoldsPrintsAsItsPointer(t *testing.T) {
 	if !strings.Contains(result.Text, presenters.GatherWayBack) {
 		t.Fatalf("the pointer should name the way back:\n%s", result.Text)
 	}
-	if !slices.Contains(result.FullIDs, gatherAlpha) {
-		t.Fatalf("the pointed entry should still count as read in full: %v", result.FullIDs)
+	if !slices.Contains(result.SummaryIDs, gatherAlpha) {
+		t.Fatalf("the pointed entry should still count as shown: %v", result.SummaryIDs)
 	}
 
 	opened, err := gather(t, application, sdd.GatherRequest{Draft: "A draft about alpha.", IDs: []string{gatherAlpha}, Held: held})

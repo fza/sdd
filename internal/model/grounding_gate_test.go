@@ -13,6 +13,7 @@ func gateReading() *model.Reading {
 	r.Fold(model.ReadPayload{
 		Reads:  []model.GroundingRead{{Mode: model.GroundingSemantic, Text: "q", IDs: []string{"a"}}, {Mode: model.GroundingKeyword, Text: "t", IDs: []string{"b"}}},
 		Full:   []string{"b"},
+		Marked: []string{"a"},
 		Corpus: model.NewCorpusMark([]string{"a", "b"}),
 	})
 	return &r
@@ -27,21 +28,36 @@ func TestGroundingEvidence_OwedReads(t *testing.T) {
 	if !slices.Equal(owed, []string{"the listing of topic cli/ux"}) {
 		t.Fatalf("owed = %v, want the unlisted draft topic only", owed)
 	}
-	var briefs model.Reading
-	briefs.Fold(model.ReadPayload{Reads: []model.GroundingRead{{Mode: model.GroundingBriefs, IDs: []string{"a"}}}})
-	if owed := (model.GroundingEvidence{Reading: &briefs, Topics: []model.TopicPath{topic}}).OwedReads(); len(owed) != 0 {
-		t.Fatalf("the all-briefs mode owes nothing, got %v", owed)
+}
+
+// A project without an embedding model owes no search by meaning; one with
+// a model does.
+func TestGroundingEvidence_OwesNoSearchByMeaningWithoutAnEmbeddingModel(t *testing.T) {
+	var keyword model.Reading
+	keyword.Fold(model.ReadPayload{Reads: []model.GroundingRead{{Mode: model.GroundingKeyword, Text: "t", IDs: []string{"a"}}}, Corpus: model.NewCorpusMark([]string{"a"})})
+	if owed := (model.GroundingEvidence{Reading: &keyword, WithoutEmbedder: true}).OwedReads(); len(owed) != 0 {
+		t.Fatalf("owed = %v: without an embedding model the keyword search and listings should suffice", owed)
+	}
+	if owed := (model.GroundingEvidence{Reading: &keyword}).OwedReads(); !slices.Equal(owed, []string{"the semantic search"}) {
+		t.Fatalf("owed = %v: with an embedding model the search by meaning should stay owed", owed)
 	}
 }
 
-func TestGroundingEvidence_FullReadsAndVerdicts(t *testing.T) {
+// A marked line owes an answer; an entry opened in full without the mark owes
+// none.
+func TestGroundingEvidence_MarkedLinesAndVerdicts(t *testing.T) {
 	e := model.GroundingEvidence{Reading: gateReading()}
-	if open := e.OpenFullReads(); !slices.Equal(open, []string{"b"}) {
-		t.Fatalf("open = %v, want the entry served in full", open)
+	if open := e.OpenMarked(); !slices.Equal(open, []string{"a"}) {
+		t.Fatalf("open = %v: the marked line should owe an answer and the opened entry none", open)
 	}
-	e.Verdicts = []model.GroundingVerdict{{IDs: []string{"b", "z"}, Code: model.VerdictCovered}}
-	if open := e.OpenFullReads(); len(open) != 0 {
-		t.Fatalf("a verdict should answer the full read, got %v", open)
+	e.Answered = []string{"a"}
+	if open := e.OpenMarked(); len(open) != 0 {
+		t.Fatalf("open = %v: a reference should answer the marked line", open)
+	}
+	e.Answered = nil
+	e.Verdicts = []model.GroundingVerdict{{IDs: []string{"a", "z"}, Code: model.VerdictCovered}}
+	if open := e.OpenMarked(); len(open) != 0 {
+		t.Fatalf("open = %v: a verdict should answer the marked line", open)
 	}
 	if unlisted := e.UnlistedVerdicts(); !slices.Equal(unlisted, []string{"z"}) {
 		t.Fatalf("unlisted = %v, want the verdict ID no read listed", unlisted)

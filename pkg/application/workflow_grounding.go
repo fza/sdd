@@ -2,11 +2,9 @@ package application
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/networkteam/sdd/internal/engine"
 	"github.com/networkteam/sdd/internal/model"
@@ -116,6 +114,7 @@ func (w *WorkflowSession) groundingEvidence(ctx *engine.Context, loadGraph func(
 	evidence := model.GroundingEvidence{
 		Reading: ctx.Reading, Kind: model.Kind(kind),
 		Answered: captureAnswered(ctx.Store), Verdicts: storeVerdicts(ctx.Store), Own: w.ownEntries(ctx.Instance),
+		WithoutEmbedder: !runtime.searchesByMeaning(),
 	}
 	if evidence.Exempt() {
 		return model.GroundingEvidence{}, false, nil
@@ -156,10 +155,10 @@ func (w *WorkflowSession) groundingRefusals(ctx *engine.Context) ([]string, erro
 	if len(unlisted) > 0 {
 		refusals = append(refusals, "entries landed since the reading began: "+strings.Join(unlisted, ", ")+": "+gather+" to list them, then report again")
 	}
-	open := evidence.OpenFullReads()
+	open := evidence.OpenMarked()
 	if len(open) > 0 {
-		refusals = append(refusals, "entries served in full end neither in refs nor in verdicts: "+strings.Join(open, ", ")+
-			": report each in refs or in verdicts [{ids, code}] (codes: "+strings.Join(model.GroundingVerdictCodes(), ", ")+")")
+		refusals = append(refusals, "lines marked ! end neither in refs nor in verdicts: "+strings.Join(open, ", ")+
+			": report each in verdicts [{ids, code}] (codes: "+strings.Join(model.GroundingVerdictCodes(), ", ")+"), or open it with "+gather+" and ids, then reference it in refs")
 	}
 	unlistedVerdicts := evidence.UnlistedVerdicts()
 	if len(unlistedVerdicts) > 0 {
@@ -248,7 +247,8 @@ func contextGraph(ctx *engine.Context) func() (*model.Graph, error) {
 // storeCaptureRelevance writes the reader records of the capture and of its
 // deep verifier's findings, keyed to the entry it published, and the flips
 // of the implicit dismissals its references join, into the project's
-// relevance ledger.
+// relevance ledger, and the tally and misses of its check into the proof
+// records (model.CaptureProofs).
 func (w *WorkflowSession) storeCaptureRelevance(ctx *engine.Context, project ProjectID, entryID string) error {
 	runtime, err := w.targetRuntime(project, AccessWrite)
 	if err != nil {
@@ -279,25 +279,8 @@ func (w *WorkflowSession) storeCaptureRelevance(ctx *engine.Context, project Pro
 	if err := runtime.appendRelevance(w.ctx, batch); err != nil {
 		return err
 	}
-	return applyDriftRule(w.ctx, runtime, w.app.clock.Now())
-}
-
-// applyDriftRule steps the current judge's set-aside threshold down when the
-// latest audit labels show too many misses.
-func applyDriftRule(ctx context.Context, runtime *ProjectRuntime, now time.Time) error {
-	judge := runtime.options.Prefilter.Judge
-	if judge == "" {
-		return nil
-	}
-	ledger, err := runtime.relevanceLedger(ctx)
-	if err != nil {
-		return err
-	}
-	step, due := model.DriftStepDue(ledger.Labels(judge), ledger.Steps(), judge, now)
-	if !due {
-		return nil
-	}
-	return runtime.appendRelevance(ctx, model.RelevanceBatch{Steps: []model.DriftStep{step}})
+	evidence := model.CaptureEvidence{Answered: answered, Findings: findings, Words: w.session.UserWords(ctx.Instance)}
+	return runtime.appendProofs(w.ctx, model.CaptureProofs(entryID, ctx.Reading, evidence, w.app.clock.Now()))
 }
 
 // openedHidden returns the entries a verifier reading of the capture served

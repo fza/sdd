@@ -19,7 +19,6 @@ var responseSchemas embed.FS
 var (
 	preflightSchema    = mustSchema("preflight.json")
 	writingGuideSchema = mustSchema("writing_guide.json")
-	gatherQuerySchema  = mustSchema("gather_query.json")
 	summarySchema      = mustSchema("summary.json")
 	summaryOnlySchema  = mustSchema("summary_only.json")
 	titleSchema        = mustSchema("title.json")

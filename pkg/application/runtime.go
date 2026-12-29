@@ -19,6 +19,8 @@ type ProjectRuntime struct {
 	options ProjectRuntimeOptions
 	// connected is shared by the copies a read takes of the runtime.
 	connected *connectedFailures
+	// rankings holds the deep reading's ranking passes, begun at gather.
+	rankings *rankingJobs
 }
 
 type ProjectRuntimeOptions struct {
@@ -42,6 +44,15 @@ type ProjectRuntimeOptions struct {
 	SearchIndex SearchIndexStore
 	LLM         llm.Runner
 	Finalizers  []MutationFinalizer
+	// Ranking sets the deep verifier's ranking judge apart from Prefilter;
+	// the zero value ranks with Prefilter.
+	Ranking Ranking
+	// Proofs keeps the proof records that gate the hiding rules; nil keeps
+	// none, so no rule holds a proof.
+	Proofs ProofStore
+	// CalibrationRuns admits one background calibration of the project at
+	// a time and shares its state with other processes; nil runs none.
+	CalibrationRuns CalibrationRuns
 	// Events is the project event store; nil leaves the project without one.
 	Events EventStore
 	// Prefilter is the relevance scorer gather runs under
@@ -324,7 +335,7 @@ func NewProjectRuntime(options ProjectRuntimeOptions) (*ProjectRuntime, error) {
 			Graph:  options.Graph, Finalizers: options.Finalizers,
 		}
 	}
-	return &ProjectRuntime{options: options, connected: &connectedFailures{}}, nil
+	return &ProjectRuntime{options: options, connected: &connectedFailures{}, rankings: &rankingJobs{}}, nil
 }
 
 func (r *ProjectRuntime) Project() ProjectRef {

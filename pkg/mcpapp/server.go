@@ -55,6 +55,9 @@ type Options struct {
 	// framing carries each notice once per server, the info tool on every
 	// call.
 	Updates UpdateNotifier
+	// OnRequest runs as each request arrives at a server New builds; nil for
+	// none.
+	OnRequest func()
 }
 
 // UpdateNotifier tells whether a newer SDD release than the running one is
@@ -153,6 +156,9 @@ func New(opts Options) (*Server, error) {
 		}),
 	}
 	s.mcp.AddReceivingMiddleware(s.refuseWhileClosing)
+	if opts.OnRequest != nil {
+		s.mcp.AddReceivingMiddleware(noteRequest(opts.OnRequest))
+	}
 	err = tools.register(s.mcp)
 	if err != nil {
 		return nil, err
@@ -170,6 +176,16 @@ func (s *Server) RunStdio(ctx context.Context) error {
 func (s *Server) Run(ctx context.Context, transport mcp.Transport) error {
 	runErr := s.mcp.Run(ctx, transport)
 	return errors.Join(runErr, s.Shutdown(context.Background()))
+}
+
+// noteRequest reports each request the server receives before it runs.
+func noteRequest(onRequest func()) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			onRequest()
+			return next(ctx, method, req)
+		}
+	}
 }
 
 func (s *Server) refuseWhileClosing(next mcp.MethodHandler) mcp.MethodHandler {

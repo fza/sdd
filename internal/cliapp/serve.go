@@ -121,6 +121,9 @@ func serveCmd(launchCachePrune func(dir, logPath string) error, updates updateSo
 				stopTimer()
 				<-timerDone
 			}()
+			activity := newCallActivity()
+			stopBackground := startServedBackground(ctx, application, identity, watch.served().access.project, activity)
+			defer stopBackground()
 			go checker.Run(timerCtx)
 			var cacheNotice func(context.Context) string
 			if launchCachePrune != nil {
@@ -133,6 +136,7 @@ func serveCmd(launchCachePrune func(dir, logPath string) error, updates updateSo
 				OutputSchema:    cmd.Bool("output-schema"),
 				MCPOutputTokens: cmd.Int("mcp-output-tokens"),
 				Updates:         checker,
+				OnRequest:       activity.touch,
 				BeforeCall: func(ctx context.Context, session string) (context.Context, mcpserver.Notices, error) {
 					call, notice, err := watch.admit(ctx, session)
 					notices := mcpserver.Notices{Config: notice}
@@ -722,7 +726,23 @@ func buildServedProject(ctx context.Context, cmd *cli.Command, timeoutFlag strin
 	if err != nil {
 		return nil, err
 	}
-	prefilter, err := projectPrefilter(cfg)
+	sizes, err := chatBatchSizes(locations.StateRoot)
+	if err != nil {
+		return nil, err
+	}
+	prefilter, err := projectPrefilter(cfg, statsSink(), sizes)
+	if err != nil {
+		return nil, err
+	}
+	ranking, err := projectRanking(cfg, statsSink(), sizes)
+	if err != nil {
+		return nil, err
+	}
+	proofs, err := proofStore(locations.StateRoot, baseRepoKey)
+	if err != nil {
+		return nil, err
+	}
+	calibrationRuns, err := localadapter.NewFilesystemCalibrationRuns(relevanceLedgerDir(locations.StateRoot, baseRepoKey))
 	if err != nil {
 		return nil, err
 	}
@@ -733,6 +753,7 @@ func buildServedProject(ctx context.Context, cmd *cli.Command, timeoutFlag strin
 		Connected: rounds,
 		Embedder:  embeddings, SearchIndex: optionalSearchIndex(embeddings, baseIndex), RuneCap: runeCap,
 		LLM: runner, Events: events, Relevance: verdicts, Prefilter: prefilter,
+		Ranking: ranking, Proofs: proofs, CalibrationRuns: calibrationRuns,
 		HandEdits: localadapter.GitHandEdits{GraphDir: graphDir},
 		Grounding: groundingPolicy(cfg), Verifier: verifierPolicy(cfg), ContextTokens: cfg.LLM.ContextTokens,
 		Checkout: os.DirFS(workRoot), Commits: git.CLI{Dir: workRoot}, Git: localadapter.GitHistory{Dir: workRoot},

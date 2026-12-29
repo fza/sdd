@@ -40,7 +40,7 @@ func TestNewPrefilter(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			prefilter, err := factory.NewPrefilter(tc.cfg, nil)
+			prefilter, err := factory.NewPrefilter(tc.cfg, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -68,7 +68,7 @@ func TestNewPrefilter_RefusesABadBlock(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := factory.NewPrefilter(tc.cfg, nil)
+			_, err := factory.NewPrefilter(tc.cfg, nil, nil)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("NewPrefilter = %v, should name the problem", err)
 			}
@@ -76,9 +76,49 @@ func TestNewPrefilter_RefusesABadBlock(t *testing.T) {
 	}
 }
 
+// The chat judge names its prompt revision, carries the scan after writing and
+// starts at the batch size remembered for it.
+func TestNewPrefilter_TheChatJudgeCarriesItsScanAndBatchSize(t *testing.T) {
+	sizes := &relevance.MemoryBatchSizes{}
+	err := sizes.Lower("chat:haiku", 25)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat, err := factory.NewPrefilter(model.LLMPrefilterConfig{Provider: "claude-cli", Model: "haiku"}, nil, sizes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chat.Revision != llmops.ChatRevision() || chat.Scan == nil {
+		t.Fatal("the chat judge should name its prompt revision and carry the scan after writing")
+	}
+	if chat.Scorer.MaxBatch() != 25 {
+		t.Fatalf("MaxBatch = %d: the judge should start at the size remembered for it", chat.Scorer.MaxBatch())
+	}
+	if relevance.Reads(chat.Scorer, relevance.Candidate{ID: "a", Text: "kind: gap\n\nA body."}) {
+		t.Fatal("the composed chat judge should read no candidate without a line")
+	}
+}
+
+// A dedicated judge reads no prompt and answers no question: it names no
+// revision and carries no scan, and keeps its provider's batch size.
+func TestNewPrefilter_ADedicatedJudgeHasNoScan(t *testing.T) {
+	sizes := &relevance.MemoryBatchSizes{}
+	err := sizes.Lower("cohere:aws/cohere/rerank-v3.5", 25)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rerank, err := factory.NewPrefilter(model.LLMPrefilterConfig{Provider: "cohere", APIKeys: map[string]string{"cohere": "k"}}, nil, sizes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rerank.Revision != "" || rerank.Scan != nil || rerank.Scorer.MaxBatch() != 1000 {
+		t.Fatalf("revision %q, scan %v, batch %d: a dedicated judge has neither prompt nor scan and sends full batches", rerank.Revision, rerank.Scan, rerank.Scorer.MaxBatch())
+	}
+}
+
 // Without a model of its own the judge is named after the default model.
 func TestNewPrefilter_DefaultModelNamesTheJudge(t *testing.T) {
-	chat, err := factory.NewPrefilter(model.LLMPrefilterConfig{}, nil)
+	chat, err := factory.NewPrefilter(model.LLMPrefilterConfig{}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +143,7 @@ func TestNewPrefilter_RetriesAfterTheDelayA429AsksFor(t *testing.T) {
 		_, _ = io.WriteString(w, `{"results":[{"index":0,"relevance_score":0.5}]}`)
 	}))
 	t.Cleanup(server.Close)
-	prefilter, err := factory.NewPrefilter(model.LLMPrefilterConfig{Provider: "cohere", Endpoint: server.URL, APIKeys: map[string]string{"cohere": "k"}}, nil)
+	prefilter, err := factory.NewPrefilter(model.LLMPrefilterConfig{Provider: "cohere", Endpoint: server.URL, APIKeys: map[string]string{"cohere": "k"}}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
