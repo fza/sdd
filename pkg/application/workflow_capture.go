@@ -257,7 +257,7 @@ func (w *WorkflowSession) stagedAt(position uint64) (map[string]string, error) {
 
 func (w *WorkflowSession) capturePreflightCurrent(ctx *engine.Context) (bool, error) {
 	state, err := w.capturePreflightState(ctx)
-	return state.current, err
+	return state.current && (state.accepted || state.held), err
 }
 
 // preflightHeld reports whether the current input's high pre-flight findings
