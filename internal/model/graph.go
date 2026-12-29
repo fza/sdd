@@ -17,6 +17,7 @@ type Graph struct {
 	RefsTo       map[string][]string // reverse index: entry ID -> IDs that reference it
 	ClosedBy     map[string][]string // reverse index: entry ID -> IDs that close it
 	SupersededBy map[string][]string // reverse index: entry ID -> IDs that supersede it
+	ApprovedBy   map[string][]string // reverse index: entry ID -> IDs that approve it
 	// crossRefsTo is the reverse index of refs to other repos' entries:
 	// cross-repo ID -> IDs in this graph that reference it.
 	crossRefsTo map[string][]string
@@ -39,6 +40,8 @@ type Graph struct {
 	// repo's cache, "" for the local graph. Embedded (binary-scoped) entries
 	// stay bare regardless — they are identical in every member graph.
 	repoID RepoID
+	// marks holds AgentMarks, derived once on first read.
+	marks *agentMarkCache
 }
 
 // nodeKeyFor is the graph-qualified identity of an entry for rendering and
@@ -83,8 +86,10 @@ func NewGraphWithLoadIssues(entries []*Entry, issues []LoadIssue) *Graph {
 		crossRefsTo:  make(map[string][]string),
 		ClosedBy:     make(map[string][]string),
 		SupersededBy: make(map[string][]string),
+		ApprovedBy:   make(map[string][]string),
 		InboundRefs:  make(map[string][]InboundRef),
 		LoadIssues:   issues,
+		marks:        &agentMarkCache{},
 	}
 
 	for _, e := range entries {
@@ -113,6 +118,12 @@ func NewGraphWithLoadIssues(entries []*Entry, issues []LoadIssue) *Graph {
 				continue
 			}
 			g.SupersededBy[s] = append(g.SupersededBy[s], e.ID)
+		}
+		for _, a := range e.Approves {
+			if IsCrossRepoID(a) {
+				continue
+			}
+			g.ApprovedBy[a] = append(g.ApprovedBy[a], e.ID)
 		}
 	}
 
@@ -451,6 +462,10 @@ func (g *Graph) Downstream(id string) []*Entry {
 		add(eid)
 	}
 
+	for _, eid := range g.ApprovedBy[id] {
+		add(eid)
+	}
+
 	sort.Slice(result, func(i, j int) bool {
 		return result[i].Time.Before(result[j].Time)
 	})
@@ -487,7 +502,7 @@ func (g *Graph) TopologicalOrder() []*Entry {
 				maxDep = d
 			}
 		}
-		for _, c := range e.Closes {
+		for _, c := range slices.Concat(e.Closes, e.Approves) {
 			if d := computeDepth(c) + 1; d > maxDep {
 				maxDep = d
 			}
@@ -1043,6 +1058,8 @@ func validateEdges(e *Entry, g *Graph) {
 	validateRefs(e, g)
 	validateIDRefs(e, g, "closes", e.Closes)
 	validateIDRefs(e, g, "supersedes", e.Supersedes)
+	validateIDRefs(e, g, "approves", e.Approves)
+	e.Warnings = append(e.Warnings, validateApproves(e, g)...)
 	validateCloses(e, g)
 	validateSupersedes(e, g)
 }
