@@ -17,9 +17,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-type bearerTransport string
+type servedBearer string
 
-func (token bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (token servedBearer) RoundTrip(req *http.Request) (*http.Response, error) {
 	req = req.Clone(req.Context())
 	req.Header.Set("Authorization", "Bearer "+string(token))
 	return http.DefaultTransport.RoundTrip(req)
@@ -129,7 +129,7 @@ func connectHTTP(t *testing.T, endpoint, token string) *mcp.ClientSession {
 	deadline := time.Now().Add(20 * time.Second)
 	for {
 		client, err := mcp.NewClient(&mcp.Implementation{Name: "cli-test", Version: "test"}, nil).Connect(t.Context(),
-			&mcp.StreamableClientTransport{Endpoint: endpoint, HTTPClient: &http.Client{Transport: bearerTransport(token)}}, nil)
+			&mcp.StreamableClientTransport{Endpoint: endpoint, HTTPClient: &http.Client{Transport: servedBearer(token)}}, nil)
 		if err == nil {
 			return client
 		}
