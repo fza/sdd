@@ -457,3 +457,35 @@ func TestRenderShowAttachmentPaths(t *testing.T) {
 		}
 	}
 }
+
+// An approval lists the entries it approves in the colour of the closed ones.
+func TestRenderShowStyled_ApprovedIDsAreColouredAsIDs(t *testing.T) {
+	t.Setenv("CLICOLOR_FORCE", "1")
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("TERM", "xterm-256color")
+	closed := entry("20260410-100000-s-tac-cls")
+	approved := entry("20260410-100100-d-tac-agt")
+	approval := entry("20260410-100200-d-tac-apr", withContent("The plan holds."))
+	approval.Closes, approval.Approves = []string{closed.ID}, []string{approved.ID}
+	result, err := finders.New(finders.Options{}).OnGraph(model.NewGraph([]*model.Entry{closed, approved, approval})).Show(query.ShowQuery{IDs: []string{approval.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	presenters.RenderShowStyled(&buf, result.Structured(), presenters.ShowOptions{Width: 80})
+
+	colourOf := func(id string) string {
+		at := indexOf(buf.String(), id)
+		if at < 0 {
+			t.Fatalf("the approval should list %s:\n%s", id, buf.String())
+		}
+		start := bytes.LastIndexByte(buf.Bytes()[:at], '\x1b')
+		if start < 0 {
+			t.Fatalf("the list should be coloured:\n%s", buf.String())
+		}
+		return buf.String()[start:at]
+	}
+	if got, want := colourOf(approved.ID), colourOf(closed.ID); got != want {
+		t.Errorf("an approved ID should have the colour %q of a closed one, got %q", want, got)
+	}
+}
