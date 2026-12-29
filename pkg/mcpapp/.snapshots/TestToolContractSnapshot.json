@@ -225,7 +225,7 @@
     }
   },
   {
-    "description": "Ground a draft before its capture, in one call, within the session named by session (required). Runs a keyword search per term, the live listing of every draft topic, and a search by meaning where an embedding model is set, with the draft's own text and your query, and lists what they found in one merged order. Name the running capture as instance: only reads made through gather inside it ground the capture. Pass ids to open entries in full. An entry already served in full in the same result prints as a pointer with its brief.",
+    "description": "Ground a draft before its capture, in one call, within the session named by session (required). Runs a keyword search per term, the live listing of every draft topic, and a search by meaning where an embedding model is set, with the draft's own text and your query; the ranking judge orders what they found. Name the running capture as instance: only reads made through gather inside it ground the capture. Pass ids to open entries in full. An entry already served in full in the same result prints as a pointer with its brief.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -250,6 +250,10 @@
         "query": {
           "description": "your search phrase, searched by meaning beside the draft's own text. Write it for one hypothesis about how the sought entry was written: who wrote it, what prompted it, and whether it frames the situation, the solution or the mechanism",
           "type": "string"
+        },
+        "rejudge": {
+          "description": "have the ranking judge score every candidate against the draft as it stands, the judgements the capture keeps from earlier drafts included",
+          "type": "boolean"
         },
         "reread": {
           "description": "names of served pieces you no longer see; they serve in full again",
@@ -284,6 +288,10 @@
             "null",
             "array"
           ]
+        },
+        "wait": {
+          "description": "have the ranking judge score until the minimum is judged, without its time limit: what to pass, with the same searches, when a check judged too few and the person chose to wait",
+          "type": "boolean"
         }
       },
       "type": "object"

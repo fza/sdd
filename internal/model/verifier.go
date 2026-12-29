@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 )
 
 // VerifyMode is how carefully a capture is checked against the graph before
@@ -74,10 +75,21 @@ func (VerifierSkip) AllowedValues() []string {
 
 // VerifyConfig is the `verify` block. Mode and skip are policy: the
 // user-global and the committed config set them, the committed value wins,
-// and the machine-local config may only tighten them.
+// and the machine-local config may only tighten them. Pointers tell an unset
+// grounding key from one a layer sets.
 type VerifyConfig struct {
 	Mode VerifyMode   `yaml:"mode,omitempty"`
 	Skip VerifierSkip `yaml:"skip,omitempty"`
+	// JudgeTimeout and JudgeMinimum bound the ranking judge of a graph
+	// check (ResolvedJudgeTimeout, ResolvedJudgeMinimum).
+	JudgeTimeout  JudgeDuration `yaml:"judge_timeout,omitempty"`
+	JudgeMinimum  *int          `yaml:"judge_minimum,omitempty"`
+	PrefilterFrom *int          `yaml:"prefilter_from,omitempty"`
+	// Prefilter switches the prefilter on; on by default.
+	Prefilter *bool `yaml:"prefilter,omitempty"`
+	// AutoCalibrate lets `sdd serve` score the ranking judge's unscored
+	// labelled pairs in the background; on by default.
+	AutoCalibrate *bool `yaml:"auto_calibrate,omitempty"`
 	// Kinds sets the mode per entry kind; see ModeFor.
 	Kinds map[Kind]VerifyMode `yaml:"kinds,omitempty"`
 }
@@ -163,6 +175,12 @@ func (c VerifyConfig) KnownValues() VerifyConfig {
 	if !isClosedValue(c.Skip) {
 		c.Skip = ""
 	}
+	if !c.JudgeTimeout.Known() {
+		c.JudgeTimeout = ""
+	}
+	if c.JudgeMinimum != nil && *c.JudgeMinimum < 1 {
+		c.JudgeMinimum = nil
+	}
 	if len(c.Kinds) > 0 {
 		known := make(map[Kind]VerifyMode, len(c.Kinds))
 		for kind, mode := range c.Kinds {
@@ -182,6 +200,59 @@ func isClosedValue[S interface {
 	return slices.Contains(value.AllowedValues(), string(value))
 }
 
+// JudgeDuration is a verify.judge_timeout value: a duration such as 1m, or
+// 0 for no limit.
+type JudgeDuration string
+
+// Known reports whether the value is unset or a duration of 0 or more.
+func (d JudgeDuration) Known() bool {
+	_, ok := d.Duration()
+	return d == "" || ok
+}
+
+// Duration is the value as a duration of 0 or more; false when it is none.
+func (d JudgeDuration) Duration() (time.Duration, bool) {
+	value, err := time.ParseDuration(string(d))
+	return value, err == nil && value >= 0
+}
+
+// The judge limits of a graph check while verify.judge_timeout and
+// verify.judge_minimum are unset. A limit under MinJudgeTimeout reads as it:
+// no shorter wait is useful.
+const (
+	DefaultJudgeTimeout = time.Minute
+	MinJudgeTimeout     = 30 * time.Second
+	DefaultJudgeMinimum = 50
+)
+
+// NoJudgeTimeout is the resolved limit of verify.judge_timeout 0: the judge
+// runs until it is done.
+const NoJudgeTimeout time.Duration = -1
+
+// ResolvedJudgeTimeout is how long a graph check waits for its ranking
+// judge: verify.judge_timeout, at least MinJudgeTimeout, NoJudgeTimeout for
+// 0, else DefaultJudgeTimeout.
+func (c VerifyConfig) ResolvedJudgeTimeout() time.Duration {
+	d, ok := c.JudgeTimeout.Duration()
+	switch {
+	case !ok:
+		return DefaultJudgeTimeout
+	case d == 0:
+		return NoJudgeTimeout
+	}
+	return max(d, MinJudgeTimeout)
+}
+
+// ResolvedJudgeMinimum is the count of candidates a graph check has the
+// judge score before it goes on without it: verify.judge_minimum, else
+// DefaultJudgeMinimum.
+func (c VerifyConfig) ResolvedJudgeMinimum() int {
+	if c.JudgeMinimum == nil || *c.JudgeMinimum < 1 {
+		return DefaultJudgeMinimum
+	}
+	return *c.JudgeMinimum
+}
+
 func ignoredVerifyValues(c VerifyConfig) []IgnoredSetting {
 	var ignored []IgnoredSetting
 	for _, setting := range []struct {
@@ -194,6 +265,12 @@ func ignoredVerifyValues(c VerifyConfig) []IgnoredSetting {
 		if setting.value != "" && !slices.Contains(setting.allowed, setting.value) {
 			ignored = append(ignored, IgnoredSetting{Key: setting.key, Reason: fmt.Sprintf("%q is not %s", setting.value, oneOf(setting.allowed))})
 		}
+	}
+	if !c.JudgeTimeout.Known() {
+		ignored = append(ignored, IgnoredSetting{Key: "verify.judge_timeout", Reason: fmt.Sprintf("%q is no duration such as 1m, nor 0", c.JudgeTimeout)})
+	}
+	if c.JudgeMinimum != nil && *c.JudgeMinimum < 1 {
+		ignored = append(ignored, IgnoredSetting{Key: "verify.judge_minimum", Reason: fmt.Sprintf("%d is no count of 1 or more", *c.JudgeMinimum)})
 	}
 	for _, kind := range slices.Sorted(maps.Keys(c.Kinds)) {
 		mode, key := c.Kinds[kind], "verify.kinds."+string(kind)
@@ -216,12 +293,27 @@ func mergeVerifyConfig(base, overlay VerifyConfig) VerifyConfig {
 	if overlay.Skip != "" {
 		out.Skip = overlay.Skip
 	}
+	if overlay.JudgeTimeout != "" {
+		out.JudgeTimeout = overlay.JudgeTimeout
+	}
+	if overlay.JudgeMinimum != nil {
+		out.JudgeMinimum = overlay.JudgeMinimum
+	}
 	if len(overlay.Kinds) > 0 {
 		// KnownValues gave out a map of its own, so base stays unchanged.
 		if out.Kinds == nil {
 			out.Kinds = make(map[Kind]VerifyMode, len(overlay.Kinds))
 		}
 		maps.Copy(out.Kinds, overlay.Kinds)
+	}
+	if overlay.Prefilter != nil {
+		out.Prefilter = overlay.Prefilter
+	}
+	if overlay.AutoCalibrate != nil {
+		out.AutoCalibrate = overlay.AutoCalibrate
+	}
+	if overlay.PrefilterFrom != nil {
+		out.PrefilterFrom = overlay.PrefilterFrom
 	}
 	return out
 }

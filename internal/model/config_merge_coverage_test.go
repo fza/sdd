@@ -21,6 +21,8 @@ func TestMergeConfigCarriesEveryField(t *testing.T) {
 		{"Embedding", func(c *model.PerRepoConfig) any { return &c.Embedding }},
 		{"Sync", func(c *model.PerRepoConfig) any { return &c.Sync }},
 		{"Verify", func(c *model.PerRepoConfig) any { return &c.Verify }},
+		{"LLMPrefilter", func(c *model.PerRepoConfig) any { return &c.LLMPrefilter }},
+		{"Recheck", func(c *model.PerRepoConfig) any { return &c.Recheck }},
 	} {
 		t.Run(tc.section, func(t *testing.T) {
 			overlay := &model.PerRepoConfig{}
@@ -72,11 +74,18 @@ func setDistinctive(t *testing.T, f reflect.Value) {
 			f.SetString(closed.AllowedValues()[0])
 			return
 		}
+		// A judge duration that is not one merges as unset too.
+		if f.Type() == reflect.TypeFor[model.JudgeDuration]() {
+			f.SetString("10m")
+			return
+		}
 		f.SetString("x")
 	case reflect.Int, reflect.Int64:
 		f.SetInt(7)
 	case reflect.Float64:
 		f.SetFloat(1.5)
+	case reflect.Bool:
+		f.SetBool(true)
 	case reflect.Map:
 		m := reflect.MakeMap(f.Type())
 		key := reflect.New(f.Type().Key()).Elem()
@@ -85,6 +94,13 @@ func setDistinctive(t *testing.T, f reflect.Value) {
 		setDistinctive(t, value)
 		m.SetMapIndex(key, value)
 		f.Set(m)
+	case reflect.Slice:
+		item := reflect.New(f.Type().Elem()).Elem()
+		setDistinctive(t, item)
+		f.Set(reflect.Append(reflect.MakeSlice(f.Type(), 0, 1), item))
+	case reflect.Pointer:
+		f.Set(reflect.New(f.Type().Elem()))
+		setDistinctive(t, f.Elem())
 	case reflect.Struct:
 		for i := 0; i < f.NumField(); i++ {
 			setDistinctive(t, f.Field(i))

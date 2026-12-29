@@ -3,6 +3,7 @@ package application
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/networkteam/sdd/internal/engine"
@@ -19,12 +20,12 @@ var groundingVerdictFields = []string{"verdicts", "lateVerdicts"}
 // grounding enforcement: the assemble predicate, the write step's late-entries
 // check and the late-entries listing.
 func (w *WorkflowSession) registerWorkflowGrounding(registry *engine.Registry) error {
-	reads := []string{"entryKind", "topics", "refs", "supersedes", "closes", "approves", "verdicts", "lateVerdicts", "skipGrounding"}
+	reads := []string{"entryKind", "topics", "refs", "supersedes", "closes", "approves", "verdicts", "lateVerdicts", "strains", "skipGrounding"}
 	if err := registry.RegisterPredicate(engine.Predicate{
 		Doc: engine.FuncDoc{
 			Name: "groundingRead",
 			Doc: "Where verify.mode enforces grounding, the capture's credited reading is complete: the reads it owes ran through gather inside the capture, " +
-				"every entry that landed since the reading began is listed, every line marked ! ends in refs or verdicts, and every verdict names a listed entry. " +
+				"every entry that landed since the reading began is listed, every entry served in full ends in refs or verdicts, every verdict and strain names a listed entry, and the draft cites no single entry of an unhealed strain. " +
 				"Passes without enforcement, with skipGrounding, and for actor and role drafts.",
 			Reads: reads,
 		},
@@ -161,7 +162,27 @@ func (w *WorkflowSession) groundingRefusals(ctx *engine.Context) ([]string, erro
 		refusals = append(refusals, "verdicts name entries the reading never listed: "+strings.Join(unlistedVerdicts, ", ")+
 			": "+gather+" and ids ["+strings.Join(unlistedVerdicts, ", ")+"] to open them, then report again")
 	}
-	return refusals, nil
+	var unlistedStrains []string
+	for _, strain := range storeStrains(ctx.Store) {
+		for _, id := range strain.IDs {
+			if !evidence.Reading.IsListed(id) && !slices.Contains(unlistedStrains, id) {
+				unlistedStrains = append(unlistedStrains, id)
+			}
+		}
+	}
+	if len(unlistedStrains) > 0 {
+		refusals = append(refusals, "strains name entries the reading never listed: "+strings.Join(unlistedStrains, ", ")+
+			": "+gather+" and ids ["+strings.Join(unlistedStrains, ", ")+"] to open them, then report again")
+	}
+	runtime, err := w.targetRuntime(w.instanceProject(ctx.Instance), AccessRead)
+	if err != nil {
+		return nil, err
+	}
+	strained, err := w.strainRefusals(ctx, runtime, evidence.Answered)
+	if err != nil {
+		return nil, err
+	}
+	return append(refusals, strained...), nil
 }
 
 // lateEntries returns the entries graph holds that landed after the assemble
@@ -218,4 +239,37 @@ func storeVerdictIDs(store *engine.Store) []string {
 // contextGraph loads the graph the engine resolved for ctx.
 func contextGraph(ctx *engine.Context) func() (*model.Graph, error) {
 	return func() (*model.Graph, error) { return ctx.Graph, nil }
+}
+
+// storeCaptureRelevance writes the reader records of the capture, keyed to the
+// entry it published, and the flips of the implicit dismissals its references
+// join, into the project's relevance ledger, and the tally and misses of its
+// check into the proof records (model.CaptureProofs).
+func (w *WorkflowSession) storeCaptureRelevance(ctx *engine.Context, project ProjectID, entryID string) error {
+	runtime, err := w.targetRuntime(project, AccessWrite)
+	if err != nil {
+		return err
+	}
+	answered := captureAnswered(ctx.Store)
+	if len(answered) > 1 && runtime.options.Relevance != nil {
+		ledger, err := runtime.relevanceLedger(w.ctx)
+		if err != nil {
+			return err
+		}
+		if err := runtime.appendRelevance(w.ctx, model.RelevanceBatch{Readers: model.PairFlips(ledger, answered)}); err != nil {
+			return err
+		}
+	}
+	if ctx.Reading == nil || ctx.Reading.Corpus == nil {
+		return nil
+	}
+	batch, err := model.CaptureRelevance(entryID, ctx.Reading, answered, storeVerdicts(ctx.Store))
+	if err != nil {
+		return err
+	}
+	if err := runtime.appendRelevance(w.ctx, batch); err != nil {
+		return err
+	}
+	evidence := model.CaptureEvidence{Answered: answered, Words: w.session.UserWords(ctx.Instance)}
+	return runtime.appendProofs(w.ctx, model.CaptureProofs(entryID, ctx.Reading, evidence, w.app.clock.Now()))
 }

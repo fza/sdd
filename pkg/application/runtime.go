@@ -37,8 +37,25 @@ type ProjectRuntimeOptions struct {
 	SearchIndex SearchIndexStore
 	LLM         llm.Runner
 	Finalizers  []MutationFinalizer
+	// Ranking sets the ranking judge of a Claude host apart from Prefilter;
+	// the zero value ranks with Prefilter.
+	Ranking Ranking
+	// Proofs keeps the proof records that gate the hiding rules; nil keeps
+	// none, so no rule holds a proof.
+	Proofs ProofStore
+	// CalibrationRuns admits one background calibration of the project at
+	// a time and shares its state with other processes; nil runs none.
+	CalibrationRuns CalibrationRuns
 	// Events is the project event store; nil leaves the project without one.
 	Events EventStore
+	// Prefilter is the relevance scorer gather runs under
+	// verify.prefilter; the zero value leaves it off.
+	Prefilter Prefilter
+	// Relevance is the relevance verdict ledger; nil stores no verdicts.
+	Relevance RelevanceStore
+	// HandEdits finds hand edits of committed entries for the recheck list;
+	// nil finds none.
+	HandEdits HandEditScanner
 	// ExcludeEmbeddedFromIndex mirrors the CLI's excludeEmbedded semantics for
 	// the vector index: connected-repo runtimes set it so binary-shipped base
 	// entries embed once per machine (in the base store) rather than once per
@@ -46,7 +63,7 @@ type ProjectRuntimeOptions struct {
 	// embedded entries. The rule is applied identically at index and read time.
 	ExcludeEmbeddedFromIndex bool
 	// Grounding is the project's grounding policy; the zero value leaves
-	// grounding off.
+	// grounding off with the default limits.
 	Grounding GroundingPolicy
 	// Verifier is the project's draft verifier policy; the zero value leaves
 	// it off.

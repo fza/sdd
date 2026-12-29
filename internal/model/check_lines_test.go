@@ -9,10 +9,10 @@ import (
 	"github.com/networkteam/sdd/internal/model"
 )
 
-func lineCandidates(ids ...string) []*model.Entry {
-	var candidates []*model.Entry
+func lineCandidates(ids ...string) []model.GatherCandidate {
+	var candidates []model.GatherCandidate
 	for _, id := range ids {
-		candidates = append(candidates, &model.Entry{ID: id})
+		candidates = append(candidates, model.GatherCandidate{Entry: &model.Entry{ID: id}})
 	}
 	return candidates
 }
@@ -25,71 +25,173 @@ func lineIDs(lines []model.Line) []string {
 	return out
 }
 
-// The first candidates carry the mark in their given order and the rest stand
-// in doubt, a done entry behind every other.
-func TestPlaceLines_MarksTheFirstLines(t *testing.T) {
-	candidates := lineCandidates("done", "a", "b", "c", "d", "e", "f", "g")
-	candidates[0].Kind = model.KindDone
-	placed := model.PlaceLines(candidates, nil, model.FallbackMarks)
-	if got := lineIDs(placed.Bearing); !slices.Equal(got, []string{"a", "b", "c", "d", "e"}) {
-		t.Fatalf("marked %v: the first five lines should carry the mark, done entries passed over", got)
-	}
-	if got := lineIDs(placed.Doubt); !slices.Equal(got, []string{"f", "g", "done"}) {
-		t.Fatalf("doubt %v: the rest should follow in order, the done entry last", got)
-	}
-	for _, line := range placed.Bearing {
-		if !line.Marked {
-			t.Fatalf("%s: a line likely bearing should carry the mark", line.Entry.ID)
+func setAsideIDs(groups []model.GatherSetAside, reason string) []string {
+	for _, group := range groups {
+		if group.Reason == reason {
+			return group.IDs
 		}
 	}
-	for _, line := range placed.Doubt {
-		if line.Marked {
-			t.Fatalf("%s: a line in doubt should carry no mark", line.Entry.ID)
-		}
-	}
-	if got := placed.MarkedIDs(); !slices.Equal(got, []string{"a", "b", "c", "d", "e"}) {
-		t.Fatalf("marked IDs %v: they should name the lines likely bearing", got)
-	}
-	if got := placed.Shown(); !slices.Equal(got, []string{"a", "b", "c", "d", "e", "f", "g", "done"}) {
-		t.Fatalf("shown %v: the bearing and doubt lines should count as shown", got)
-	}
+	return nil
 }
 
-func TestPlaceLines_MarksNoLineWhereNoneIsAsked(t *testing.T) {
-	placed := model.PlaceLines(lineCandidates("a", "b"), nil, 0)
-	if len(placed.Bearing) != 0 || !slices.Equal(lineIDs(placed.Doubt), []string{"a", "b"}) {
-		t.Fatalf("bearing %v, doubt %v: every line should stand in doubt", lineIDs(placed.Bearing), lineIDs(placed.Doubt))
-	}
-}
-
-// The entries in doubt show as at most 100 lines, then at most 300 lower
-// ranks, and the rest are counted.
-func TestPlaceLines_LimitsTheEntriesInDoubt(t *testing.T) {
-	var ids []string
-	for i := range 450 {
-		ids = append(ids, fmt.Sprintf("c%04d", i))
-	}
-	for _, marks := range []int{0, model.FallbackMarks} {
-		t.Run(fmt.Sprintf("%d marks", marks), func(t *testing.T) {
-			placed := model.PlaceLines(lineCandidates(ids...), nil, marks)
-			if len(placed.Bearing) != marks || len(placed.Doubt) != 100 || len(placed.Lower) != 300 {
-				t.Fatalf("%d marked, %d lines and %d titles: the limits should hold", len(placed.Bearing), len(placed.Doubt), len(placed.Lower))
+func TestPlaceLines_SortsCandidatesIntoThreeClasses(t *testing.T) {
+	candidates := lineCandidates("unscored", "low", "mid", "high", "floored", "mid2")
+	scores := map[string]uint8{"low": 5, "mid": 100, "high": 250, "floored": 240, "mid2": 120}
+	below := map[string]bool{"floored": true}
+	for _, tc := range []struct {
+		name       string
+		thresholds model.RelevanceThresholds
+		bearing    []string
+		doubt      []string
+		setAside   []string
+	}{
+		{
+			name:       "valid thresholds",
+			thresholds: model.RelevanceThresholds{Valid: true, SetAside: 0.1, Relevant: 0.9},
+			bearing:    []string{"high"},
+			doubt:      []string{"mid2", "mid", "unscored"},
+			setAside:   []string{"low"},
+		},
+		{
+			name:    "no thresholds",
+			bearing: []string{"high"},
+			doubt:   []string{"mid2", "mid", "low", "unscored"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			placed := model.PlaceLines(model.LineInput{Candidates: candidates, Scores: scores, BelowFloor: below, Thresholds: tc.thresholds})
+			if got := lineIDs(placed.Bearing); !slices.Equal(got, tc.bearing) {
+				t.Fatalf("bearing %v: the lines likely bearing should hold the high score only", got)
 			}
-			if !slices.Equal(placed.Counted, ids[marks+400:]) {
+			if got := lineIDs(placed.Doubt); !slices.Equal(got, tc.doubt) {
+				t.Fatalf("doubt %v: scored lines should run by falling score, unscored after", got)
+			}
+			if got := setAsideIDs(placed.SetAside, model.SetAsideFiltered); !slices.Equal(got, tc.setAside) {
+				t.Fatalf("set aside %v: only a valid threshold should set a score aside", got)
+			}
+			if got := setAsideIDs(placed.SetAside, model.SetAsideFloor); !slices.Equal(got, []string{"floored"}) {
+				t.Fatalf("below the floor %v: the far floor should set aside on every path", got)
+			}
+			if placed.Judged != 5 {
+				t.Fatalf("judged %d: every scored candidate should count", placed.Judged)
+			}
+			for _, line := range placed.Bearing {
+				if !line.Marked {
+					t.Fatalf("%s: a line likely bearing should carry the mark", line.Entry.ID)
+				}
+			}
+			for _, line := range placed.Doubt {
+				if line.Marked {
+					t.Fatalf("%s: a line in doubt should carry no mark", line.Entry.ID)
+				}
+			}
+		})
+	}
+}
+
+// Without learned thresholds the best five scores at 0.5 or more are marked;
+// fewer reach it, fewer are marked.
+func TestPlaceLines_MarksTheBestFiveWithoutThresholds(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		scores  []uint8
+		bearing int
+	}{
+		{name: "many high scores", scores: []uint8{250, 240, 230, 220, 210, 200, 190}, bearing: 5},
+		{name: "two reach the line", scores: []uint8{250, 128, 127, 50}, bearing: 2},
+		{name: "none reach the line", scores: []uint8{100, 50}, bearing: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var ids []string
+			scores := map[string]uint8{}
+			for i, score := range tc.scores {
+				id := fmt.Sprintf("c%d", i)
+				ids = append(ids, id)
+				scores[id] = score
+			}
+			placed := model.PlaceLines(model.LineInput{Candidates: lineCandidates(ids...), Scores: scores})
+			if len(placed.Bearing) != tc.bearing {
+				t.Fatalf("%d marked: the mark should go to the best scores at or above the line, at most five", len(placed.Bearing))
+			}
+			if got := lineIDs(placed.Bearing); !slices.Equal(got, ids[:tc.bearing]) {
+				t.Fatalf("marked %v: the mark should go to the highest scores", got)
+			}
+		})
+	}
+}
+
+// In a check the agent judges itself the scored entries keep their place
+// and the first five unscored carry the mark.
+func TestPlaceLines_MarksTheFirstUnscoredInACheckTheAgentJudges(t *testing.T) {
+	ids := []string{"scored-high", "scored-low"}
+	for i := range 80 {
+		ids = append(ids, fmt.Sprintf("u%02d", i))
+	}
+	scores := map[string]uint8{"scored-high": 250, "scored-low": 20}
+	placed := model.PlaceLines(model.LineInput{Candidates: lineCandidates(ids...), Scores: scores, SelfJudged: true})
+	if got := lineIDs(placed.Bearing); !slices.Equal(got, []string{"scored-high", "u00", "u01", "u02", "u03", "u04"}) {
+		t.Fatalf("marked %v: the scored mark keeps its place and the first five unscored follow in candidate order", got)
+	}
+	if placed.Doubt[0].Entry.ID != "scored-low" || placed.Doubt[1].Entry.ID != "u05" {
+		t.Fatalf("doubt starts %v: a scored entry keeps its place before the unscored", lineIDs(placed.Doubt[:2]))
+	}
+	judged := model.PlaceLines(model.LineInput{Candidates: lineCandidates(ids...), Scores: scores})
+	for _, line := range judged.Bearing {
+		if line.Score == nil {
+			t.Fatalf("%s: a check the judge holds should mark no unscored line", line.Entry.ID)
+		}
+	}
+}
+
+// On every path the entries in doubt show as at most 100 lines, 200 for a
+// weak judge, then at most 300 lower ranks, and the rest are counted.
+func TestPlaceLines_LimitsTheEntriesInDoubtOnEveryPath(t *testing.T) {
+	var ids []string
+	scores := map[string]uint8{}
+	for i := range 450 {
+		id := fmt.Sprintf("c%04d", i)
+		ids = append(ids, id)
+		scores[id] = uint8(100 - i/5)
+	}
+	for _, tc := range []struct {
+		name   string
+		input  model.LineInput
+		lines  int
+		titles int
+	}{
+		{name: "no thresholds", input: model.LineInput{Scores: scores}, lines: 100, titles: 300},
+		{name: "valid thresholds", input: model.LineInput{Scores: scores, Thresholds: model.RelevanceThresholds{Valid: true, SetAside: 0, Relevant: 2}}, lines: 100, titles: 300},
+		{name: "judge failed", input: model.LineInput{SelfJudged: true}, lines: 100, titles: 300},
+		{name: "judge off", input: model.LineInput{}, lines: 100, titles: 300},
+		{name: "weak judge", input: model.LineInput{Scores: scores, Widened: true}, lines: 200, titles: 250},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.input.Candidates = lineCandidates(ids...)
+			placed := model.PlaceLines(tc.input)
+			if len(placed.Doubt) != tc.lines || len(placed.Lower) != tc.titles {
+				t.Fatalf("%d lines and %d titles: the limits should hold", len(placed.Doubt), len(placed.Lower))
+			}
+			if counted := 450 - len(placed.Bearing) - tc.lines - tc.titles; len(placed.Counted) != counted {
 				t.Fatalf("%d counted: what passes the title limit should be counted", len(placed.Counted))
 			}
 		})
 	}
 }
 
-// A hop keeps its flag on every class.
-func TestPlaceLines_FlagsHops(t *testing.T) {
-	placed := model.PlaceLines(lineCandidates("near", "far", "doubt-near"), map[string]bool{"near": true, "doubt-near": true}, 1)
-	if !placed.Bearing[0].Hop {
-		t.Fatal("the marked line should keep its hop flag")
+// A caller's mark makes a line likely bearing whatever the score; a hop keeps its flag on every class.
+func TestPlaceLines_KeepsTheCallersMarksAndHops(t *testing.T) {
+	placed := model.PlaceLines(model.LineInput{
+		Candidates: lineCandidates("closer", "hop", "other"),
+		Scores:     map[string]uint8{"closer": 3, "hop": 40},
+		Thresholds: model.RelevanceThresholds{Valid: true, SetAside: 0.1, Relevant: 0.9},
+		Marked:     map[string]bool{"closer": true},
+		Hops:       map[string]bool{"hop": true},
+	})
+	if len(placed.Bearing) != 1 || !placed.Bearing[0].Marked || placed.Bearing[0].Entry.ID != "closer" {
+		t.Fatalf("bearing %v: a marked candidate should be likely bearing despite a low score", lineIDs(placed.Bearing))
 	}
-	if placed.Doubt[0].Hop || !placed.Doubt[1].Hop {
-		t.Fatalf("doubt %+v: only the entry one step away should carry the flag", placed.Doubt)
+	if !placed.Doubt[0].Hop || placed.Doubt[0].Entry.ID != "hop" {
+		t.Fatalf("doubt %v: the hop should stay in doubt with its flag", lineIDs(placed.Doubt))
 	}
 }
 

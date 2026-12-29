@@ -1,9 +1,50 @@
 package model
 
 import (
+	"reflect"
 	"slices"
 	"strings"
+	"time"
 )
+
+// Grounding defaults.
+const (
+	DefaultGroundingPrefilterFrom = 30
+	DefaultGroundingPrefilter     = true
+	DefaultGroundingAutoCalibrate = true
+)
+
+// GroundingPolicy is the resolved grounding configuration of one project.
+type GroundingPolicy struct {
+	Enforce       bool
+	PrefilterFrom int
+	Prefilter     bool
+	AutoCalibrate bool
+	// JudgeTimeout and JudgeMinimum bound the ranking judge of a graph check.
+	JudgeTimeout time.Duration
+	JudgeMinimum int
+}
+
+// GroundingPolicy resolves the block's grounding keys against the defaults;
+// every mode but off enforces grounding.
+func (c VerifyConfig) GroundingPolicy() GroundingPolicy {
+	enforce, _ := c.ResolvedMode().Settings()
+	return GroundingPolicy{
+		Enforce:       enforce,
+		PrefilterFrom: intOr(c.PrefilterFrom, DefaultGroundingPrefilterFrom),
+		Prefilter:     boolOr(c.Prefilter, DefaultGroundingPrefilter),
+		AutoCalibrate: boolOr(c.AutoCalibrate, DefaultGroundingAutoCalibrate),
+		JudgeTimeout:  c.ResolvedJudgeTimeout(),
+		JudgeMinimum:  c.ResolvedJudgeMinimum(),
+	}
+}
+
+func intOr(v *int, fallback int) int {
+	if v == nil {
+		return fallback
+	}
+	return *v
+}
 
 // GroundingExemptKind reports whether drafts of kind skip the grounding gate
 // and entries of kind never become candidates: only records of who takes part
@@ -59,6 +100,15 @@ func TopicListing(g *Graph, live []*Entry, label TopicPath) []*Entry {
 	return listed
 }
 
+// GatherCandidate is one entry a reading's reads listed, tagged by the reads
+// that found it.
+type GatherCandidate struct {
+	Entry   *Entry
+	FoundBy []string
+	// Score is the prefilter's score, nil when it rated none.
+	Score *float64
+}
+
 // GatherSetAside is a group of listed entries a reading does not ask to judge,
 // with the reason.
 type GatherSetAside struct {
@@ -71,13 +121,17 @@ const (
 	SetAsideAnswered = "answered in this capture (refs or verdicts)"
 	SetAsideExempt   = "actor and role records, never candidates"
 	SetAsideRetired  = "not live (closed, superseded or retired)"
+	SetAsideJudged   = "judged not relevant before (relevance ledger)"
+	SetAsideFiltered = "set aside by the prefilter (score below its calibrated threshold)"
+	SetAsideFloor    = "set aside by the far floor (rated no higher than entries far from the draft in the same call)"
 )
 
 // GatherCandidates folds the reads into the candidates to judge: each live
-// entry once, in the order the reads first found them (OrderGatherCandidates
-// places them). Opened entries, answered entries, exempt kinds and entries
-// outside the live population are set aside with their reason.
-func GatherCandidates(g *Graph, live []*Entry, reads []GroundingRead, opened, answered []string) ([]*Entry, []GatherSetAside) {
+// entry once, tagged by every read that found it, in the order the reads
+// first found them (OrderGatherCandidates places them). Opened entries,
+// answered entries, exempt kinds and entries outside the live population
+// are set aside with their reason.
+func GatherCandidates(g *Graph, live []*Entry, reads []GroundingRead, opened, answered []string) ([]GatherCandidate, []GatherSetAside) {
 	liveSet := make(map[string]bool, len(live))
 	for _, e := range live {
 		liveSet[e.ID] = true
@@ -89,13 +143,14 @@ func GatherCandidates(g *Graph, live []*Entry, reads []GroundingRead, opened, an
 	for _, id := range opened {
 		skip[id] = ""
 	}
-	var candidates []*Entry
-	listed := map[string]bool{}
+	byID := map[string]*GatherCandidate{}
+	var order []string
 	setAside := map[string][]string{}
 	for _, read := range reads {
 		if read.Mode == GroundingOpened {
 			continue
 		}
+		tag := readTag(read)
 		for _, id := range read.IDs {
 			if reason, skipped := skip[id]; skipped {
 				if reason != "" && !slices.Contains(setAside[reason], id) {
@@ -117,11 +172,20 @@ func GatherCandidates(g *Graph, live []*Entry, reads []GroundingRead, opened, an
 				}
 				continue
 			}
-			if !listed[id] {
-				listed[id] = true
-				candidates = append(candidates, entry)
+			candidate, ok := byID[id]
+			if !ok {
+				candidate = &GatherCandidate{Entry: entry}
+				byID[id] = candidate
+				order = append(order, id)
+			}
+			if !slices.Contains(candidate.FoundBy, tag) {
+				candidate.FoundBy = append(candidate.FoundBy, tag)
 			}
 		}
+	}
+	candidates := make([]GatherCandidate, 0, len(order))
+	for _, id := range order {
+		candidates = append(candidates, *byID[id])
 	}
 	var groups []GatherSetAside
 	for _, reason := range []string{SetAsideAnswered, SetAsideExempt, SetAsideRetired} {
@@ -150,4 +214,46 @@ func readTag(read GroundingRead) string {
 		return "landed after the assemble check"
 	}
 	return string(read.Mode)
+}
+
+// DefaultRankingModel is the ranking judge on a Claude host while
+// llm_prefilter is unset: Haiku through the claude CLI.
+const DefaultRankingModel = "claude-haiku-5-5"
+
+// ClaudeHostRanking is the prefilter block the reading ranks with on a
+// Claude host (ClaudeClient). False once llm_prefilter sets any value: then
+// the configured prefilter ranks, whatever the host.
+func (b BaseConfig) ClaudeHostRanking() (LLMPrefilterConfig, bool) {
+	if !reflect.ValueOf(b.LLMPrefilter).IsZero() {
+		return LLMPrefilterConfig{}, false
+	}
+	return LLMPrefilterConfig{LLMConfig: LLMConfig{Provider: DefaultLLMProvider, Model: DefaultRankingModel}}, true
+}
+
+// LLMPrefilterConfig is the `llm_prefilter` block: the chat model the
+// relevance judge runs on, in the shape of `llm`.
+type LLMPrefilterConfig struct {
+	LLMConfig `yaml:",inline"`
+}
+
+// ResolvedPrefilter is the prefilter block as it runs: the llm block's
+// provider, model and connection, each value llm_prefilter sets winning.
+func (b BaseConfig) ResolvedPrefilter() LLMPrefilterConfig {
+	base := LLMConfig{
+		Provider: b.LLM.Provider, Model: b.LLM.Model,
+		Endpoint: b.LLM.Endpoint, OllamaEndpoint: b.LLM.OllamaEndpoint,
+		APIKeys: b.LLM.APIKeys,
+	}
+	return LLMPrefilterConfig{LLMConfig: mergeLLMConfig(base, b.LLMPrefilter.LLMConfig)}
+}
+
+func mergeLLMPrefilterConfig(base, overlay LLMPrefilterConfig) LLMPrefilterConfig {
+	return LLMPrefilterConfig{LLMConfig: mergeLLMConfig(base.LLMConfig, overlay.LLMConfig)}
+}
+
+func boolOr(v *bool, fallback bool) bool {
+	if v == nil {
+		return fallback
+	}
+	return *v
 }

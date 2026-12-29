@@ -38,10 +38,13 @@ const (
 	EventOpResult        EventType = "op_result"
 	EventMutationIntent  EventType = "mutation_intent"
 	EventMutationOutcome EventType = "mutation_outcome"
-	EventServed          EventType = "served"
-	EventTransition      EventType = "transition"
-	EventCompleted       EventType = "completed"
-	EventAbandoned       EventType = "abandoned"
+	// EventMutationCommitted records engine writes a running operation
+	// committed ahead of its outcome (Context.Commit).
+	EventMutationCommitted EventType = "mutation_committed"
+	EventServed            EventType = "served"
+	EventTransition        EventType = "transition"
+	EventCompleted         EventType = "completed"
+	EventAbandoned         EventType = "abandoned"
 	// EventRead records what a read surface served to the session: the tool,
 	// the entry IDs, and the depth — metadata only, never payloads. Reads stay
 	// free and ungated; tracking is logging, not gating (d-tac-dbk). The read
@@ -302,7 +305,9 @@ type Session struct {
 	intent      *MutationIntent
 	intentStore *Store
 	intentDone  bool
-	cancelled   *MutationCancellation
+	// intentCommitted folds what the pending intent's attempts committed.
+	intentCommitted map[string]any
+	cancelled       *MutationCancellation
 	// progressing counts the transitions in flight that passed
 	// checkProgression, which Readmit checks again after a fold.
 	progressing int
@@ -733,7 +738,7 @@ func (s *Session) seedFromParent(inst *Instance, parent string) (map[string]any,
 			if _, isParam := inst.Spec.Params[childField]; isParam {
 				target = "declared under params, not state"
 			}
-			return nil, fmt.Errorf("dispatch seed %q ← parent %q cannot land: field %q is %s in %s — a seeded field must be declared state", childField, parentField, childField, target, inst.Spec.Canonical)
+			return nil, fmt.Errorf("dispatch seed %q ← parent %q cannot land: field %q is %s in %s; a seeded field must be declared state", childField, parentField, childField, target, inst.Spec.Canonical)
 		}
 		if inst.Store.Has(childField) {
 			continue // already set on this instance — never overwrite
@@ -845,6 +850,16 @@ func (s *Session) Poll(instanceID string) (*Serve, error) {
 		return nil, err
 	}
 	return s.serve(inst)
+}
+
+// UserWords returns the person's words relayed with the instance's answers,
+// in order: what the person said during the move.
+func (s *Session) UserWords(instanceID string) []string {
+	inst, ok := s.instances[instanceID]
+	if !ok {
+		return nil
+	}
+	return slices.Clone(inst.userWords)
 }
 
 // Answer resolves the pending chooser at the instance's current step: the
@@ -1225,6 +1240,13 @@ func (s *Session) applyEvent(ev Event, resolve SpecResolver) error {
 
 	case EventMutationIntent:
 		return s.restoreIntent(ev)
+
+	case EventMutationCommitted:
+		if err := s.validateOutcome(ev); err != nil {
+			return err
+		}
+		writes, _ := ev.Data["writes"].(map[string]any)
+		s.foldCommitted(writes)
 
 	case EventOpResult, EventMutationOutcome:
 		inst, err := s.replayInstance(ev)

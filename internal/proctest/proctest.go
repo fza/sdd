@@ -165,6 +165,12 @@ type config struct {
 	grounding     sdd.GroundingPolicy
 	verifier      sdd.VerifierPolicy
 	contextTokens int
+	relevance     sdd.RelevanceStore
+	prefilter     sdd.Prefilter
+	events        sdd.EventStore
+	proofs        sdd.ProofStore
+	ranking       sdd.Ranking
+	embedder      embed.Embedder
 	noEmbedder    bool
 }
 
@@ -209,6 +215,37 @@ func WithVerifier(policy sdd.VerifierPolicy, contextTokens int) Option {
 	}
 }
 
+// WithGrounding sets the world project's whole grounding policy.
+func WithGrounding(policy sdd.GroundingPolicy) Option {
+	return func(c *config) { c.grounding = policy }
+}
+
+// WithRelevance gives the world's project a relevance verdict ledger.
+func WithRelevance(store sdd.RelevanceStore) Option {
+	return func(c *config) { c.relevance = store }
+}
+
+// WithEvents gives the world's project an event store.
+func WithEvents(store sdd.EventStore) Option {
+	return func(c *config) { c.events = store }
+}
+
+// WithPrefilter gives the world's project a relevance scorer.
+func WithPrefilter(prefilter sdd.Prefilter) Option {
+	return func(c *config) { c.prefilter = prefilter }
+}
+
+// WithProofs gives the world's project a store of proof records.
+func WithProofs(store sdd.ProofStore) Option {
+	return func(c *config) { c.proofs = store }
+}
+
+// WithEmbedder gives the world's project an embedding model over an
+// in-memory search index in place of flatEmbedder.
+func WithEmbedder(embedder embed.Embedder) Option {
+	return func(c *config) { c.embedder = embedder }
+}
+
 // WithoutEmbedder leaves the world's project without an embedding model.
 func WithoutEmbedder() Option {
 	return func(c *config) { c.noEmbedder = true }
@@ -223,6 +260,11 @@ var flatEmbedder = embed.EmbedderFunc{Space: "test:flat", Run: func(_ context.Co
 	}
 	return result, nil
 }}
+
+// WithRanking sets the ranking judge the world's project gives a Claude host.
+func WithRanking(ranking sdd.Ranking) Option {
+	return func(c *config) { c.ranking = ranking }
+}
 
 // WithFinalizers configures required completion after publication.
 func WithFinalizers(finalizers ...sdd.MutationFinalizer) Option {
@@ -300,6 +342,10 @@ type World struct {
 	Identity sdd.RequestIdentity
 	GraphDir string
 	LLM      *LLMScript
+	// StagedBlobDir holds the staged attachments, <subject>/<session>/ below.
+	StagedBlobDir string
+	// Staged is the staged store over StagedBlobDir.
+	Staged *localadapter.FilesystemStagedBlobStore
 	// GatherQuery and GatherTerms are the searches Session.Gather passes, as
 	// an agent writes them for its capture's check.
 	GatherQuery string
@@ -399,17 +445,22 @@ func NewWorld(t *testing.T, opts ...Option) *World {
 	if err != nil {
 		t.Fatal(err)
 	}
-	blobs, err := localadapter.NewFilesystemStagedBlobStoreAt(t.TempDir())
+	stagedBlobDir := t.TempDir()
+	blobs, err := localadapter.NewFilesystemStagedBlobStoreAt(stagedBlobDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	script := &LLMScript{Summary: "A generated summary."}
 	options := sdd.ProjectRuntimeOptions{
 		Project: sdd.ProjectRef{ID: "proctest"}, DefaultBranch: "main",
-		Graph: graph, LLM: script, Finalizers: cfg.finalizers, Grounding: cfg.grounding, Verifier: cfg.verifier, ContextTokens: cfg.contextTokens,
+		Graph: graph, LLM: script, Finalizers: cfg.finalizers, Grounding: cfg.grounding, Verifier: cfg.verifier, Relevance: cfg.relevance, Prefilter: cfg.prefilter, Events: cfg.events, ContextTokens: cfg.contextTokens,
+		Proofs: cfg.proofs, Ranking: cfg.ranking,
 	}
 	if !cfg.noEmbedder {
-		options.Embedder, options.SearchIndex = flatEmbedder, localadapter.NewMemorySearchIndexStore()
+		if cfg.embedder == nil {
+			cfg.embedder = flatEmbedder
+		}
+		options.Embedder, options.SearchIndex = cfg.embedder, localadapter.NewMemorySearchIndexStore()
 	}
 	var dropped map[string]bool
 	if len(cfg.branchDirs) > 0 {
@@ -427,7 +478,7 @@ func NewWorld(t *testing.T, opts ...Option) *World {
 		options.Branches = targets
 	}
 	world := &World{Identity: sdd.RequestIdentity{Subject: "tester"}, GraphDir: cfg.graphDir, LLM: script, Sessions: sessions, SessionsDir: sessionsDir, dropped: dropped,
-		GatherQuery: "the fixture graph", GatherTerms: []string{"fixture"}, GatherTopics: fixtureTopics(cfg.entries), runtimeOptions: options}
+		StagedBlobDir: stagedBlobDir, Staged: blobs, GatherQuery: "the fixture graph", GatherTerms: []string{"fixture"}, GatherTopics: fixtureTopics(cfg.entries), runtimeOptions: options}
 	world.options = sdd.ApplicationOptions{
 		Access: &accessResolver{participant: cfg.participant, dialogue: cfg.dialogue}, Sessions: sessions, StagedBlobs: blobs,
 	}

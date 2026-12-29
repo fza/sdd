@@ -34,7 +34,7 @@ const (
 	LightRoleBrief    LightRole = "brief"
 	LightRoleSetAside LightRole = "set aside"
 	// LightRoleImplicit is an entry the reading showed and the capture left
-	// unanswered.
+	// unanswered, which publish dismisses implicitly.
 	LightRoleImplicit LightRole = "implicitly dismissed"
 )
 

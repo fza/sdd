@@ -10,8 +10,8 @@ import (
 )
 
 // WorkflowGatherRequest asks for a grounding serve inside the session.
-// Instance names the running capture the reading credits; its draft's body is
-// searched and its topics listed.
+// Instance names the running capture the reading credits; its draft (body,
+// kind, topics) is searched with its own text and its topics listed.
 // Without an instance Draft and Topics describe the draft and nothing is
 // credited; with one, Topics are listed beside the draft's own. Query and
 // Terms are the agent's searches.
@@ -22,6 +22,10 @@ type WorkflowGatherRequest struct {
 	Topics   []string
 	Query    string
 	Terms    []string
+	// Wait has the judge score until the minimum holds (GatherRequest.Wait).
+	Wait bool
+	// Rejudge has the judge score every candidate again (GatherRequest.Rejudge).
+	Rejudge  bool
 	SyncMode SearchSyncMode
 }
 
@@ -32,10 +36,15 @@ type WorkflowGatherRequest struct {
 // credited read listed, and runs nothing else.
 func (w *WorkflowSession) Gather(ctx context.Context, identity RequestIdentity, request WorkflowGatherRequest) (GatherResult, error) {
 	w.setOperation(ctx, identity)
-	gather := GatherRequest{SyncMode: request.SyncMode, Draft: request.Draft, Topics: request.Topics, IDs: request.IDs, Query: strings.TrimSpace(request.Query), Terms: nonEmpty(request.Terms)}
+	gather := GatherRequest{SyncMode: request.SyncMode, Draft: request.Draft, Topics: request.Topics, IDs: request.IDs, Query: strings.TrimSpace(request.Query), Terms: nonEmpty(request.Terms), Wait: request.Wait, Rejudge: request.Rejudge, unattended: w.session.DialogueMode.AgentAnswers()}
 	if repeats := w.repeats(); repeats != nil {
 		gather.Held, gather.Served = repeats.Held, repeats.Served
 	}
+	client, err := w.attachedClient(ctx)
+	if err != nil {
+		return GatherResult{}, err
+	}
+	gather.client = client
 	project := w.project
 	gather.Branch, gather.BranchFromSession = w.branch, w.branch != ""
 	if request.Instance != "" {
@@ -48,7 +57,7 @@ func (w *WorkflowSession) Gather(ctx context.Context, identity RequestIdentity, 
 		}
 		project = w.inCapture(inst, &gather, w.draftFromStore(inst.Store))
 		gather.alsoListed = request.Topics
-		gather.openOnly = len(request.IDs) > 0 && request.Draft == "" && len(request.Topics) == 0 && gather.Query == "" && len(gather.Terms) == 0 && gather.reading.Corpus != nil
+		gather.openOnly = len(request.IDs) > 0 && request.Draft == "" && len(request.Topics) == 0 && gather.Query == "" && len(gather.Terms) == 0 && gather.since != nil
 	}
 	result, err := w.app.Gather(ctx, identity, project, gather)
 	if err != nil {
@@ -73,16 +82,17 @@ func (w *WorkflowSession) inCapture(inst *engine.Instance, gather *GatherRequest
 	if gather.Draft == "" {
 		gather.Draft = draft.Body
 	}
-	gather.Topics = draft.Topics
+	gather.Topics, gather.Kind = draft.Topics, draft.Kind
 	gather.References = captureAnswered(inst.Store)
 	gather.Answered = append(slices.Clone(gather.References), storeVerdictIDs(inst.Store)...)
+	gather.since = inst.Reading().Corpus
 	gather.reading = inst.Reading()
 	return w.instanceProject(inst.ID)
 }
 
 // listLanded lists, as a report reaches a capture at assemble whose reading
 // began, the entries landed since that no credited read listed, as a graph
-// check lists them with its marks, and credits the listing: no report
+// check lists them with the judge's marks, and credits the listing: no report
 // is refused for them, and a landed line marked likely bearing owes its
 // answer like any other. The draft is the stored one with the report's fields
 // over it. Empty where nothing landed or the gate does not apply.
@@ -104,6 +114,9 @@ func (w *WorkflowSession) listLanded(ctx context.Context, identity RequestIdenti
 	if body, ok := report["body"].(string); ok && body != "" {
 		draft.Body = body
 	}
+	if kind, ok := report["entryKind"].(string); ok && kind != "" {
+		draft.Kind = kind
+	}
 	if topics, ok := report["topics"].([]any); ok {
 		draft.Topics = nil
 		for _, topic := range topics {
@@ -112,9 +125,13 @@ func (w *WorkflowSession) listLanded(ctx context.Context, identity RequestIdenti
 			}
 		}
 	}
-	gather := GatherRequest{SyncMode: SearchSyncLocal, openOnly: true, markLanded: true}
+	gather := GatherRequest{SyncMode: SearchSyncLocal, openOnly: true, judgeLanded: true, unattended: w.session.DialogueMode.AgentAnswers()}
 	if repeats := w.repeats(); repeats != nil {
 		gather.Held, gather.Served = repeats.Held, repeats.Served
+	}
+	gather.client, err = w.attachedClient(ctx)
+	if err != nil {
+		return "", err
 	}
 	project := w.inCapture(inst, &gather, draft)
 	result, err := w.app.Gather(ctx, identity, project, gather)

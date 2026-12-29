@@ -14,6 +14,8 @@ import (
 
 	"github.com/networkteam/sdd/internal/model"
 	"github.com/networkteam/sdd/internal/presenters"
+	"github.com/networkteam/sdd/internal/relevance"
+	"github.com/networkteam/sdd/internal/segment"
 	"github.com/networkteam/sdd/internal/textsplitter"
 	sdd "github.com/networkteam/sdd/pkg/application"
 	pkgllm "github.com/networkteam/sdd/pkg/llm"
@@ -46,9 +48,21 @@ func (s *gatherScript) count() int {
 type gatherFixture struct {
 	graphDir string
 	llm      *gatherScript
+	// relevance is the ledger the runtime reads; nil runs without one.
+	relevance sdd.RelevanceStore
+	// proofs are the proof records the hiding rules read; nil runs without.
+	proofs    sdd.ProofStore
+	prefilter sdd.Prefilter
+	ranking   sdd.Ranking
+	events    sdd.EventStore
+	handEdits sdd.HandEditScanner
+	runs      sdd.CalibrationRuns
 	// withoutEmbedder leaves the runtime without an embedding model where
 	// app is passed none; else it gets countingEmbeddings.
 	withoutEmbedder bool
+	// unsearched marks the entries write writes as far from every draft, so
+	// the search with a draft's text lists them last.
+	unsearched bool
 }
 
 func newGatherFixture(t *testing.T) *gatherFixture {
@@ -65,14 +79,18 @@ func (f *gatherFixture) write(t *testing.T, id, kind, summary, extra string) {
 	if strings.Contains(id, "-d-") {
 		typ = "decision"
 	}
+	mark := fixtureMark
+	if f.unsearched {
+		mark = farMark
+	}
 	content := "---\ntype: " + typ + "\nkind: " + kind + "\nlayer: tactical\nconfidence: high\n" + extra +
-		"summary: " + summary + "\n---\n\n" + summary + "\n\n" + fixtureMark + "\n"
+		"summary: " + summary + "\n---\n\n" + summary + "\n\n" + mark + "\n"
 	if err := os.WriteFile(filepath.Join(dir, id[6:]+".md"), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func (f *gatherFixture) app(t *testing.T, embeddings embed.Embedder) *sdd.Application {
+func (f *gatherFixture) app(t *testing.T, policy sdd.GroundingPolicy, embeddings embed.Embedder) *sdd.Application {
 	t.Helper()
 	graph, err := localadapter.NewFilesystemGraphStore(localadapter.FilesystemGraphStoreOptions{Project: gatherProject, GraphDir: f.graphDir})
 	if err != nil {
@@ -87,7 +105,8 @@ func (f *gatherFixture) app(t *testing.T, embeddings embed.Embedder) *sdd.Applic
 		t.Fatal(err)
 	}
 	options := sdd.ProjectRuntimeOptions{
-		Project: sdd.ProjectRef{ID: gatherProject}, Graph: graph, LLM: f.llm,
+		Project: sdd.ProjectRef{ID: gatherProject}, Graph: graph, LLM: f.llm, Grounding: policy, Relevance: f.relevance, Proofs: f.proofs, Prefilter: f.prefilter, Ranking: f.ranking,
+		Events: f.events, HandEdits: f.handEdits, CalibrationRuns: f.runs,
 	}
 	if embeddings == nil && !f.withoutEmbedder {
 		embeddings = &fixtureEmbeddings{}
@@ -140,9 +159,9 @@ func TestGather_RunsTheDraftSearchTheAgentsSearchesAndTheListings(t *testing.T) 
 	f := newGatherFixture(t)
 	f.seed(t)
 	emb := &countingEmbeddings{}
-	application := f.app(t, emb)
+	application := f.app(t, sdd.GroundingPolicy{}, emb)
 
-	result, err := gather(t, application, sdd.GatherRequest{Draft: "A draft about alpha.", Topics: []string{"cli/ux"}, Query: "alpha matters", Terms: []string{"beta"}})
+	result, err := gather(t, application, sdd.GatherRequest{Draft: "A draft about alpha.", Kind: "gap", Topics: []string{"cli/ux"}, Query: "alpha matters", Terms: []string{"beta"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +188,7 @@ func TestGather_RunsTheDraftSearchTheAgentsSearchesAndTheListings(t *testing.T) 
 func TestGather_SearchesWithTheDraftsTextAlone(t *testing.T) {
 	f := newGatherFixture(t)
 	f.seed(t)
-	application := f.app(t, nil)
+	application := f.app(t, sdd.GroundingPolicy{}, nil)
 
 	result, err := gather(t, application, sdd.GatherRequest{Draft: "A draft about alpha."})
 	if err != nil {
@@ -194,7 +213,7 @@ func TestGather_SearchesWithALongDraftAtTheIndexesChunkSize(t *testing.T) {
 		}
 		return fixtureEmbeddings{}.Embed(ctx, request)
 	}}
-	application := f.app(t, embedder)
+	application := f.app(t, sdd.GroundingPolicy{}, embedder)
 
 	if _, err := gather(t, application, sdd.GatherRequest{Draft: strings.Repeat("alpha ä ", 2000)}); err != nil {
 		t.Fatal(err)
@@ -214,9 +233,9 @@ func TestGather_SearchesWithoutAnEmbeddingModel(t *testing.T) {
 		f.write(t, fmt.Sprintf("20260102-1%05d-s-tac-p%03d", i, i), "gap", fmt.Sprintf("Padding entry %d.", i), "")
 	}
 	f.withoutEmbedder = true
-	application := f.app(t, nil)
+	application := f.app(t, sdd.GroundingPolicy{}, nil)
 
-	result, err := gather(t, application, sdd.GatherRequest{Draft: "A draft about alpha.", Topics: []string{"cli/ux"}, Query: "alpha matters", Terms: []string{"beta"}})
+	result, err := gather(t, application, sdd.GatherRequest{Draft: "A draft about alpha.", Kind: "gap", Topics: []string{"cli/ux"}, Query: "alpha matters", Terms: []string{"beta"}})
 	if err != nil {
 		t.Fatalf("a check without an embedding model should run, got %v", err)
 	}
@@ -243,9 +262,9 @@ func TestGather_KeywordTermsMatchWholeWords(t *testing.T) {
 	f.write(t, settle, "gap", "Settle the little dispute first.", "")
 	f.write(t, invalidation, "directive", "Run the price cache invalidation on every write.", "intent: pending\n")
 	f.withoutEmbedder = true
-	application := f.app(t, nil)
+	application := f.app(t, sdd.GroundingPolicy{}, nil)
 
-	result, err := gather(t, application, sdd.GatherRequest{Draft: "Prices go stale.", Terms: []string{"TTL", "invalidation"}})
+	result, err := gather(t, application, sdd.GatherRequest{Draft: "Prices go stale.", Kind: "gap", Terms: []string{"TTL", "invalidation"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +286,7 @@ func TestGather_ChecksTheEmbedderBeforeSearching(t *testing.T) {
 		down := embed.EmbedderFunc{Space: "down/v1", Run: func(context.Context, embed.Request) (embed.Result, error) {
 			return embed.Result{}, errors.New("connection refused")
 		}}
-		_, err := gather(t, f.app(t, down), sdd.GatherRequest{Draft: "A draft about alpha."})
+		_, err := gather(t, f.app(t, sdd.GroundingPolicy{}, down), sdd.GatherRequest{Draft: "A draft about alpha."})
 		if err == nil || !strings.Contains(err.Error(), "does not answer") {
 			t.Fatalf("an unreachable embedder should fail, got %v", err)
 		}
@@ -277,7 +296,7 @@ func TestGather_ChecksTheEmbedderBeforeSearching(t *testing.T) {
 			identity := pkgllm.Identity{Provider: "ollama", Model: "nomic-embed-text"}
 			return embed.Result{}, &pkgllm.Error{Identity: identity, Err: errors.New("connection refused")}
 		}}
-		_, err := gather(t, f.app(t, down), sdd.GatherRequest{Draft: "A draft about alpha."})
+		_, err := gather(t, f.app(t, sdd.GroundingPolicy{}, down), sdd.GatherRequest{Draft: "A draft about alpha."})
 		if err == nil || !strings.Contains(err.Error(), "ollama/nomic-embed-text does not answer") {
 			t.Fatalf("an unreachable embedder should fail naming the model, got %v", err)
 		}
@@ -292,7 +311,7 @@ func TestGather_ChecksTheEmbedderBeforeSearching(t *testing.T) {
 			identity := pkgllm.Identity{Provider: "ollama", Model: "qwen3-embedding:8b"}
 			return embed.Result{}, &pkgllm.Error{Identity: identity, Err: fmt.Errorf("ollama embed request: %w", context.DeadlineExceeded)}
 		}}
-		_, err := gather(t, f.app(t, stalled), sdd.GatherRequest{Draft: "A draft about alpha."})
+		_, err := gather(t, f.app(t, sdd.GroundingPolicy{}, stalled), sdd.GatherRequest{Draft: "A draft about alpha."})
 		if limit <= 0 || limit > 30*time.Second {
 			t.Fatalf("probe limit %s: the probe should run under a short limit of its own", limit)
 		}
@@ -307,11 +326,11 @@ func TestGather_ChecksTheEmbedderBeforeSearching(t *testing.T) {
 func TestWarmEmbedder_EmbedsTheProbeOnce(t *testing.T) {
 	f := newGatherFixture(t)
 	emb := &countingEmbeddings{}
-	err := f.app(t, emb).WarmEmbedder(t.Context(), sdd.RequestIdentity{Subject: "tester"}, gatherProject)
+	err := f.app(t, sdd.GroundingPolicy{}, emb).WarmEmbedder(t.Context(), sdd.RequestIdentity{Subject: "tester"}, gatherProject)
 	if err != nil || emb.queryEmbeds != 1 || emb.docEmbeds != 0 {
 		t.Fatalf("%d query and %d document embeds, error %v: the warm-up should embed one probe", emb.queryEmbeds, emb.docEmbeds, err)
 	}
-	err = f.app(t, nil).WarmEmbedder(t.Context(), sdd.RequestIdentity{Subject: "tester"}, gatherProject)
+	err = f.app(t, sdd.GroundingPolicy{}, nil).WarmEmbedder(t.Context(), sdd.RequestIdentity{Subject: "tester"}, gatherProject)
 	if err != nil {
 		t.Fatalf("a project without an embedding model should warm nothing, got %v", err)
 	}
@@ -321,7 +340,7 @@ func TestWarmEmbedder_EmbedsTheProbeOnce(t *testing.T) {
 func TestGather_NeedsADraftASearchOrIDs(t *testing.T) {
 	f := newGatherFixture(t)
 	f.seed(t)
-	_, err := gather(t, f.app(t, nil), sdd.GatherRequest{})
+	_, err := gather(t, f.app(t, sdd.GroundingPolicy{}, nil), sdd.GatherRequest{})
 	if err == nil || !strings.Contains(err.Error(), "needs the draft") {
 		t.Fatalf("a bare gather should be refused, got %v", err)
 	}
@@ -332,9 +351,9 @@ func TestGather_NeedsADraftASearchOrIDs(t *testing.T) {
 func TestGather_SearchHitsCountOnlyCandidates(t *testing.T) {
 	f := newGatherFixture(t)
 	f.seed(t)
-	application := f.app(t, nil)
+	application := f.app(t, sdd.GroundingPolicy{}, nil)
 
-	result, err := gather(t, application, sdd.GatherRequest{Draft: "A draft about alpha.", Terms: []string{"alpha"}})
+	result, err := gather(t, application, sdd.GatherRequest{Draft: "A draft about alpha.", Kind: "gap", Terms: []string{"alpha"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,7 +372,7 @@ func TestGather_CutsNoTextAndDropsNoListItem(t *testing.T) {
 		f.write(t, id, "gap", fmt.Sprintf("Entry %d %s", i, long), "topics:\n  - testing/long\n")
 	}
 	f.withoutEmbedder = true
-	application := f.app(t, nil)
+	application := f.app(t, sdd.GroundingPolicy{}, nil)
 
 	result, err := gather(t, application, sdd.GatherRequest{IDs: ids[:15], Terms: []string{"ends here"}, Topics: []string{"testing/long"}})
 	if err != nil {
@@ -377,7 +396,7 @@ func TestGather_CutsNoTextAndDropsNoListItem(t *testing.T) {
 func TestGather_ServesLinesAndTheInstruction(t *testing.T) {
 	f := newGatherFixture(t)
 	f.seed(t)
-	application := f.app(t, nil)
+	application := f.app(t, sdd.GroundingPolicy{}, nil)
 	result, err := gather(t, application, sdd.GatherRequest{Draft: "A draft about alpha."})
 	if err != nil {
 		t.Fatal(err)
@@ -392,23 +411,26 @@ func TestGather_ServesLinesAndTheInstruction(t *testing.T) {
 		t.Fatalf("the check should state that a draft of a fundamentally different shape needs a new check:\n%s", result.Text)
 	}
 	n := len(result.SummaryIDs)
-	if !strings.HasPrefix(result.Text, fmt.Sprintf("# graph check   %d candidates · %d shown · 0 set aside\n", n, n)) || n < model.FallbackMarks {
-		t.Fatalf("the header should count the candidates found, shown and set aside:\n%s", result.Text)
+	if !strings.HasPrefix(result.Text, fmt.Sprintf("# graph check   %d candidates · judged 0 of %d · %d shown · 0 set aside\n", n, n, n)) || n < model.FallbackMarks {
+		t.Fatalf("the header should count the candidates found, judged, shown and set aside:\n%s", result.Text)
 	}
 }
 
-// A call naming only IDs opens them alone and runs no search or listing.
+// Opening entries by ID inside a begun reading runs no search, listing or
+// judge call; outside one, a call naming only IDs opens them alone.
 func TestGather_OpeningByIDRunsNothingElse(t *testing.T) {
 	f := newGatherFixture(t)
 	f.seed(t)
+	scorer := &scriptedScorer{}
+	f.prefilter = sdd.Prefilter{Scorer: scorer, Judge: gatherJudge}
 	emb := &countingEmbeddings{}
-	application := f.app(t, emb)
+	application := f.app(t, sdd.GroundingPolicy{Prefilter: true, PrefilterFrom: 1}, emb)
 	result, err := gather(t, application, sdd.GatherRequest{IDs: []string{gatherAlpha, gatherBeta}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.llm.count() != 0 || emb.queryEmbeds != 0 {
-		t.Fatalf("%d LLM calls, %d query embeds: opening by ID should run nothing else", f.llm.count(), emb.queryEmbeds)
+	if f.llm.count() != 0 || emb.queryEmbeds != 0 || scorer.calls() != 0 {
+		t.Fatalf("%d LLM calls, %d query embeds, %d judge calls: opening by ID should run nothing else", f.llm.count(), emb.queryEmbeds, scorer.calls())
 	}
 	if !slices.Equal(result.FullIDs, []string{gatherAlpha, gatherBeta}) || len(result.SummaryIDs) != 0 {
 		t.Fatalf("full %v, lines %v: the call should open both entries and list nothing else", result.FullIDs, result.SummaryIDs)
@@ -418,7 +440,7 @@ func TestGather_OpeningByIDRunsNothingElse(t *testing.T) {
 func TestGather_HeldEntryPrintsAsPointer(t *testing.T) {
 	f := newGatherFixture(t)
 	f.seed(t)
-	application := f.app(t, nil)
+	application := f.app(t, sdd.GroundingPolicy{}, nil)
 
 	result, err := gather(t, application, sdd.GatherRequest{Draft: "A draft about alpha and beta.", Held: func(id, _ string) bool { return id == gatherBeta }})
 	if err != nil {
@@ -436,51 +458,64 @@ func TestGather_HeldEntryPrintsAsPointer(t *testing.T) {
 	}
 }
 
-// A subject stands in for the draft: its body is searched, its topics are
-// listed, an entry one step from its references carries the hop flag, and the
-// subject itself is no candidate.
-func TestGather_ASubjectStandsInForTheDraft(t *testing.T) {
-	const subject = "20260102-100000-d-tac-sub"
-	const neighbour = "20260102-100001-s-tac-nbr"
+func TestGather_StoredVerdictsAnswerRepeatPairs(t *testing.T) {
 	f := newGatherFixture(t)
 	f.seed(t)
-	f.write(t, subject, "directive", "The subject directive on alpha.", "intent: pending\ntopics:\n  - cli/ux\nrefs:\n  - id: "+gatherAlpha+"\n    kind: addresses\n")
-	f.write(t, neighbour, "gap", "A gap next to alpha.", "refs:\n  - id: "+gatherAlpha+"\n    kind: related\n")
-	result, err := gather(t, f.app(t, nil), sdd.GatherRequest{Subject: subject})
+	store := localadapter.NewMemoryRelevanceStore()
+	err := store.Append(t.Context(), relevance.Encode(model.RelevanceBatch{Readers: []model.ReaderRecord{
+		{Pair: model.NewRelevancePair(gatherAlpha, gatherBeta), Verdict: model.ReaderVerdict{Code: model.ReaderDismissed, Reason: 1}},
+		{Pair: model.NewRelevancePair(gatherTopicOnly, gatherAlpha), Verdict: model.ReaderVerdict{Code: model.ReaderReferenced}},
+	}}))
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.relevance = store
+	application := f.app(t, sdd.GroundingPolicy{}, nil)
 
-	for _, want := range []string{"semantic, the draft's own text", "listing topic(cli/ux)", "## likely bearing (5)"} {
-		if !strings.Contains(result.Text, want) {
-			t.Errorf("serve lacks %q:\n%s", want, result.Text)
-		}
+	result, err := gather(t, application, sdd.GatherRequest{Subject: gatherAlpha})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if slices.Contains(result.SummaryIDs, subject) {
-		t.Errorf("the subject should be no candidate of its own check: %v", result.SummaryIDs)
+	if setAsideCount(result.Text, model.SetAsideJudged) != 1 {
+		t.Errorf("a stored dismissal should set its pair aside without a new judgment, counted without its ID:\n%s", result.Text)
 	}
-	if line := lineOf(result.Text, neighbour); !strings.Contains(line, "~ref") {
-		t.Errorf("an entry one step from the subject's reference should carry the hop flag, got %q:\n%s", line, result.Text)
+	if line := lineOf(result.Text, gatherTopicOnly); !strings.HasPrefix(line, "!") {
+		t.Errorf("a stored reference should mark its pair as likely bearing:\n%s", result.Text)
+	}
+	if slices.Contains(result.SummaryIDs, gatherBeta) || slices.Contains(result.SummaryIDs, gatherAlpha) {
+		t.Errorf("neither the subject nor a decided pair stays to judge: %v", result.SummaryIDs)
+	}
+	if !slices.Contains(result.SummaryIDs, gatherUnrelated) {
+		t.Errorf("an undecided pair stays to judge: %v", result.SummaryIDs)
 	}
 }
 
-// lineOf returns the line of a serve that names id.
-func lineOf(text, id string) string {
-	for line := range strings.Lines(text) {
-		if strings.Contains(line, id) {
-			return line
-		}
+func TestGather_CorruptLedgerSegmentFailsLoud(t *testing.T) {
+	f := newGatherFixture(t)
+	f.seed(t)
+	store := localadapter.NewMemoryRelevanceStore()
+	if err := store.Append(t.Context(), []byte("garbage")); err != nil {
+		t.Fatal(err)
 	}
-	return ""
+	f.relevance = store
+	application := f.app(t, sdd.GroundingPolicy{}, nil)
+	if _, err := gather(t, application, sdd.GatherRequest{Draft: "A draft."}); !errors.Is(err, segment.ErrCorrupt) {
+		t.Fatalf("gather = %v: a corrupt ledger segment should fail the read", err)
+	}
 }
 
-// fixtureMark ends the body of every entry the gather fixture writes.
-const fixtureMark = "A gather fixture entry."
+// fixtureMark ends the body of every entry the gather fixture writes, farMark
+// that of one it writes unsearched.
+const (
+	fixtureMark = "A gather fixture entry."
+	farMark     = "A gather fixture entry far from every draft."
+)
 
 // fixtureEmbeddings embeds as keywordVec does, with one more axis on which
-// every query and every entry the fixture wrote lies near, so a search with a
-// draft's text lists the fixture's entries before the base entries the binary
-// ships.
+// every query and every entry the fixture wrote lies near and one it wrote
+// unsearched lies opposite, so a search with a draft's text lists the
+// fixture's entries before the base entries the binary ships, and the
+// unsearched ones last.
 type fixtureEmbeddings struct{}
 
 func (fixtureEmbeddings) Embed(_ context.Context, request embed.Request) (embed.Result, error) {
@@ -490,6 +525,8 @@ func (fixtureEmbeddings) Embed(_ context.Context, request embed.Request) (embed.
 		switch {
 		case request.Purpose == embed.PurposeQuery:
 			mark = 1
+		case strings.Contains(text, farMark):
+			mark = -1
 		case strings.Contains(text, fixtureMark):
 			mark = 1
 		}

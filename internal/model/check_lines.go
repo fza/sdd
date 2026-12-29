@@ -5,31 +5,58 @@ import (
 	"slices"
 )
 
-// The limits of a graph check: the first FallbackMarks lines show as likely
-// bearing, of the rest DoubtLines show as lines with their marks, then up to
-// LowerLines by their first summary sentence alone, and what is left is
-// counted.
+// The limits of a graph check: every line marked as likely bearing shows; of
+// the entries in doubt DoubtLines show as lines with their marks, doubled for
+// a weak judge, then up to LowerLines by their first summary sentence alone,
+// and the rest are counted.
 const (
-	FallbackMarks = 5
-	DoubtLines    = 100
-	LowerLines    = 300
+	DoubtLines = 100
+	LowerLines = 300
+)
+
+// The marks without learned thresholds: a judge that scored marks at most
+// FallbackMarks lines, each scored at least FallbackMarkScore; a check
+// without scores marks its first FallbackMarks unscored lines.
+const (
+	FallbackMarks     = 5
+	FallbackMarkScore = 0.5
 )
 
 // Line is one entry a reading lists. Marked lines are likely bearing and owe
-// an answer. Hop is one reference step from an entry the draft references.
+// an answer. A nil Score is not judged. Hop is one reference step from an
+// entry the draft references.
 type Line struct {
 	Entry  *Entry
+	Score  *float64
 	Marked bool
 	Hop    bool
 }
 
+// LineInput is what PlaceLines places. Candidates stand in the order they go
+// to the judge, which places the unscored ones. Marked names candidates the
+// caller marks whatever their score. SelfJudged is a check whose judge
+// failed, is off or fell short, so the agent judges it.
+type LineInput struct {
+	Candidates []GatherCandidate
+	Scores     map[string]uint8
+	BelowFloor map[string]bool
+	Thresholds RelevanceThresholds
+	Widened    bool
+	SelfJudged bool
+	Hops       map[string]bool
+	Marked     map[string]bool
+}
+
 // Lines is a placed reading: the lines marked as likely bearing, the lines in
-// doubt, the lower ranks and the counted IDs past them.
+// doubt, the lower ranks and the counted IDs past them, and the set-aside
+// groups. Judged counts the candidates holding a score.
 type Lines struct {
-	Bearing []Line
-	Doubt   []Line
-	Lower   []Line
-	Counted []string
+	Bearing  []Line
+	Doubt    []Line
+	Lower    []Line
+	Counted  []string
+	SetAside []GatherSetAside
+	Judged   int
 }
 
 // Shown returns the IDs of the bearing and doubt lines: what the reading
@@ -51,31 +78,107 @@ func (l Lines) MarkedIDs() []string {
 	return ids
 }
 
-// PlaceLines places candidates in their order, done entries last: the first
-// marks as likely bearing, the rest in doubt under the limits of DoubtLines
-// and LowerLines. hops names the entries one reference step from the draft's
-// (RefHops).
-func PlaceLines(candidates []*Entry, hops map[string]bool, marks int) Lines {
-	ordered := slices.Clone(candidates)
-	slices.SortStableFunc(ordered, func(a, b *Entry) int {
-		return cmp.Compare(rankLast(a.Kind == KindDone), rankLast(b.Kind == KindDone))
-	})
-
+// PlaceLines places candidates into the three classes under one set of
+// limits. A candidate the caller marks is likely bearing. A candidate below
+// the far floor is set aside; with valid thresholds so is a score below
+// SetAside, and a score at or above Relevant is likely bearing. Without valid
+// thresholds the best FallbackMarks scores at or above FallbackMarkScore are
+// likely bearing; in a check the agent judges itself, the first FallbackMarks
+// unscored candidates are. Every other candidate is in doubt, scored ones
+// first by falling score, then the unscored in candidate order, a done entry
+// last among equal scores and among the unscored, and falls under the limits
+// of DoubtLines and LowerLines.
+func PlaceLines(in LineInput) Lines {
 	var placed Lines
-	for i, entry := range ordered {
-		line := Line{Entry: entry, Marked: i < marks, Hop: hops[entry.ID]}
+	var scored, unscored []Line
+	var setAside, floored []string
+	for _, candidate := range in.Candidates {
+		id := candidate.Entry.ID
+		line := Line{Entry: candidate.Entry, Hop: in.Hops[id]}
+		score, ok := in.Scores[id]
+		if ok {
+			value := ScoreValue(score)
+			line.Score = &value
+			placed.Judged++
+		}
 		switch {
-		case line.Marked:
+		case in.Marked[id]:
+			line.Marked = true
 			placed.Bearing = append(placed.Bearing, line)
-		case len(placed.Doubt) < DoubtLines:
+		case in.BelowFloor[id]:
+			floored = append(floored, id)
+		case ok && in.Thresholds.Valid && *line.Score < in.Thresholds.SetAside:
+			setAside = append(setAside, id)
+		case ok && in.Thresholds.Valid && *line.Score >= in.Thresholds.Relevant:
+			line.Marked = true
+			placed.Bearing = append(placed.Bearing, line)
+		case ok:
+			scored = append(scored, line)
+		default:
+			unscored = append(unscored, line)
+		}
+	}
+	slices.SortStableFunc(scored, byFallingScore)
+	slices.SortStableFunc(unscored, func(a, b Line) int {
+		return cmp.Compare(rankLast(a.Entry.Kind == KindDone), rankLast(b.Entry.Kind == KindDone))
+	})
+	if !in.Thresholds.Valid {
+		n := 0
+		for n < len(scored) && n < FallbackMarks && *scored[n].Score >= FallbackMarkScore {
+			scored[n].Marked = true
+			n++
+		}
+		placed.Bearing = append(placed.Bearing, scored[:n]...)
+		scored = scored[n:]
+	}
+	if in.SelfJudged {
+		n := min(FallbackMarks, len(unscored))
+		for i := range n {
+			unscored[i].Marked = true
+		}
+		placed.Bearing = append(placed.Bearing, unscored[:n]...)
+		unscored = unscored[n:]
+	}
+	slices.SortStableFunc(placed.Bearing, byFallingScore)
+
+	doubt := slices.Concat(scored, unscored)
+	limit := DoubtLines
+	if in.Widened {
+		limit *= 2
+	}
+	for i, line := range doubt {
+		switch {
+		case i < limit:
 			placed.Doubt = append(placed.Doubt, line)
 		case len(placed.Lower) < LowerLines:
 			placed.Lower = append(placed.Lower, line)
 		default:
-			placed.Counted = append(placed.Counted, entry.ID)
+			placed.Counted = append(placed.Counted, line.Entry.ID)
 		}
 	}
+	slices.Sort(setAside)
+	slices.Sort(floored)
+	if len(setAside) > 0 {
+		placed.SetAside = append(placed.SetAside, GatherSetAside{Reason: SetAsideFiltered, IDs: setAside})
+	}
+	if len(floored) > 0 {
+		placed.SetAside = append(placed.SetAside, GatherSetAside{Reason: SetAsideFloor, IDs: floored})
+	}
 	return placed
+}
+
+func byFallingScore(a, b Line) int {
+	switch {
+	case a.Score != nil && b.Score == nil:
+		return -1
+	case a.Score == nil && b.Score != nil:
+		return 1
+	case a.Score != nil && b.Score != nil && *a.Score != *b.Score:
+		return cmp.Compare(*b.Score, *a.Score)
+	case a.Score != nil && b.Score != nil:
+		return cmp.Compare(rankLast(a.Entry.Kind == KindDone), rankLast(b.Entry.Kind == KindDone))
+	}
+	return 0
 }
 
 // RefHops returns the entries one reference step from targets: those a

@@ -155,18 +155,6 @@ func (w *WorkflowSession) startingClient(instance string) (string, error) {
 	return w.attachedClient(w.ctx)
 }
 
-// attachedClient is the MCP client the session last attached through.
-func (w *WorkflowSession) attachedClient(ctx context.Context) (string, error) {
-	stored, err := w.app.sessions.Load(ctx, w.binding.SessionID)
-	if err != nil {
-		return "", err
-	}
-	if attachment := stored.Metadata.Attachment; attachment != nil {
-		return attachment.ClientName, nil
-	}
-	return "", nil
-}
-
 // authorshipMissing lists what an autonomous draft's authorship fields break:
 // a reason on a signal, participants. An assisted draft may name participants,
 // as the entry is the person's. A guided draft breaks none: the person's
@@ -314,4 +302,16 @@ func (w *WorkflowSession) registerAuthorship(registry *engine.Registry) error {
 		FailDetail:  w.agentLimitRule,
 		Selector:    true,
 	})
+}
+
+// attachedClient is the MCP client the session last attached through.
+func (w *WorkflowSession) attachedClient(ctx context.Context) (string, error) {
+	stored, err := w.app.sessions.Load(ctx, w.binding.SessionID)
+	if err != nil {
+		return "", err
+	}
+	if attachment := stored.Metadata.Attachment; attachment != nil {
+		return attachment.ClientName, nil
+	}
+	return "", nil
 }

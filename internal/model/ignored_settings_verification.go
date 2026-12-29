@@ -1,7 +1,7 @@
 package model
 
 // dialogue.mode is a person's own; verify values outside their closed sets
-// are read past in any layer.
+// are read past in any layer; recheck is set only in the committed config.
 func init() {
 	ignoredSettingRules = append(ignoredSettingRules, func(layer BaseConfig, source ConfigValueSource) []IgnoredSetting {
 		var ignored []IgnoredSetting
@@ -15,6 +15,13 @@ func init() {
 			return false
 		}
 		cfg.Dialogue.Mode = ""
+		return true
+	})
+	localStrips = append(localStrips, func(cfg *PerRepoConfig) bool {
+		if len(cfg.Recheck.Responsible) == 0 {
+			return false
+		}
+		cfg.Recheck = RecheckConfig{}
 		return true
 	})
 }

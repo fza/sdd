@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/networkteam/sdd/internal/model"
 	"github.com/networkteam/sdd/internal/query"
@@ -13,8 +14,8 @@ import (
 const GatherInstruction = "Open every entry you would reference and every entry that could contradict the draft. Then open those that look like bearing on the topic."
 
 // GatherRecheckInstruction is the duty a check states beside
-// GatherInstruction: its lines answer the draft it ran on.
-const GatherRecheckInstruction = "Whenever a change gives the draft a fundamentally different shape, run a new graph check."
+// GatherInstruction: the judgements a capture keeps answer earlier drafts.
+const GatherRecheckInstruction = "Whenever a change gives the draft a fundamentally different shape, run a new graph check. Pass rejudge to have every candidate judged again against the draft as it stands."
 
 // NoMeaningSearchNote is what a check without an embedding model states.
 const NoMeaningSearchNote = "no search by meaning ran: no embedding model is set (embedding.provider)"
@@ -34,7 +35,7 @@ func renderGather(w io.Writer, result *query.GatherResult, repeats *Repeats) {
 	for _, group := range result.SetAside {
 		setAside += len(group.IDs)
 	}
-	fmt.Fprintf(w, "# graph check   %d candidates · %d shown · %d set aside\n", result.Found, len(lines.Bearing)+len(lines.Doubt), setAside)
+	fmt.Fprintf(w, "# graph check   %d candidates · judged %d of %d · %d shown · %d set aside\n", result.Found, result.Judged, result.Found, len(lines.Bearing)+len(lines.Doubt), setAside)
 	fmt.Fprintln(w)
 	var reads []string
 	for _, read := range result.Reads {
@@ -48,8 +49,22 @@ func renderGather(w io.Writer, result *query.GatherResult, repeats *Repeats) {
 	if result.Corpus != nil {
 		fmt.Fprintf(w, "corpus: %s live, mark %s\n", entryCount(result.Corpus.Count), shortHash(result.Corpus.Hash))
 	}
+	prefilter := result.Prefilter
+	if prefilter == "" {
+		prefilter = model.PrefilterOff
+	}
+	if result.PrefilterNote != "" {
+		prefilter += ": " + result.PrefilterNote
+	}
+	fmt.Fprintf(w, "prefilter: %s\n", prefilter)
 	if result.NoMeaningSearch {
 		fmt.Fprintln(w, NoMeaningSearchNote)
+	}
+	if result.Shortfall != nil {
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, "# judged too few")
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, JudgeShortfallText(*result.Shortfall))
 	}
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, GatherInstruction+" Open entries with gather ids, several in one call.")
@@ -102,23 +117,23 @@ func renderGather(w io.Writer, result *query.GatherResult, repeats *Repeats) {
 	}
 }
 
-// writeMarkedLine writes one line (markedLine). A held entry prints its
+// writeMarkedLine writes one line (MarkedLine). A held entry prints its
 // pointer in place of ID, status and summary sentence.
 func writeMarkedLine(w io.Writer, g *model.Graph, line model.Line, repeats *Repeats) {
 	e := line.Entry
 	if pointer, held := repeats.pointer(e); held {
-		fmt.Fprintf(w, "%s  %s\n", lineMarks(line), pointer)
+		fmt.Fprintf(w, "%s  %s\n", LineMarks(line), pointer)
 		return
 	}
-	fmt.Fprint(w, markedLine(g, line))
+	fmt.Fprint(w, MarkedLine(g, line))
 }
 
-// markedLine renders one line of a reading: its marks, ID, status and first
+// MarkedLine renders one line of a reading: its marks, ID, status and first
 // summary sentence, then a newer refinement.
-func markedLine(g *model.Graph, line model.Line) string {
+func MarkedLine(g *model.Graph, line model.Line) string {
 	e := line.Entry
 	var b strings.Builder
-	b.WriteString(lineMarks(line) + "  " + e.ID)
+	b.WriteString(LineMarks(line) + "  " + e.ID)
 	if status := lineStatus(g.DerivedStatus(e)); status != "" {
 		b.WriteString(" " + status)
 	}
@@ -130,18 +145,32 @@ func markedLine(g *model.Graph, line model.Line) string {
 	return b.String()
 }
 
-// lineMarks is the mark column of a line: `!` for likely bearing and `~ref`
-// for one reference step from an entry the draft references.
-func lineMarks(line model.Line) string {
+// LineMarks is the mark column of a line: `!` for likely bearing, the
+// judge's score or `?` for not judged, and `~ref` for one reference step
+// from an entry the draft references.
+func LineMarks(line model.Line) string {
 	mark := " "
 	if line.Marked {
 		mark = "!"
+	}
+	score := "?  "
+	if line.Score != nil {
+		score = LineScore(*line.Score)
 	}
 	hop := "    "
 	if line.Hop {
 		hop = "~ref"
 	}
-	return mark + " " + hop
+	return mark + " " + score + " " + hop
+}
+
+// LineScore writes a judge's score in two decimals without the leading zero.
+func LineScore(score float64) string {
+	text := fmt.Sprintf("%.2f", score)
+	if strings.HasPrefix(text, "0.") {
+		return text[1:]
+	}
+	return "1.0"
 }
 
 func lineStatus(s model.Status) string {
@@ -162,6 +191,11 @@ func RenderLateEntries(w io.Writer, g *model.Graph, late []*model.Entry, repeats
 		fmt.Fprintln(w, gatherLine(g, e, repeats))
 	}
 	repeats.WriteWayBack(w)
+}
+
+// GatherPointer is the pointer a held entry prints as.
+func GatherPointer(e *model.Entry) string {
+	return pointerText(e.ID, model.EntryBrief(e))
 }
 
 func gatherLine(g *model.Graph, e *model.Entry, r *Repeats) string {
@@ -216,4 +250,40 @@ func shortHash(hash string) string {
 		return hash[:12]
 	}
 	return hash
+}
+
+// JudgeShortfallText says how many candidates a check's judge scored of how
+// many, why it scored too few, and how the check goes on: the choice the
+// agent puts to the person, or, without a person, the agent judging from
+// the lines. It suggests `sdd grounding update` only where the judge lacks
+// a recall stage its labelled pairs would give.
+func JudgeShortfallText(s model.JudgeShortfall) string {
+	target := model.JudgeTarget(s.Listed, s.Minimum)
+	var b strings.Builder
+	fmt.Fprintf(&b, "Only %d of %d judged, below the %d the check waits for: ", s.Judged, s.Listed, target)
+	switch s.Cause {
+	case model.ShortfallFailed:
+		fmt.Fprintf(&b, "the judge failed (%s).", strings.Join(s.Failures, "; "))
+	case model.ShortfallCalibrating:
+		fmt.Fprintf(&b, "background calibration is scoring with the judge, %d of %d pairs scored.", s.CalibrationScored, s.CalibrationOf)
+	case model.ShortfallUncalibrated:
+		stage := "no recall stage"
+		if s.Stage > 0 {
+			stage = fmt.Sprintf("recall stage %.2f", s.Stage)
+		}
+		fmt.Fprintf(&b, "the judge holds %s", stage)
+		if s.Reachable > s.Stage {
+			fmt.Fprintf(&b, ", and its %d unscored labelled pairs would give %.2f", s.Unscored, s.Reachable)
+		}
+		b.WriteString("; `sdd grounding update` calibrates it.")
+	default:
+		fmt.Fprintf(&b, "the judge answers, but too slowly for the list within %s.", s.Waited.Round(time.Second))
+	}
+	b.WriteString("\n")
+	if s.Unattended {
+		b.WriteString("No person is at this check to choose: judge the lines yourself.")
+		return b.String()
+	}
+	fmt.Fprintf(&b, "Put the choice to the person: wait until %d are judged (call gather again with the same searches and wait), or go on and judge the lines yourself.", target)
+	return b.String()
 }

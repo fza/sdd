@@ -85,6 +85,9 @@ type BaseConfig struct {
 	// every draft against that reading; DefaultVerifyMode unless a layer sets
 	// its mode.
 	Verify VerifyConfig `yaml:"verify,omitempty"`
+	// LLMPrefilter is the grounding prefilter's model; verify.prefilter switches
+	// it on, and ResolvedPrefilter fills it from LLM.
+	LLMPrefilter LLMPrefilterConfig `yaml:"llm_prefilter,omitempty"`
 	// Participant is the canonical name used for entry authorship when
 	// --participants / --participant is omitted at capture time. Typically
 	// set once in the user-global config; a per-repo override covers a
@@ -149,6 +152,9 @@ type PerRepoConfig struct {
 	// Events sets the sharing mode per event channel; only the committed
 	// .sdd/config.yaml sets it.
 	Events EventsConfig `yaml:"events,omitempty"`
+	// Recheck names who runs the recheck work; only the committed
+	// .sdd/config.yaml sets it.
+	Recheck RecheckConfig `yaml:"recheck,omitempty"`
 }
 
 // SyncConfig governs background sync awareness: the auto-fetch cooldown and
@@ -417,6 +423,7 @@ func MergeBaseConfig(base, overlay BaseConfig) BaseConfig {
 		out.Dialogue.Mode = overlay.Dialogue.Mode
 	}
 	out.Verify = mergeVerifyConfig(base.Verify, overlay.Verify)
+	out.LLMPrefilter = mergeLLMPrefilterConfig(base.LLMPrefilter, overlay.LLMPrefilter)
 	return out
 }
 
@@ -455,6 +462,7 @@ func MergeConfig(base, overlay *PerRepoConfig) *PerRepoConfig {
 		out.Dependencies = overlay.Dependencies
 	}
 	out.Events = mergeEventsConfig(base.Events, overlay.Events)
+	out.Recheck = mergeRecheckConfig(base.Recheck, overlay.Recheck)
 	return &out
 }
 

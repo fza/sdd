@@ -6,37 +6,72 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/networkteam/slogutils"
+
 	"github.com/networkteam/sdd/internal/model"
 	"github.com/networkteam/sdd/internal/presenters"
 	"github.com/networkteam/sdd/internal/query"
-	"github.com/networkteam/sdd/internal/textsplitter"
 	"github.com/networkteam/sdd/pkg/llm"
 	"github.com/networkteam/sdd/pkg/llm/embed"
+	"github.com/networkteam/sdd/pkg/llm/relevance"
 )
 
-// GroundingPolicy is a project's grounding configuration.
+// GroundingPolicy is a project's grounding configuration. A zero limit takes
+// its default.
 type GroundingPolicy struct {
-	// Enforce requires a capture to read the graph before it is written.
-	Enforce bool
+	Enforce       bool
+	PrefilterFrom int
+	// Prefilter switches the prefilter on where the runtime has one.
+	Prefilter bool
+	// AutoCalibrate lets a server score the ranking judge's unscored
+	// labelled pairs in the background (Application.AutoCalibrate).
+	AutoCalibrate bool
+	// JudgeTimeout bounds the ranking judge of a graph check; zero takes
+	// model.DefaultJudgeTimeout, model.NoJudgeTimeout runs it to the end.
+	// JudgeMinimum is the count it scores before the check goes on without
+	// it; zero takes model.DefaultJudgeMinimum.
+	JudgeTimeout time.Duration
+	JudgeMinimum int
+	// RecheckResponsible names the participants catch-up shows the recheck
+	// list to; empty shows it to everyone.
+	RecheckResponsible []string
+}
+
+func (p GroundingPolicy) resolved() GroundingPolicy {
+	defaults := model.VerifyConfig{}.GroundingPolicy()
+	for _, field := range []struct {
+		value    *int
+		fallback int
+	}{{&p.PrefilterFrom, defaults.PrefilterFrom}, {&p.JudgeMinimum, defaults.JudgeMinimum}} {
+		if *field.value == 0 {
+			*field.value = field.fallback
+		}
+	}
+	if p.JudgeTimeout == 0 {
+		p.JudgeTimeout = defaults.JudgeTimeout
+	}
+	return p
 }
 
 // gatherSearchLimit is how many hits one grounding search lists. Listings are
 // never bounded: a topic's live population is the read.
 const gatherSearchLimit = 20
 
-// GatherRequest asks for a grounding serve. Draft and Topics describe the
-// draft; IDs opens entries in full; Query and Terms are the agent's
+// GatherRequest asks for a grounding serve. Draft, Kind and Topics describe
+// the draft; IDs opens entries in full; Query and Terms are the agent's
 // searches, run beside the search with the draft's own text.
 type GatherRequest struct {
 	SyncMode          SearchSyncMode
 	Branch            string
 	BranchFromSession bool
 	Draft             string
+	Kind              string
 	Topics            []string
 	IDs               []string
 	Query             string
@@ -45,26 +80,42 @@ type GatherRequest struct {
 	// verdicts), which gather sets aside instead of asking again.
 	Answered []string
 	// References names the entries the draft references (refs, supersedes,
-	// closes): the entries one step from them carry the hop flag. Without
-	// them a Subject's own references stand in.
+	// closes): what the far floor keeps its far entries away from
+	// (model.FarFloor). Without them a Subject's own references stand in.
 	References []string
-	// Subject names an existing entry the reading grounds: its body and
-	// topics stand in for an empty draft.
+	// Subject names an existing entry the reading grounds: its body, kind
+	// and topics stand in for an empty draft, and the relevance ledger's
+	// stored verdicts against it answer repeat pairs without a new judgment.
 	Subject string
+	// Wait has the judge score until the minimum holds, without a time
+	// limit: the choice a person makes after a check judged too few.
+	Wait bool
+	// Rejudge has the judge score every candidate against the draft now, the
+	// judgements the capture keeps included.
+	Rejudge bool
 	// Held reports whether the consumer already holds an entry in full; such
 	// a candidate prints as a pointer. Nil serves every line in full,
 	// as the CLI does. Served records a body served in full.
 	Held   func(id, hash string) bool
 	Served func(id, hash, body string)
-	// reading is the capture's reading; the live entries its corpus mark
+	// since is the corpus mark of the capture's reading; the live entries it
 	// lacks are listed as landed since the reading began.
+	since *model.CorpusMark
+	// reading is the capture's reading, whose prefilter scores a later gather
+	// reuses instead of scoring again.
 	reading *model.Reading
+	// client is the session's MCP client, which picks the ranking judge
+	// (rankingJudge); empty for a reading without one.
+	client string
 	// openOnly opens the IDs alone in a capture whose draft fills the
-	// request: no search and no listing.
+	// request: no search, listing or judge call.
 	openOnly bool
-	// markLanded has an open-only call mark the landed entries it lists
-	// (WorkflowSession.listLanded).
-	markLanded bool
+	// judgeLanded has an open-only call judge and mark the landed entries it
+	// lists (WorkflowSession.listLanded).
+	judgeLanded bool
+	// unattended marks a session without a person at the check
+	// (model.DialogueAuto).
+	unattended bool
 	// alsoListed are topics the agent asked a capture's check to list beside
 	// the draft's own, which alone describe the draft.
 	alsoListed []string
@@ -100,23 +151,48 @@ func (a *Application) Gather(ctx context.Context, identity RequestIdentity, proj
 }
 
 func (a *Application) gatherOn(ctx context.Context, runtime *ProjectRuntime, selected *readSnapshotSelection, request GatherRequest) (GatherResult, error) {
-	graph := selected.snapshot.graph
+	snapshot := selected.snapshot
+	graph := snapshot.graph
+	policy := runtime.options.Grounding.resolved()
 	live := model.GroundingPopulation(graph)
 	liveIDs := make([]string, len(live))
 	for i, e := range live {
 		liveIDs[i] = e.ID
 	}
 
-	opened, err := resolveOpened(graph, request.IDs)
+	opened, err := graph.ResolveIDs(request.IDs)
 	if err != nil {
 		return GatherResult{}, err
 	}
+	opened = uniqueIDs(opened)
+	for _, id := range opened {
+		if graph.ByID[id] == nil {
+			return GatherResult{}, fmt.Errorf("sdd: gather: entry %s does not resolve", id)
+		}
+	}
 	openOnly := request.openOnly || request.reading == nil && len(opened) > 0 && strings.TrimSpace(request.Draft) == "" && request.Query == "" &&
 		len(request.Terms) == 0 && len(request.Topics) == 0 && request.Subject == ""
+
 	if request.Subject != "" {
-		request, err = withSubject(graph, request)
+		resolved, err := graph.ResolveIDs([]string{request.Subject})
 		if err != nil {
 			return GatherResult{}, err
+		}
+		subject := graph.ByID[resolved[0]]
+		if subject == nil {
+			return GatherResult{}, fmt.Errorf("sdd: gather: subject %s does not resolve", request.Subject)
+		}
+		request.Subject = subject.ID
+		if len(request.References) == 0 {
+			request.References = slices.Concat(model.RefIDs(subject.Refs), subject.Supersedes, subject.Closes)
+		}
+		if strings.TrimSpace(request.Draft) == "" {
+			request.Draft, request.Kind = subject.Content, string(subject.Kind)
+			if len(request.Topics) == 0 {
+				for _, topic := range graph.EffectiveTopics(subject) {
+					request.Topics = append(request.Topics, topic.String())
+				}
+			}
 		}
 	}
 
@@ -124,17 +200,31 @@ func (a *Application) gatherOn(ctx context.Context, runtime *ProjectRuntime, sel
 	switch {
 	case openOnly:
 	case strings.TrimSpace(request.Draft) != "" || request.Query != "" || len(request.Terms) > 0:
-		reads, err = a.searchesAndListings(ctx, runtime, selected, request, live)
+		candidate := make(map[string]bool, len(live))
+		for _, e := range live {
+			candidate[e.ID] = true
+		}
+		searched, err := a.gatherSearches(ctx, runtime, selected, request, candidate)
 		if err != nil {
 			return GatherResult{}, err
+		}
+		reads = append(reads, searched...)
+		for _, label := range uniqueIDs(slices.Concat(request.Topics, request.alsoListed)) {
+			path, err := model.ParseTopicPath(label)
+			if err != nil {
+				return GatherResult{}, fmt.Errorf("sdd: gather: topic %q: %w", label, err)
+			}
+			listed := model.TopicListing(graph, live, path)
+			ids := make([]string, len(listed))
+			for i, e := range listed {
+				ids[i] = e.ID
+			}
+			reads = append(reads, model.GroundingRead{Mode: model.GroundingListing, Text: path.String(), IDs: ids})
 		}
 	case len(opened) == 0:
 		return GatherResult{}, &ApplicationError{Code: ErrorInvalidArgument, Message: "sdd: gather needs the draft, a search or ids to open: the reading searches from the draft's text"}
 	}
-	var landed []string
-	if request.reading != nil {
-		landed = request.reading.Corpus.Since(liveIDs)
-	}
+	landed := request.since.Since(liveIDs)
 	if openOnly {
 		landed = slices.DeleteFunc(landed, request.reading.IsListed)
 	}
@@ -146,7 +236,7 @@ func (a *Application) gatherOn(ctx context.Context, runtime *ProjectRuntime, sel
 	}
 
 	candidates, setAside := model.GatherCandidates(graph, live, reads, opened, request.Answered)
-	candidates = slices.DeleteFunc(candidates, func(e *model.Entry) bool { return e.ID == request.Subject })
+	candidates = slices.DeleteFunc(candidates, func(c model.GatherCandidate) bool { return c.Entry.ID == request.Subject })
 	var similarity map[string]float64
 	if text := cmp.Or(strings.TrimSpace(request.Draft), request.Query); text != "" {
 		similarity, err = runtime.draftSimilarity(ctx, text, model.Unsearched(candidates, reads))
@@ -155,104 +245,194 @@ func (a *Application) gatherOn(ctx context.Context, runtime *ProjectRuntime, sel
 		}
 	}
 	candidates = model.OrderGatherCandidates(graph, candidates, reads, similarity, request.References)
-	marks := 0
-	if strings.TrimSpace(request.Draft) != "" && (!openOnly || request.markLanded) {
-		marks = model.FallbackMarks
+	prefilter := runtime.rankingJudge(request.client)
+	judge := prefilter.Judge
+	ledger, _, hiding, err := runtime.judgeHiding(ctx, prefilter, len(live))
+	if err != nil {
+		return GatherResult{}, err
 	}
-	lines := model.PlaceLines(candidates, model.RefHops(graph, request.References), marks)
+	// A rule hides only as far as its step allows (model.HidingState).
+	thresholds := model.SteppedThresholds(hiding.thresholds, hiding.threshold.Step)
+	split := model.SplitByLedger(candidates, request.Subject, ledger, judge, thresholds)
+	if len(split.NotRelevant) > 0 {
+		setAside = append(setAside, model.GatherSetAside{Reason: model.SetAsideJudged, IDs: split.NotRelevant})
+	}
+	labels := ledger.Labels(judge)
+	var held map[string]uint8
+	var due []string
+	var draftMark *model.DraftMark
+	var floor *model.FarFloor
+	below := map[string]bool{}
+	subject := ""
+	if strings.TrimSpace(request.Draft) != "" {
+		subject = model.RelevanceText(request.Kind, request.Topics, request.Draft)
+		key := model.RelevanceSubjectHash(subject)
+		held = request.reading.Kept(judge)
+		if !openOnly {
+			held, due, draftMark = keptJudgements(graph, live, request, judge, thresholds, candidates, reads)
+		}
+		// A floor at compute-only sets nothing aside, verdicts held from before included.
+		if prefilter.Scorer != nil {
+			if hiding.floor.Step != model.StepComputeOnly {
+				below = model.StandingBelowFloor(graph, request.References, split.Undecided, request.reading.BelowFloor(judge, key))
+			}
+			listed := slices.Concat(request.Answered, request.References, opened, []string{request.Subject})
+			for _, read := range reads {
+				listed = append(listed, read.IDs...)
+			}
+			floor = model.NewFarFloor(graph, live, model.FarDraft{Subject: key, Topics: request.Topics, References: request.References}, listed)
+			if floor != nil {
+				floor.Form = model.FloorForm(hiding.floor.Step)
+			}
+		}
+	}
 
+	pass := prefilterPass{status: model.PrefilterOff, note: "ids only: no search, listing or judge call", scores: held}
+	judged := !openOnly || request.judgeLanded
+	if judged {
+		budget := judgeBudget{limit: policy.JudgeTimeout, target: model.JudgeTarget(len(split.Undecided), policy.JudgeMinimum), wait: request.Wait, unattended: request.unattended}
+		endCheck := a.liveChecks.begin()
+		pass = runPrefilter(ctx, prefilter, policy, budget, subject, graph, split.Undecided, held, floor)
+		endCheck()
+		// A second look the judge did not give leaves the kept judgement.
+		kept := request.reading.Kept(judge)
+		for _, id := range due {
+			if _, scored := pass.scores[id]; !scored {
+				if score, ok := kept[id]; ok {
+					pass.scores[id] = score
+				}
+			}
+		}
+	}
+	var shortfall *model.JudgeShortfall
+	if pass.judged {
+		state, err := runtime.judgeState(ctx, ledger, prefilter, graph, pass.broken)
+		if err != nil {
+			return GatherResult{}, err
+		}
+		limit := policy.JudgeTimeout
+		if limit <= 0 || request.Wait {
+			limit = pass.waited
+		}
+		if short, ok := model.NewJudgeShortfall(pass.scored, len(split.Undecided)-pass.unread, policy.JudgeMinimum, limit, state); ok {
+			short.Unattended = request.unattended
+			shortfall = &short
+			slogutils.FromContext(ctx).Warn("gather: the ranking judge scored fewer candidates than the minimum",
+				"judge", judge, "judged", short.Judged, "listed", short.Listed, "minimum", short.Minimum, "cause", short.Cause, "waited", short.Waited, "unattended", short.Unattended)
+		}
+	}
+	floorWould := pass.wouldBelow
+	if hiding.floor.Step == model.StepComputeOnly {
+		pass.below = nil
+	}
+	for _, id := range pass.below {
+		below[id] = true
+	}
+	marked := map[string]bool{}
+	for _, candidate := range split.Relevant {
+		marked[candidate.Entry.ID] = true
+	}
+	// A graph check shows no set-aside entry blind: no seed.
+	lines := model.PlaceLines(model.LineInput{
+		Candidates: slices.Concat(split.Relevant, split.Undecided),
+		Scores:     pass.scores, BelowFloor: below, Thresholds: thresholds,
+		Widened:    model.JudgeRankingHealth(labels).Weak(),
+		SelfJudged: judged && subject != "" && (pass.status == model.PrefilterOff || pass.status == model.PrefilterFailed || shortfall != nil),
+		Hops:       model.RefHops(graph, request.References), Marked: marked,
+	})
+	marks := []model.RuleMark{
+		{Rule: model.RuleThreshold, Step: hiding.threshold.Step, Would: model.WouldSetAside(split.Undecided, pass.scores, below, hiding.thresholds)},
+		{Rule: model.RuleFarFloor, Step: hiding.floor.Step, Would: floorWould},
+	}
+	setAside = append(setAside, lines.SetAside...)
+	var filtered []string
+	floored := 0
+	for _, group := range lines.SetAside {
+		switch group.Reason {
+		case model.SetAsideFloor:
+			floored = len(group.IDs)
+		case model.SetAsideFiltered:
+			filtered = group.IDs
+		}
+	}
+	if pass.floored || floored > 0 {
+		clause := fmt.Sprintf("the far floor set aside %d", floored)
+		if pass.note != "" {
+			clause = "; " + clause
+		}
+		pass.note += clause
+	}
+	for _, mark := range marks {
+		if mark.Step == model.StepComputeOnly && mark.Would > 0 {
+			pass.note += fmt.Sprintf("; the %s holds no step to hide at and would set aside %d", mark.Rule, mark.Would)
+		}
+	}
 	served := &query.GatherResult{
-		Graph: graph, Reads: reads, Corpus: model.NewCorpusMark(liveIDs),
-		Found: len(candidates), Lines: lines, SetAside: setAside,
+		Graph: graph, Reads: reads, Corpus: model.NewCorpusMark(liveIDs), Prefilter: pass.status, PrefilterNote: pass.note, Shortfall: shortfall,
+		Found: len(candidates), Judged: lines.Judged + len(split.NotRelevant), Lines: lines, SetAside: setAside,
 		NoMeaningSearch: !openOnly && !runtime.searchesByMeaning(),
+	}
+	for _, candidate := range split.Relevant {
+		if _, scored := pass.scores[candidate.Entry.ID]; !scored {
+			served.Judged++
+		}
 	}
 	if request.Held != nil {
 		served.Held, served.Served = request.Held, request.Served
 	}
 	if len(opened) > 0 {
-		served.Opened, err = selected.snapshot.finder.Show(query.ShowQuery{IDs: opened})
+		shown, err := snapshot.finder.Show(query.ShowQuery{IDs: opened})
 		if err != nil {
 			return GatherResult{}, err
 		}
+		served.Opened = shown
 	}
+	result := GatherResult{Project: runtime.options.Project, FullIDs: slices.Clone(opened), SummaryIDs: lines.Shown()}
 	var rendered bytes.Buffer
 	presenters.RenderGather(&rendered, served)
-
-	return GatherResult{
-		Project: runtime.options.Project, Text: strings.TrimRight(rendered.String(), "\n"),
-		FullIDs: slices.Clone(opened), SummaryIDs: lines.Shown(),
-		payload: model.ReadPayload{Reads: reads, Full: slices.Clone(opened), Shown: lines.Shown(), Marked: lines.MarkedIDs(), Corpus: served.Corpus},
-	}, nil
+	result.Text = strings.TrimRight(rendered.String(), "\n")
+	result.payload = model.ReadPayload{Reads: reads, Full: slices.Clone(opened), Shown: slices.Clone(result.SummaryIDs), Marked: lines.MarkedIDs(), Corpus: served.Corpus, Shortfall: shortfall, Draft: draftMark}
+	if len(pass.fresh) > 0 || len(filtered) > 0 {
+		var cut uint8
+		if hiding.thresholds.Valid {
+			cut = model.ScoreByte(hiding.thresholds.SetAside)
+		}
+		result.payload.Prefilter = &model.PrefilterPayload{Judge: judge, Forward: prefilter.Scorer != nil && prefilter.Scorer.Direction() == relevance.Forward, Subject: model.RelevanceSubjectHash(subject), Scores: pass.fresh, Below: pass.below, SetAside: filtered, Cut: cut, Hiding: marks}
+	}
+	return result, nil
 }
 
-// resolveOpened returns the full IDs of the entries a gather opens, each once.
-func resolveOpened(graph *model.Graph, ids []string) ([]string, error) {
-	resolved, err := graph.ResolveIDs(ids)
-	if err != nil {
-		return nil, err
-	}
-	opened := uniqueIDs(resolved)
-	for _, id := range opened {
-		if graph.ByID[id] == nil {
-			return nil, fmt.Errorf("sdd: gather: entry %s does not resolve", id)
+// keptJudgements returns the judgements a check reuses, those due a second
+// look (model.SecondLook) and the draft the check reads against. A rejudge
+// reuses none.
+func keptJudgements(graph *model.Graph, live []*model.Entry, request GatherRequest, judge string, thresholds model.RelevanceThresholds, ordered []model.GatherCandidate, reads []model.GroundingRead) (map[string]uint8, []string, *model.DraftMark) {
+	mark := &model.DraftMark{Topics: slices.Clone(request.Topics), References: slices.Clone(request.References)}
+	for _, read := range reads {
+		if read.Mode == model.GroundingSemantic && read.Text == "" {
+			mark.Nearest = slices.Clone(read.IDs[:min(model.SecondLookTop, len(read.IDs))])
 		}
 	}
-	return opened, nil
-}
-
-// withSubject fills what the request leaves open from its subject
-// (GatherRequest.Subject).
-func withSubject(graph *model.Graph, request GatherRequest) (GatherRequest, error) {
-	resolved, err := graph.ResolveIDs([]string{request.Subject})
-	if err != nil {
-		return GatherRequest{}, err
+	judged := request.reading.JudgedDraft()
+	moved := model.DraftMoved(judged, mark.Nearest)
+	mark.Judged = judged == nil || moved
+	kept := request.reading.Kept(judge)
+	if request.Rejudge {
+		return nil, slices.Sorted(maps.Keys(kept)), mark
 	}
-	subject := graph.ByID[resolved[0]]
-	if subject == nil {
-		return GatherRequest{}, fmt.Errorf("sdd: gather: subject %s does not resolve", request.Subject)
+	order := make([]string, len(ordered))
+	for i, candidate := range ordered {
+		order[i] = candidate.Entry.ID
 	}
-
-	request.Subject = subject.ID
-	if len(request.References) == 0 {
-		request.References = slices.Concat(model.RefIDs(subject.Refs), subject.Supersedes, subject.Closes)
+	stale := request.reading.Stale(judge, model.RelevanceSubjectHash(model.RelevanceText(request.Kind, request.Topics, request.Draft)))
+	due := model.SecondLook{
+		Graph: graph, Live: live, Kept: stale, Thresholds: thresholds, Order: order,
+		Previous: request.reading.LastDraft(), Current: *mark, Moved: moved,
+	}.Due()
+	held := maps.Clone(kept)
+	for _, id := range due {
+		delete(held, id)
 	}
-	if strings.TrimSpace(request.Draft) != "" {
-		return request, nil
-	}
-	request.Draft = subject.Content
-	if len(request.Topics) == 0 {
-		for _, topic := range graph.EffectiveTopics(subject) {
-			request.Topics = append(request.Topics, topic.String())
-		}
-	}
-	return request, nil
-}
-
-// searchesAndListings runs the request's searches among live and lists every
-// live entry under each of its topics.
-func (a *Application) searchesAndListings(ctx context.Context, runtime *ProjectRuntime, selected *readSnapshotSelection, request GatherRequest, live []*model.Entry) ([]model.GroundingRead, error) {
-	candidate := make(map[string]bool, len(live))
-	for _, e := range live {
-		candidate[e.ID] = true
-	}
-	reads, err := a.gatherSearches(ctx, runtime, selected, request, candidate)
-	if err != nil {
-		return nil, err
-	}
-
-	for _, label := range uniqueIDs(slices.Concat(request.Topics, request.alsoListed)) {
-		path, err := model.ParseTopicPath(label)
-		if err != nil {
-			return nil, fmt.Errorf("sdd: gather: topic %q: %w", label, err)
-		}
-		listed := model.TopicListing(selected.snapshot.graph, live, path)
-		ids := make([]string, len(listed))
-		for i, e := range listed {
-			ids[i] = e.ID
-		}
-		reads = append(reads, model.GroundingRead{Mode: model.GroundingListing, Text: path.String(), IDs: ids})
-	}
-	return reads, nil
+	return held, due, mark
 }
 
 // gatherSearches runs the semantic search with the draft's own text, the
@@ -327,59 +507,6 @@ func (a *Application) gatherSearches(ctx context.Context, runtime *ProjectRuntim
 	}
 	return reads, nil
 }
-
-// draftQuery cuts a draft to the size the search index chunks entries at, so
-// an embedding model takes it whole.
-func draftQuery(draft string) string {
-	if runes := []rune(draft); len(runes) > textsplitter.DefaultChunkSize {
-		return string(runes[:textsplitter.DefaultChunkSize])
-	}
-	return draft
-}
-
-// draftSimilarity is the search index's vector score of each of ids against
-// draft, read without reconciling the index; an entry the nearest hits do
-// not reach has none, and nothing without an embedder.
-func (r *ProjectRuntime) draftSimilarity(ctx context.Context, draft string, ids []string) (map[string]float64, error) {
-	if r.options.Embedder == nil || r.options.SearchIndex == nil || len(ids) == 0 {
-		return nil, nil
-	}
-	namespace, err := r.indexNamespace()
-	if err != nil {
-		return nil, err
-	}
-	embedded, err := r.options.Embedder.Embed(ctx, embed.Request{Purpose: embed.PurposeQuery, Texts: []string{draftQuery(draft)}})
-	if err != nil {
-		return nil, err
-	}
-	if len(embedded.Vectors) != 1 || len(embedded.Vectors[0]) == 0 {
-		return nil, fmt.Errorf("sdd: embedder returned an invalid query vector")
-	}
-	hits, err := r.options.SearchIndex.Nearest(ctx, []IndexNamespace{namespace}, embedded.Vectors[0], max(similarityHitsPerEntry*len(ids), similarityMinHits))
-	if err != nil {
-		return nil, err
-	}
-	wanted := map[string]bool{}
-	for _, id := range ids {
-		wanted[id] = true
-	}
-	similarity := map[string]float64{}
-	for _, hit := range hits {
-		if wanted[hit.EntryID] {
-			if held, ok := similarity[hit.EntryID]; !ok || hit.Score > held {
-				similarity[hit.EntryID] = hit.Score
-			}
-		}
-	}
-	return similarity, nil
-}
-
-// The nearest chunks a similarity read asks for: an entry owns several, so
-// per entry wanted, with a floor for a short list.
-const (
-	similarityHitsPerEntry = 20
-	similarityMinHits      = 200
-)
 
 // The reachability probe gather embeds before any search: its text, and its
 // time limit, long enough for a cold model load and short against

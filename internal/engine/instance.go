@@ -66,6 +66,9 @@ type Instance struct {
 	// answer: replayed from the log, so the refusal of repeatedWords holds
 	// across a resume.
 	lastWords map[string]chosenWords
+	// userWords are the person's words of every answer, in order; replayed
+	// from the log.
+	userWords []string
 	// draftServed holds, per step, the serveDelta snapshot last served to this
 	// instance — the engine-owned base later serves diff against. In-memory
 	// only, deliberately: a process restart or resume forgets it, so those
@@ -286,7 +289,6 @@ func (s *Session) cascade(inst *Instance) error {
 				return nil // stalled: guard holds the gate
 			}
 		}
-
 		if step.Op != "" && !inst.opDone {
 			if err := s.runCommand(inst, step.Op, ""); err != nil {
 				return err
@@ -294,13 +296,10 @@ func (s *Session) cascade(inst *Instance) error {
 			inst.opDone = true
 		}
 
-		fired := false
+		to := ""
 		for _, t := range step.Transitions {
 			if t.Otherwise {
-				if err := s.transitionTo(inst, t.To, false); err != nil {
-					return err
-				}
-				fired = true
+				to = t.To
 				break
 			}
 			ok, _, err := s.evalGuard(inst, t.When)
@@ -308,15 +307,15 @@ func (s *Session) cascade(inst *Instance) error {
 				return err
 			}
 			if ok {
-				if err := s.transitionTo(inst, t.To, false); err != nil {
-					return err
-				}
-				fired = true
+				to = t.To
 				break
 			}
 		}
-		if !fired {
+		if to == "" {
 			return nil // stalled: the serve names what's missing
+		}
+		if err := s.transitionTo(inst, to, false); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -418,6 +417,7 @@ func (s *Session) runCommand(inst *Instance, name, to string) error {
 			s.intent = &MutationIntent{Ref: position, Instance: inst.ID, Step: inst.Step, Command: name, Values: values, To: to}
 			s.intentStore = inst.Store.Clone()
 			s.intentDone = false
+			s.intentCommitted = nil
 			s.cancelled = nil
 		}
 		if s.intent.Instance != inst.ID || s.intent.Step != inst.Step || s.intent.Command != name {
@@ -438,6 +438,11 @@ func (s *Session) runCommand(inst *Instance, name, to string) error {
 	}
 	ctx.Store = candidate
 	candidate.beginJournal()
+	if ctx.Intent != nil {
+		if err := s.openCommits(inst, ctx, candidate); err != nil {
+			return s.commandError(ctx.Intent, err)
+		}
+	}
 	if err := cmd.Fn(ctx); err != nil {
 		return s.commandError(ctx.Intent, fmt.Errorf("command %q at step %s: %w", name, inst.Step, err))
 	}
@@ -974,6 +979,7 @@ func (inst *Instance) recordWords(chooser, choice, words string) {
 		inst.lastWords = map[string]chosenWords{}
 	}
 	inst.lastWords[chooser] = chosenWords{choice, words}
+	inst.userWords = append(inst.userWords, words)
 }
 
 // repeatedWords refuses user words relayed for another choice at the same

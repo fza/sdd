@@ -154,7 +154,7 @@ These first entries are what every later session starts from. When the agent ope
 
 Tell the agent something you noticed, in plain words, for example that a step in your setup fails and what you expected instead. The agent recognizes an observation and starts a capture:
 
-1. **Draft.** The agent searches the graph for related entries, reads them, and drafts the entry: its kind (a gap, for something that falls short of what was expected), its text, and links to the entries it relates to. Each entry sdd marks as likely bearing on the draft is linked or set aside with a reason.
+1. **Draft.** The agent searches the graph for related entries, reads them, and drafts the entry: its kind (a gap, for something that falls short of what was expected), its text, and links to the entries it relates to. Each related entry it read in full is linked or set aside with a reason.
 2. **Playback.** The agent shows you the exact entry. You confirm it, ask for changes, or drop it. Nothing is written before you confirm.
 3. **Writing check.** Once you confirm, a separate model reads the draft as a stranger would and points out what is unclear. A revision comes back to you as a new playback. Where something is missing, such as a reason, the check names the gap, never its content: the agent writes in only what you said, or asks you.
 4. **Pre-flight check.** Another check compares the entry with the graph, for example for duplicates of other entries or contradictions with them. A serious finding stops the write: you revise the entry, or override the check. Overriding is your call alone, never the agent's.

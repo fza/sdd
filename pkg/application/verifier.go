@@ -38,7 +38,7 @@ func (r *ProjectRuntime) enforcesGrounding(kind string) bool {
 		enforce, _ := model.VerifyMode(mode).Settings()
 		return enforce
 	}
-	return r.options.Grounding.Enforce
+	return r.options.Grounding.resolved().Enforce
 }
 
 // kindFit is the kind-fit check pre-flight adds for a draft of kind; nil

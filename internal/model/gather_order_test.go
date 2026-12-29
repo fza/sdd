@@ -7,10 +7,10 @@ import (
 	"github.com/networkteam/sdd/internal/model"
 )
 
-func orderedIDs(candidates []*model.Entry) []string {
+func orderedIDs(candidates []model.GatherCandidate) []string {
 	ids := make([]string, len(candidates))
 	for i, candidate := range candidates {
-		ids[i] = candidate.ID
+		ids[i] = candidate.Entry.ID
 	}
 	return ids
 }

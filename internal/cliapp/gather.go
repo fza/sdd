@@ -23,10 +23,12 @@ func gatherCmd() *cli.Command {
 		Flags: append(embeddingFlags(),
 			&cli.StringFlag{Name: "draft", Usage: "Draft text, searched by meaning as it stands"},
 			&cli.StringFlag{Name: "draft-file", Usage: "File holding the draft text"},
+			&cli.StringFlag{Name: "kind", Usage: "The draft's entry kind"},
 			&cli.StringSliceFlag{Name: "topic", Usage: "A draft topic label, listed in full (repeatable)"},
 			&cli.StringFlag{Name: "query", Aliases: []string{"q"}, Usage: "Search phrase, searched by meaning beside the draft's text"},
 			&cli.StringSliceFlag{Name: "term", Aliases: []string{"t"}, Usage: "Keyword term, matched as whole words; one search each (repeatable)"},
-			&cli.StringFlag{Name: "subject", Usage: "An existing entry the reading grounds: its text and topics stand in for the draft's"},
+			&cli.StringFlag{Name: "subject", Usage: "An existing entry the reading grounds: its text stands in for the draft, and stored verdicts against it answer repeat pairs"},
+			&cli.BoolFlag{Name: "wait", Usage: "Have the ranking judge score until the minimum is judged, without its time limit"},
 		),
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			draft := cmd.String("draft")
@@ -40,13 +42,13 @@ func gatherCmd() *cli.Command {
 				}
 				draft = string(content)
 			}
-			application, project, identity, err := localApplication(ctx, cmd)
+			application, project, identity, err := workingApplication(ctx, cmd)
 			if err != nil {
 				return err
 			}
 			result, err := application.Gather(ctx, identity, project, sdd.GatherRequest{
-				SyncMode: sdd.SearchSyncAll, Draft: draft, Topics: cmd.StringSlice("topic"),
-				IDs: cmd.Args().Slice(), Query: cmd.String("query"), Terms: cmd.StringSlice("term"), Subject: cmd.String("subject"),
+				SyncMode: sdd.SearchSyncAll, Draft: draft, Kind: cmd.String("kind"), Topics: cmd.StringSlice("topic"),
+				IDs: cmd.Args().Slice(), Query: cmd.String("query"), Terms: cmd.StringSlice("term"), Subject: cmd.String("subject"), Wait: cmd.Bool("wait"),
 			})
 			if err != nil {
 				return err
@@ -81,11 +83,16 @@ func refuseUngroundedNew(cfg *model.PerRepoConfig, ncmd *command.NewEntryCmd) er
 // groundingPolicy is the resolved grounding part of cfg's verify block.
 func groundingPolicy(cfg *model.PerRepoConfig) sdd.GroundingPolicy {
 	var block model.VerifyConfig
+	var recheck model.RecheckConfig
 	if cfg != nil {
 		block = cfg.Verify
+		recheck = cfg.Recheck
 	}
-	enforce, _ := block.ResolvedMode().Settings()
-	return sdd.GroundingPolicy{Enforce: enforce}
+	policy := block.GroundingPolicy()
+	return sdd.GroundingPolicy{
+		Enforce: policy.Enforce, PrefilterFrom: policy.PrefilterFrom, Prefilter: policy.Prefilter, JudgeTimeout: policy.JudgeTimeout, JudgeMinimum: policy.JudgeMinimum,
+		AutoCalibrate: policy.AutoCalibrate, RecheckResponsible: recheck.Responsible,
+	}
 }
 
 func verifierPolicy(cfg *model.PerRepoConfig) sdd.VerifierPolicy {

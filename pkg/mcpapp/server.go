@@ -33,6 +33,9 @@ type Options struct {
 	// Version is the SDD version the info tool reports, and the server
 	// implementation version under New.
 	Version string
+	// OnRequest runs as each request arrives at a server New builds; nil for
+	// none.
+	OnRequest func()
 }
 
 // toolSet carries what SDD's tool handlers need, independent of the server
@@ -115,6 +118,9 @@ func New(opts Options) (*Server, error) {
 		}),
 	}
 	s.mcp.AddReceivingMiddleware(s.refuseWhileClosing)
+	if opts.OnRequest != nil {
+		s.mcp.AddReceivingMiddleware(noteRequest(opts.OnRequest))
+	}
 	tools.register(s.mcp)
 	return s, nil
 }
@@ -129,6 +135,16 @@ func (s *Server) RunStdio(ctx context.Context) error {
 func (s *Server) Run(ctx context.Context, transport mcp.Transport) error {
 	runErr := s.mcp.Run(ctx, transport)
 	return errors.Join(runErr, s.Shutdown(context.Background()))
+}
+
+// noteRequest reports each request the server receives before it runs.
+func noteRequest(onRequest func()) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			onRequest()
+			return next(ctx, method, req)
+		}
+	}
 }
 
 func (s *Server) refuseWhileClosing(next mcp.MethodHandler) mcp.MethodHandler {

@@ -60,7 +60,7 @@ func TestVerifyModeSetsEnforcementAndVerifier(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(string(tc.mode), func(t *testing.T) {
 			block := model.VerifyConfig{Mode: tc.mode}
-			if got, _ := block.ResolvedMode().Settings(); got != tc.enforce {
+			if got := block.GroundingPolicy().Enforce; got != tc.enforce {
 				t.Errorf("grounding enforcement should follow the mode, got %v", got)
 			}
 			if got := block.VerifierPolicy().Mode; got != tc.verifier {

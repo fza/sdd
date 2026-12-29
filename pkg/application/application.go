@@ -57,6 +57,7 @@ type Application struct {
 	clock         Clock
 	prepareSearch func(context.Context, SearchTarget) error
 	entrySuffix   func(length int) (string, error)
+	liveChecks    liveChecks
 }
 
 func NewApplication(options ApplicationOptions) (*Application, error) {

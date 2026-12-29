@@ -197,7 +197,7 @@ func TestTextQuestionAsksNothingTheAgentWrote(t *testing.T) {
 	}
 	for _, line := range agent.asked {
 		for _, q := range test.Questions(line) {
-			if q.Name == "lane draft" {
+			if q.Name == "lane draft" || q.Name == "lane exchange" || q.Name == "lane parked" {
 				t.Errorf("no question should ask about a lane the agent wrote, got %q", line)
 			}
 			for _, text := range written {

@@ -23,6 +23,13 @@ import (
 type Purpose string
 
 const (
+	// PurposeScan asks whether entries a hiding rule hid duplicate or
+	// contradict a written entry.
+	PurposeScan Purpose = "hidden-scan"
+	// PurposeRelevance rates one candidate entry against a draft for the
+	// grounding prefilter's generate bridge.
+	PurposeRelevance Purpose = "relevance"
+
 	PurposePreflight    Purpose = "preflight"
 	PurposeSummarize    Purpose = "summarize"
 	PurposeWritingGuide Purpose = "writing-guide"

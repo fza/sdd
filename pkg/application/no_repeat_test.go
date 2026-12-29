@@ -221,6 +221,8 @@ func TestInjectedViewRecordsWhatItServedInFull(t *testing.T) {
 // prints in full there, so the per-lane dedup stays byte-stable.
 func TestFramingServesHeldEntriesInFull(t *testing.T) {
 	const principlesFactID = "20260810-190000-s-prc-way"
+	workflow, identity, _ := newRepeatWorkflow(t)
+	workflow.CutRepeats()
 	facts, err := basefacts.Entries(finders.LiveViewVocabulary())
 	if err != nil {
 		t.Fatal(err)
@@ -229,8 +231,6 @@ func TestFramingServesHeldEntriesInFull(t *testing.T) {
 	if at < 0 {
 		t.Fatalf("the base facts should carry the working principles %s", principlesFactID)
 	}
-	workflow, identity, _ := newRepeatWorkflow(t)
-	workflow.CutRepeats()
 	workflow.BeginCall("", nil)
 	workflow.ServeEntry(principlesFactID, model.EntryHash(facts[at]), facts[at].Content)
 	blocks, err := workflow.Framing(t.Context(), identity)

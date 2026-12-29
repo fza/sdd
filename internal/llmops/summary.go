@@ -202,26 +202,3 @@ func allLegacyRefs(refs []model.Ref) bool {
 	}
 	return true
 }
-
-// writeApproval states who approved e (model.Entry.Approved) and who stated
-// its reason and a directive's intent.
-func writeApproval(b *strings.Builder, e *model.Entry) {
-	if !e.Approved() {
-		return
-	}
-	fmt.Fprintf(b, "Approved by: %s, drafted by an agent\n", e.ApprovedBy)
-	if e.Reason != "" {
-		stated := "given by " + e.ReasonBy
-		if e.ReasonBy == model.DraftedByAgent {
-			stated = "drafted by the agent"
-		}
-		fmt.Fprintf(b, "Reason, %s: %s\n", stated, e.Reason)
-	}
-	if e.IntentBy != "" {
-		by := e.IntentBy
-		if by == model.DraftedByAgent {
-			by = "the agent"
-		}
-		fmt.Fprintf(b, "Intent set by: %s\n", by)
-	}
-}

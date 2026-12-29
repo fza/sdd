@@ -70,8 +70,8 @@ func TestOllamaCallsCarryAContextCoveringThePrompt(t *testing.T) {
 	}
 }
 
-// Calls of one runner reach Ollama side by side: a slow call holds up none
-// beside it.
+// Calls of one runner reach Ollama side by side: a prefilter pass under one
+// deadline scores its pairs concurrently.
 func TestOllamaCallsRunConcurrently(t *testing.T) {
 	var mu sync.Mutex
 	inFlight, most := 0, 0

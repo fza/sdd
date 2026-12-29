@@ -859,6 +859,7 @@ func (s *Spec) Validate(reg *Registry) []string {
 			}
 		}
 	}
+
 	return problems
 }
 

@@ -340,6 +340,8 @@ type GatherArgs struct {
 	Topics   []string `json:"topics,omitempty" jsonschema:"without instance: the draft's topic labels; with one: topics listed beside the draft's own. Each is listed in full"`
 	Query    string   `json:"query,omitempty" jsonschema:"your search phrase, searched by meaning beside the draft's own text. Write it for one hypothesis about how the sought entry was written: who wrote it, what prompted it, and whether it frames the situation, the solution or the mechanism"`
 	Terms    []string `json:"terms,omitempty" jsonschema:"your keyword terms, one search each, matched as whole words regardless of case. Each tests another hypothesis about the sought entry's wording, not a rephrasing of the same guess"`
+	Wait     bool     `json:"wait,omitempty" jsonschema:"have the ranking judge score until the minimum is judged, without its time limit: what to pass, with the same searches, when a check judged too few and the person chose to wait"`
+	Rejudge  bool     `json:"rejudge,omitempty" jsonschema:"have the ranking judge score every candidate against the draft as it stands, the judgements the capture keeps from earlier drafts included"`
 }
 
 type GatherResult struct {
@@ -497,8 +499,8 @@ func (s *toolSet) register(srv *mcp.Server) {
 		Name: "gather",
 		Description: "Ground a draft before its capture, in one call, within the session named by session " +
 			"(required). Runs a keyword search per term, the live listing of every draft topic, and a search " +
-			"by meaning where an embedding model is set, with the draft's own text and your query, and lists what " +
-			"they found in one merged order. Name the running capture as instance: only reads made through gather " +
+			"by meaning where an embedding model is set, with the draft's own text and your query; the ranking " +
+			"judge orders what they found. Name the running capture as instance: only reads made through gather " +
 			"inside it ground the capture. Pass ids to open entries in full. An entry already served in full in " +
 			"the same result prints as a pointer with its brief.",
 	}, toolBoundary(s.gather))
@@ -1250,7 +1252,7 @@ func (s *toolSet) gather(ctx context.Context, req *mcp.CallToolRequest, args Gat
 	defer ss.mu.Unlock()
 	result, err := ss.root.Gather(ctx, s.requestIdentity(req), sdd.WorkflowGatherRequest{
 		Instance: strings.TrimSpace(args.Instance), IDs: args.IDs, Draft: args.Draft, Topics: args.Topics,
-		Query: args.Query, Terms: args.Terms, SyncMode: s.searchSyncMode,
+		Query: args.Query, Terms: args.Terms, Wait: args.Wait, Rejudge: args.Rejudge, SyncMode: s.searchSyncMode,
 	})
 	if err != nil {
 		return nil, GatherResult{}, err

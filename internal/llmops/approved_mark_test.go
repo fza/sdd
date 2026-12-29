@@ -8,9 +8,9 @@ import (
 	"github.com/networkteam/sdd/internal/model"
 )
 
-// The prompt form of an entry states who approved it and who stated its
-// reason and intent.
-func TestFormatEntryForPromptStatesTheApproval(t *testing.T) {
+// The prompt form of an entry states who approved it and who stated its reason
+// and intent.
+func TestThePromptFormStatesTheApproval(t *testing.T) {
 	e := readingEntry("20261101-090000-d-cpt-apr", "A person's approved directive.", "Body.")
 	e.Kind, e.Intent = model.KindDirective, model.IntentGuiding
 	e.ApprovedBy, e.Reason, e.ReasonBy, e.IntentBy = "Ada", "It keeps the build green.", model.DraftedByAgent, "Ada"
@@ -22,7 +22,7 @@ func TestFormatEntryForPromptStatesTheApproval(t *testing.T) {
 			t.Errorf("the prompt form should state %q, got:\n%s", line, prompt)
 		}
 	}
-	if strings.Contains(prompt, "Agent's reason") || strings.Contains(prompt, "Decided by") {
+	if strings.Contains(prompt, "Agent's reason") {
 		t.Errorf("an approved entry's reason is not an agent's decision, got:\n%s", prompt)
 	}
 

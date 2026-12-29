@@ -47,10 +47,13 @@ func TestGatherCandidatesFoldReadsAndSetAside(t *testing.T) {
 	candidates, setAside := model.GatherCandidates(g, population, reads, []string{successor.ID}, []string{answered.ID})
 	var ids []string
 	for _, c := range candidates {
-		ids = append(ids, c.ID)
+		ids = append(ids, c.Entry.ID)
 	}
 	if !slices.Equal(ids, []string{live.ID, twice.ID}) {
 		t.Fatalf("candidates = %v, want each live entry once in ID order", ids)
+	}
+	if !slices.Equal(candidates[1].FoundBy, []string{"semantic", "keyword(t)"}) {
+		t.Errorf("found-by tags = %v", candidates[0].FoundBy)
 	}
 	reasons := map[string][]string{}
 	for _, group := range setAside {

@@ -55,7 +55,7 @@ func TestVerifyModeLayers(t *testing.T) {
 			if cfg != nil {
 				block = cfg.Verify
 			}
-			if got, _ := block.ResolvedMode().Settings(); got != tc.enforce {
+			if got := block.GroundingPolicy().Enforce; got != tc.enforce {
 				t.Errorf("enforcement resolved wrong: got %v", got)
 			}
 			if got := block.VerifierPolicy().Mode; got != tc.verifier {

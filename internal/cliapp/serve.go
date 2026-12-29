@@ -54,7 +54,7 @@ func serveCmd() *cli.Command {
 			},
 		),
 		Action: withWriteGate(func(ctx context.Context, cmd *cli.Command) error {
-			application, project, identity, err := localApplication(ctx, cmd)
+			application, project, identity, err := localApplication(ctx, cmd, "")
 			if err != nil {
 				return err
 			}
@@ -68,8 +68,9 @@ func serveCmd() *cli.Command {
 			}
 			collectSessions(ctx, application, retention)
 
-			stopWarming := warmEmbedder(ctx, application, identity, project)
-			defer stopWarming()
+			activity := newCallActivity()
+			stopBackground := startServedBackground(ctx, application, identity, project, activity)
+			defer stopBackground()
 
 			transport := cmd.String("transport")
 			srv, err := mcpserver.New(mcpserver.Options{SearchSyncMode: sdd.SearchSyncAll,
@@ -77,6 +78,7 @@ func serveCmd() *cli.Command {
 				LocalIdentity: identity,
 				LocalClient:   transport == "stdio",
 				Version:       cmd.Root().Version,
+				OnRequest:     activity.touch,
 			})
 			if err != nil {
 				return err
@@ -97,24 +99,6 @@ func serveCmd() *cli.Command {
 				return fmt.Errorf("invalid transport %q: use stdio or http", cmd.String("transport"))
 			}
 		}),
-	}
-}
-
-// warmEmbedder loads the project's embedding model beside the server, so the
-// first graph check does not wait for it. The returned stop ends the warm-up
-// and waits for it.
-func warmEmbedder(ctx context.Context, application *sdd.Application, identity sdd.RequestIdentity, project sdd.ProjectID) (stop func()) {
-	warmCtx, cancel := context.WithCancel(ctx)
-	var running sync.WaitGroup
-	running.Go(func() {
-		err := application.WarmEmbedder(warmCtx, identity, project)
-		if err != nil && warmCtx.Err() == nil {
-			slogutils.FromContext(ctx).Warn("the embedding model did not answer at serve start; gather fails until it does", "err", err)
-		}
-	})
-	return func() {
-		cancel()
-		running.Wait()
 	}
 }
 
@@ -322,8 +306,9 @@ func (a *localRuntimeAccess) ResolveDependency(_ context.Context, _ sdd.Principa
 }
 
 // localApplication builds the application over the project the working
-// directory belongs to.
-func localApplication(ctx context.Context, cmd *cli.Command) (*sdd.Application, sdd.ProjectID, sdd.RequestIdentity, error) {
+// directory belongs to, its LLM runner bounded by the duration flag
+// timeoutFlag names.
+func localApplication(ctx context.Context, cmd *cli.Command, timeoutFlag string) (*sdd.Application, sdd.ProjectID, sdd.RequestIdentity, error) {
 	graphDir, err := resolveGraphDir(cmd)
 	if err != nil {
 		return nil, "", sdd.RequestIdentity{}, err
@@ -332,7 +317,7 @@ func localApplication(ctx context.Context, cmd *cli.Command) (*sdd.Application, 
 	if err != nil {
 		return nil, "", sdd.RequestIdentity{}, err
 	}
-	runner, err := newRunner(cmd, "")
+	runner, err := newRunner(cmd, timeoutFlag)
 	if err != nil {
 		return nil, "", sdd.RequestIdentity{}, err
 	}
@@ -345,6 +330,33 @@ func localApplication(ctx context.Context, cmd *cli.Command) (*sdd.Application, 
 		return nil, "", sdd.RequestIdentity{}, err
 	}
 	return buildLocalApplication(ctx, cmd, graphDir, sddDir, cfg, registry, runner)
+}
+
+// localDialogue reads dialogue.mode and the layer that sets it; the
+// committed layer arrives without it.
+func localDialogue(sddDir string) (sdd.Dialogue, error) {
+	loc, err := repos.DefaultLocations()
+	if err != nil {
+		return sdd.Dialogue{}, err
+	}
+	global, err := repos.LoadConfigFrom(loc.ConfigPath)
+	if err != nil {
+		return sdd.Dialogue{}, err
+	}
+	committed, local, err := meta.ReadConfigLayers(sddDir)
+	if err != nil {
+		return sdd.Dialogue{}, err
+	}
+	sources := map[model.ConfigValueSource]string{
+		model.ConfigSourceGlobal: loc.ConfigPath,
+		model.ConfigSourceLocal:  filepath.Join(sddDir, "config.local.yaml"),
+	}
+	for _, value := range model.EffectiveConfigValues(global.BaseConfig, committed, local) {
+		if value.Key == "dialogue.mode" {
+			return sdd.Dialogue{Mode: value.Value, Source: sources[value.Source]}, nil
+		}
+	}
+	return sdd.Dialogue{Mode: string(model.DialogueGuided)}, nil
 }
 
 func buildLocalApplication(ctx context.Context, cmd *cli.Command, graphDir, sddDir string, cfg *model.PerRepoConfig, registry *repos.Registry, runner pkgllm.Runner) (*sdd.Application, sdd.ProjectID, sdd.RequestIdentity, error) {
@@ -410,7 +422,31 @@ func buildLocalApplication(ctx context.Context, cmd *cli.Command, graphDir, sddD
 	if cfg == nil || cfg.DefaultBranch == "" {
 		return nil, "", sdd.RequestIdentity{}, fmt.Errorf("default_branch is required in .sdd/config.yaml before serving mutation tools")
 	}
-	events, err := projectEventStore(sddDir, cfg)
+	events, err := projectEventStore(sddDir, graphDir, cfg)
+	if err != nil {
+		return nil, "", sdd.RequestIdentity{}, err
+	}
+	verdicts, err := projectRelevanceStore(locations.StateRoot, baseRepoKey)
+	if err != nil {
+		return nil, "", sdd.RequestIdentity{}, err
+	}
+	sizes, err := chatBatchSizes(locations.StateRoot)
+	if err != nil {
+		return nil, "", sdd.RequestIdentity{}, err
+	}
+	prefilter, err := projectPrefilter(cfg, statsSink(), sizes)
+	if err != nil {
+		return nil, "", sdd.RequestIdentity{}, err
+	}
+	ranking, err := projectRanking(cfg, statsSink(), sizes)
+	if err != nil {
+		return nil, "", sdd.RequestIdentity{}, err
+	}
+	proofs, err := proofStore(locations.StateRoot, baseRepoKey)
+	if err != nil {
+		return nil, "", sdd.RequestIdentity{}, err
+	}
+	calibrationRuns, err := localadapter.NewFilesystemCalibrationRuns(relevanceLedgerDir(locations.StateRoot, baseRepoKey))
 	if err != nil {
 		return nil, "", sdd.RequestIdentity{}, err
 	}
@@ -418,7 +454,10 @@ func buildLocalApplication(ctx context.Context, cmd *cli.Command, graphDir, sddD
 		Project: sdd.ProjectRef{ID: project, DisplayName: displayName}, DefaultBranch: cfg.DefaultBranch, Language: language,
 		Dependencies: dependencies, Graph: localadapter.BranchReadStore{GraphStore: graph, Branches: targets, DefaultBranch: cfg.DefaultBranch}, Targets: targets, Branches: targets, Base: targets,
 		Embedder: embeddings, SearchIndex: optionalSearchIndex(embeddings, baseIndex),
-		LLM: runner, Events: events, Grounding: groundingPolicy(cfg), Verifier: verifierPolicy(cfg), ContextTokens: cfg.LLM.ContextTokens,
+		LLM: runner, Events: events, Relevance: verdicts, Prefilter: prefilter,
+		Ranking: ranking, Proofs: proofs, CalibrationRuns: calibrationRuns,
+		HandEdits: localadapter.GitHandEdits{GraphDir: graphDir},
+		Grounding: groundingPolicy(cfg), Verifier: verifierPolicy(cfg), ContextTokens: cfg.LLM.ContextTokens,
 	})
 	if err != nil {
 		return nil, "", sdd.RequestIdentity{}, err
@@ -522,31 +561,4 @@ func repoIDOf(cfg *model.PerRepoConfig) model.RepoID {
 		return ""
 	}
 	return cfg.RepoID
-}
-
-// localDialogue reads dialogue.mode and the layer that sets it; the
-// committed layer arrives without it.
-func localDialogue(sddDir string) (sdd.Dialogue, error) {
-	loc, err := repos.DefaultLocations()
-	if err != nil {
-		return sdd.Dialogue{}, err
-	}
-	global, err := repos.LoadConfigFrom(loc.ConfigPath)
-	if err != nil {
-		return sdd.Dialogue{}, err
-	}
-	committed, local, err := meta.ReadConfigLayers(sddDir)
-	if err != nil {
-		return sdd.Dialogue{}, err
-	}
-	sources := map[model.ConfigValueSource]string{
-		model.ConfigSourceGlobal: loc.ConfigPath,
-		model.ConfigSourceLocal:  filepath.Join(sddDir, "config.local.yaml"),
-	}
-	for _, value := range model.EffectiveConfigValues(global.BaseConfig, committed, local) {
-		if value.Key == "dialogue.mode" {
-			return sdd.Dialogue{Mode: value.Value, Source: sources[value.Source]}, nil
-		}
-	}
-	return sdd.Dialogue{Mode: string(model.DialogueGuided)}, nil
 }
