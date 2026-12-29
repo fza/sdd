@@ -38,8 +38,7 @@ type GroundingVerdict struct {
 type GroundingEvidence struct {
 	Reading *Reading
 	Kind    Kind
-	// Topics are the draft's topic labels; each owes a listing outside the
-	// all-briefs mode.
+	// Topics are the draft's topic labels; each owes a listing.
 	Topics []TopicPath
 	// Answered are the draft's refs, supersedes and closes.
 	Answered []string
@@ -49,24 +48,24 @@ type GroundingEvidence struct {
 	// Own are the entries written by the capture's own dialogue; they never
 	// count as landed.
 	Own []string
+	// WithoutEmbedder marks a project without an embedding model, whose
+	// check runs no search by meaning and owes none.
+	WithoutEmbedder bool
 }
 
 // Exempt reports whether the draft's kind skips the gate.
 func (e GroundingEvidence) Exempt() bool { return GroundingExemptKind(e.Kind) }
 
-// OwedReads names the reads the reading still lacks: none once every live
-// brief was served, else the semantic search, a keyword search and the listing
-// of each draft topic.
+// OwedReads names the reads the reading still lacks of the semantic search,
+// where an embedding model is set, a keyword search and the listing of each
+// draft topic.
 func (e GroundingEvidence) OwedReads() []string {
-	if e.Reading.Ran(GroundingBriefs) {
-		return nil
-	}
 	var owed []string
-	if !e.Reading.Ran(GroundingSemantic) {
+	if !e.WithoutEmbedder && !e.Reading.Ran(GroundingSemantic) {
 		owed = append(owed, "the semantic search")
 	}
 	if !e.Reading.Ran(GroundingKeyword) {
-		owed = append(owed, "a keyword search")
+		owed = append(owed, "a keyword search (gather's terms)")
 	}
 	for _, topic := range e.Topics {
 		if !e.listedTopic(topic.String()) {
@@ -100,12 +99,12 @@ func (e GroundingEvidence) Unlisted() []string {
 	return out
 }
 
-// OpenFullReads returns the entries served in full inside the reading that end
-// neither in the draft's refs nor in a verdict.
-func (e GroundingEvidence) OpenFullReads() []string {
+// OpenMarked returns the lines the reading marked as likely bearing that end
+// neither in the draft's refs nor in a verdict: each owes an answer.
+func (e GroundingEvidence) OpenMarked() []string {
 	answered := e.answered()
 	var out []string
-	for _, id := range e.Reading.Full() {
+	for _, id := range e.Reading.Marked() {
 		if !answered[id] {
 			out = append(out, id)
 		}

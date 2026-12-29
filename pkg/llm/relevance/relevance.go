@@ -43,11 +43,20 @@ type Request struct {
 }
 
 // Result carries one score in [0, 1] per candidate, in request order, and
-// what served the call.
+// what served the call. Far, set by ScoreWithFar alone, holds per candidate
+// the line its own call drew from the far candidates' scores.
 type Result struct {
 	Scores   []float64
+	Far      []FarLine
 	Identity llm.Identity
 	Usage    llm.Usage
+}
+
+// FarLine is the line one call's far candidates set, in its two forms: the
+// careful form, the lowest of their scores, and the median form, the lower
+// middle of an even count.
+type FarLine struct {
+	Lowest, Median float64
 }
 
 // Scorer is the port. MaxBatch bounds the candidates one call takes, 0 for
@@ -114,25 +123,32 @@ func CheckResult(request Request, result Result) error {
 // read (Reader) lands in unread, so no call carries it. Batches hold
 // candidate indexes in request order.
 func Plan(scorer Scorer, subject string, candidates []Candidate) (batches [][]int, oversize, unread []int) {
+	return plan(scorer, subject, candidates, 0, 0)
+}
+
+// plan is Plan with every call holding reserved candidates of
+// reservedTokens beside its own.
+func plan(scorer Scorer, subject string, candidates []Candidate, reserved, reservedTokens int) (batches [][]int, oversize, unread []int) {
 	maxBatch, maxTokens, maxPair := scorer.MaxBatch(), scorer.MaxInputTokens(), scorer.MaxPairTokens()
 	subjectTokens := EstimateTokens(subject)
+	base := subjectTokens + reservedTokens
 	var current []int
-	tokens := subjectTokens
+	tokens := base
 	for i, candidate := range candidates {
 		if !Reads(scorer, candidate) {
 			unread = append(unread, i)
 			continue
 		}
 		cost := EstimateTokens(candidate.Text)
-		if maxTokens > 0 && subjectTokens+cost > maxTokens || maxPair > 0 && subjectTokens+cost > maxPair {
+		if maxTokens > 0 && base+cost > maxTokens || maxPair > 0 && subjectTokens+cost > maxPair {
 			oversize = append(oversize, i)
 			continue
 		}
-		full := maxBatch > 0 && len(current) == maxBatch
+		full := maxBatch > 0 && len(current) == maxBatch-reserved
 		over := maxTokens > 0 && tokens+cost > maxTokens
 		if len(current) > 0 && (full || over) {
 			batches = append(batches, current)
-			current, tokens = nil, subjectTokens
+			current, tokens = nil, base
 		}
 		current = append(current, i)
 		tokens += cost

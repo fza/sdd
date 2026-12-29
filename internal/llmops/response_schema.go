@@ -18,7 +18,6 @@ var responseSchemas embed.FS
 var (
 	preflightSchema    = mustSchema("preflight.json")
 	writingGuideSchema = mustSchema("writing_guide.json")
-	gatherQuerySchema  = mustSchema("gather_query.json")
 )
 
 // mustSchema loads an embedded response schema, compacted with its property

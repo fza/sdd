@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -46,22 +47,70 @@ func TestCaptureGrounding_RefusesUntilTheCaptureIsRead(t *testing.T) {
 		t.Fatalf("a guided capture without hooks owes only its reading, got %v", serve.Diagnostics)
 	}
 
-	session.Gather(t, instance)
-	serve = session.Report(t, instance, map[string]any{"confidence": "medium"})
+	gathered := session.Gather(t, instance)
+	serve = session.Report(t, instance, answerMarked(gathered.Text, map[string]any{"confidence": "medium"}))
 	proctest.RequireStep(t, serve, "playback")
 }
 
-func TestCaptureGrounding_FullReadsEndAsRefOrVerdict(t *testing.T) {
-	_, session := newGroundingWorld(t, "grounding-full")
+// A project without an embedding model captures: its check runs the keyword
+// searches and the listings, and the gate owes no search by meaning.
+func TestCaptureGrounding_PassesWithoutAnEmbeddingModel(t *testing.T) {
+	_, session := newCaptureWorld(t, "grounding-no-embedder", proctest.WithGroundingEnforced(), proctest.WithoutEmbedder())
 	serve := session.Start(t, "capture", nil)
 	instance := serve.Instance
 
-	session.Gather(t, instance, captureRef2ID)
+	session.Report(t, instance, captureDraft())
+	gathered := session.Gather(t, instance)
+	if !strings.Contains(gathered.Text, "no embedding model is set") || strings.Contains(gathered.Text, "semantic") {
+		t.Fatalf("the check should state that no search by meaning ran:\n%s", gathered.Text)
+	}
+	serve = session.Report(t, instance, answerMarked(gathered.Text, map[string]any{"confidence": "medium"}))
+	proctest.RequireStep(t, serve, "playback")
+}
+
+// markedLines returns the IDs of the lines a graph check marks as likely
+// bearing.
+func markedLines(text string) []string {
+	var ids []string
+	for line := range strings.Lines(text) {
+		if !strings.HasPrefix(line, "! ") || len(line) < 12 {
+			continue
+		}
+		id, _, _ := strings.Cut(line[12:], " ")
+		ids = append(ids, strings.TrimSpace(id))
+	}
+	return ids
+}
+
+// A check without a judge marks its first five lines; each holds the report
+// until a verdict or a reference answers it. An entry opened in full owes
+// nothing.
+func TestCaptureGrounding_AMarkedLineHoldsTheReport(t *testing.T) {
+	_, session := newGroundingWorld(t, "grounding-marked")
+	serve := session.Start(t, "capture", nil)
+	instance := serve.Instance
+
+	session.Report(t, instance, map[string]any{"body": "# Tactical gap fixture observes n6867\n\nA tactical gap: the fixture observes something.", "entryKind": "gap", "topics": []any{"cli/ux"}})
+	gathered := session.Gather(t, instance)
+	marked := markedLines(gathered.Text)
+	if len(marked) != model.FallbackMarks || len(gathered.FullIDs) != 0 {
+		t.Fatalf("marked %v, full %v: a check without a judge should mark its first five lines and serve nothing in full:\n%s", marked, gathered.FullIDs, gathered.Text)
+	}
+	session.Open(t, instance, captureRef2ID)
 	serve = session.Report(t, instance, captureDraft())
 	proctest.RequireStep(t, serve, "assemble")
-	requireDiagnostics(t, serve, "neither in refs nor in verdicts", captureRef2ID, "report each in refs or in verdicts")
+	var owed []any
+	for _, id := range marked {
+		if id != captureRefID {
+			requireDiagnostics(t, serve, "lines marked ! end neither in refs nor in verdicts", id)
+			owed = append(owed, id)
+		}
+	}
+	if hasDiagnostic(serve, captureRef2ID) && !slices.Contains(marked, captureRef2ID) {
+		t.Fatalf("an opened entry without the mark should owe nothing, got %v", serve.Diagnostics)
+	}
 
-	serve = session.Report(t, instance, map[string]any{"verdicts": []any{map[string]any{"ids": []any{captureRef2ID}, "code": model.VerdictCovered}}})
+	serve = session.Report(t, instance, map[string]any{"verdicts": []any{map[string]any{"ids": owed, "code": model.VerdictCovered}}})
 	proctest.RequireStep(t, serve, "playback")
 }
 
@@ -83,25 +132,33 @@ func TestCaptureGrounding_VerdictNamesAListedEntry(t *testing.T) {
 	}
 }
 
-func TestCaptureGrounding_EntryLandedSinceTheReadingMustBeListed(t *testing.T) {
+// An entry that lands while the capture drafts is listed by sdd itself at
+// the next report and counted as read: no report is refused for it, and a
+// landed line marked likely bearing owes its answer like any other.
+func TestCaptureGrounding_EntryLandedSinceTheReadingIsListedBySDD(t *testing.T) {
 	world, session := newGroundingWorld(t, "grounding-landed")
 	serve := session.Start(t, "capture", nil)
 	instance := serve.Instance
 
-	session.Gather(t, instance)
+	gathered := session.Gather(t, instance)
 	landed := &model.Entry{ID: "20260602-090000-s-tac-lnd", Type: model.TypeSignal, Kind: model.KindGap, Layer: model.LayerTactical,
 		Summary: "A gap that landed during the reading.", Content: "A gap that landed during the reading."}
 	proctest.WriteEntry(t, world.GraphDir, landed)
 
-	serve = session.Report(t, instance, captureDraft())
-	proctest.RequireStep(t, serve, "assemble")
-	requireDiagnostics(t, serve, "landed since the reading began", landed.ID, "call gather with instance "+instance)
-
-	gathered := session.Gather(t, instance)
-	if !strings.Contains(gathered.Text, "new since the reading began") || !strings.Contains(gathered.Text, landed.ID) {
-		t.Fatalf("a later gather should list the landed entry:\n%s", gathered.Text)
+	serve = session.Report(t, instance, answerMarked(gathered.Text, captureDraft()))
+	if hasDiagnostic(serve, "landed since the reading began") {
+		t.Fatalf("no report should be refused for an entry that landed, got %v", serve.Diagnostics)
 	}
-	serve = session.Report(t, instance, map[string]any{"confidence": "medium"})
+	if !strings.Contains(serve.Instructions, "new since the reading began") || !strings.Contains(serve.Instructions, landed.ID) {
+		t.Fatalf("the report's serve should list the landed entry:\n%s", serve.Instructions)
+	}
+	// Without a judge the agent judges the landed lines, the first five marked.
+	if !slices.Contains(markedLines(serve.Instructions), landed.ID) {
+		t.Fatalf("the landed line should carry the mark of a check the agent judges:\n%s", serve.Instructions)
+	}
+	proctest.RequireStep(t, serve, "assemble")
+	requireDiagnostics(t, serve, "lines marked ! end neither in refs nor in verdicts", landed.ID)
+	serve = session.Report(t, instance, map[string]any{"verdicts": []any{map[string]any{"ids": []any{landed.ID}, "code": model.VerdictOther}}})
 	proctest.RequireStep(t, serve, "playback")
 }
 
@@ -113,7 +170,7 @@ func TestCaptureGrounding_SeedsTheWidenReport(t *testing.T) {
 	session.Gather(t, instance)
 	serve = session.Report(t, instance, map[string]any{"entryKind": "gap"})
 	proctest.RequireStep(t, serve, "assemble")
-	if !strings.Contains(serve.Instructions, "Reading recorded by sdd gather:") || !strings.Contains(serve.Instructions, "all live: ") {
+	if !strings.Contains(serve.Instructions, "Reading recorded by sdd gather:") || !strings.Contains(serve.Instructions, "keyword(fixture): ") {
 		t.Fatalf("the grounding lane should carry the seeded reading:\n%s", serve.Instructions)
 	}
 
@@ -264,17 +321,18 @@ func TestCaptureGrounding_ReadingSurvivesResume(t *testing.T) {
 	proctest.RequireStep(t, serve, "playback")
 }
 
-// Above verify.brief_all_below the reading owes the searches and the
+// The reading owes the searches and the
 // listing of each draft topic; opening entries alone does not ground a draft.
 func TestCaptureGrounding_SearchModeOwesTheSearchesAndListings(t *testing.T) {
-	_, session := newCaptureWorld(t, "grounding-owed", proctest.WithGrounding(sdd.GroundingPolicy{Enforce: true, BriefAllBelow: 1}))
+	world, session := newCaptureWorld(t, "grounding-owed", proctest.WithGrounding(sdd.GroundingPolicy{Enforce: true}))
+	world.GatherQuery, world.GatherTerms, world.GatherTopics = "", nil, nil
 	serve := session.Start(t, "capture", nil)
 	instance := serve.Instance
 
 	session.Gather(t, instance, captureRefID)
 	serve = session.Report(t, instance, captureDraft())
 	proctest.RequireStep(t, serve, "assemble")
-	requireDiagnostics(t, serve, "the reading lacks the semantic search, a keyword search, the listing of topic cli/ux", "call gather with instance "+instance)
+	requireDiagnostics(t, serve, "the reading lacks the semantic search, a keyword search (gather's terms), the listing of topic cli/ux", "call gather with instance "+instance)
 }
 
 // An entry another capture of the same dialogue wrote never counts as landed
@@ -375,9 +433,10 @@ func TestCaptureGrounding_PrefilterScoresRideTheReadingToTheLedger(t *testing.T)
 			world, session := newCaptureWorld(t, "grounding-prefilter",
 				proctest.WithGrounding(sdd.GroundingPolicy{Enforce: true, Prefilter: true, PrefilterFrom: 1}),
 				proctest.WithRelevance(store), proctest.WithPrefilter(sdd.Prefilter{Scorer: scorer, Judge: "test:counting"}))
+			world.GatherTopics = nil
 			serve := session.Start(t, "capture", nil)
 			instance := serve.Instance
-			session.Report(t, instance, map[string]any{"body": "A tactical gap: the fixture observes something.", "entryKind": "gap"})
+			session.Report(t, instance, map[string]any{"body": "# Tactical gap fixture observes n639a\n\nA tactical gap: the fixture observes something first.", "entryKind": "gap", "topics": []any{"cli/ux"}})
 			session.Gather(t, instance)
 			first := scorer.scored
 			if first == 0 {
@@ -390,8 +449,12 @@ func TestCaptureGrounding_PrefilterScoresRideTheReadingToTheLedger(t *testing.T)
 			if strings.Contains(again.Text, "lines to judge run by falling score") == tc.fail {
 				t.Fatalf("the second gather should name the order by score only over the scores the reading holds:\n%s", again.Text)
 			}
-			serve = session.Report(t, instance, captureDraft())
+			serve = session.Report(t, instance, answerMarked(again.Text, captureDraft()))
 			proctest.RequireStep(t, serve, "playback")
+			session.Gather(t, instance)
+			if !tc.fail && scorer.scored == first {
+				t.Fatal("a gather after the draft changed scored no candidate: a low judgement among the first 20 of the merged order is due a second look")
+			}
 			entry := confirmCapture(t, world, session, instance)
 
 			segments, err := store.Segments(t.Context())
@@ -410,10 +473,10 @@ func TestCaptureGrounding_PrefilterScoresRideTheReadingToTheLedger(t *testing.T)
 	}
 }
 
-// An audit sample answered in the capture carries the audit bit into the
-// ledger, and a publish whose audit labels show drift steps the judge's
-// threshold down.
-func TestCaptureGrounding_PublishRecordsAuditAndAppliesTheDriftRule(t *testing.T) {
+// A publish tallies its check in the proof records: the threshold's step
+// and the entries it set aside. No drift step follows, whatever the
+// ledger's old audit labels show.
+func TestCaptureGrounding_PublishTalliesTheCheckAndStepsNoThreshold(t *testing.T) {
 	const judge = "test:counting"
 	var seed model.RelevanceBatch
 	for i := range 189 {
@@ -421,52 +484,43 @@ func TestCaptureGrounding_PublishRecordsAuditAndAppliesTheDriftRule(t *testing.T
 		seed.Readers = append(seed.Readers, model.ReaderRecord{Pair: pair, Verdict: model.ReaderVerdict{Code: model.ReaderReferenced}})
 		seed.Scores = append(seed.Scores, model.ScoreRecord{Pair: pair, Score: model.FilterScore{Judge: judge, Score: 200}})
 	}
-	topicOnly, _ := model.VerdictReasonByte(model.VerdictTopicOnly)
 	for i := range 100 {
 		pair := model.NewRelevancePair(fmt.Sprintf("20250201-%02d%02d00-s-tac-aud", i/60, i%60), fmt.Sprintf("20250701-%02d%02d00-d-tac-sub", i/60, i%60))
-		verdict := model.ReaderVerdict{Code: model.ReaderDismissed, Reason: topicOnly, Audit: true}
-		if i < 3 {
-			verdict = model.ReaderVerdict{Code: model.ReaderReferenced, Audit: true}
-		}
-		seed.Readers = append(seed.Readers, model.ReaderRecord{Pair: pair, Verdict: verdict})
+		seed.Readers = append(seed.Readers, model.ReaderRecord{Pair: pair, Verdict: model.ReaderVerdict{Code: model.ReaderReferenced, Audit: true}})
 		seed.Scores = append(seed.Scores, model.ScoreRecord{Pair: pair, Score: model.FilterScore{Judge: judge, Score: 220}})
 	}
-	store := local.NewMemoryRelevanceStore()
+	store, proofs := local.NewMemoryRelevanceStore(), provenThreshold(t, judge)
 	if err := store.Append(t.Context(), relevance.Encode(seed)); err != nil {
 		t.Fatal(err)
 	}
-	scorer := &countingScorer{score: 0}
-	world, session := newCaptureWorld(t, "grounding-audit",
+	world, session := newCaptureWorld(t, "grounding-tally",
 		proctest.WithGrounding(sdd.GroundingPolicy{Enforce: true, Prefilter: true, PrefilterFrom: 1}),
-		proctest.WithRelevance(store), proctest.WithPrefilter(sdd.Prefilter{Scorer: scorer, Judge: judge}))
+		proctest.WithRelevance(store), proctest.WithProofs(proofs), proctest.WithPrefilter(sdd.Prefilter{Scorer: &countingScorer{score: 0}, Judge: judge}))
 	serve := session.Start(t, "capture", nil)
 	instance := serve.Instance
-	session.Report(t, instance, map[string]any{"body": "A tactical gap: the fixture observes something.", "entryKind": "gap"})
-	gathered := session.Gather(t, instance)
-	if len(gathered.SummaryIDs) == 0 {
-		t.Fatalf("every candidate scored low, so the lines to judge should be audit samples:\n%s", gathered.Text)
-	}
-	sample := gathered.SummaryIDs[0]
-	draft := captureDraft()
-	draft["verdicts"] = []any{map[string]any{"ids": []any{sample}, "code": model.VerdictTopicOnly}}
-	serve = session.Report(t, instance, draft)
+	session.Report(t, instance, map[string]any{"body": "# Tactical gap fixture observes n6867\n\nA tactical gap: the fixture observes something.", "entryKind": "gap"})
+	session.Gather(t, instance)
+	serve = session.Report(t, instance, captureDraft())
 	proctest.RequireStep(t, serve, "playback")
 	entry := confirmCapture(t, world, session, instance)
 
-	segments, err := store.Segments(t.Context())
+	if steps := foldLedger(t, store).Steps(); len(steps) != 0 {
+		t.Fatalf("steps %+v: no drift rule steps a threshold down", steps)
+	}
+	segments, err := proofs.Segments(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	ledger, err := relevance.Fold(segments)
+	records, err := relevance.FoldProofs(segments)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if verdict, ok := ledger.Reader(model.NewRelevancePair(entry.ID, sample)); !ok || !verdict.Audit {
-		t.Fatalf("the answered sample should carry the audit bit, got %+v, %v", verdict, ok)
+	if len(records.Tallies) != 1 || records.Tallies[0].Capture != entry.ID || len(records.Tallies[0].Rules) == 0 {
+		t.Fatalf("tallies %+v: the publish should tally its check", records.Tallies)
 	}
-	steps := ledger.Steps()
-	if len(steps) != 1 || steps[0].Judge != judge {
-		t.Fatalf("steps %+v: three referenced samples in a hundred should step the threshold down once", steps)
+	threshold := records.Tallies[0].Rules[0]
+	if threshold.Rule != model.RuleThreshold || threshold.Step != model.StepFull || len(threshold.Hidden) == 0 || !slices.Contains(threshold.Hidden, captureRef2ID) {
+		t.Fatalf("tally %+v: the threshold should hold its full step and name what it set aside", threshold)
 	}
 }
 
@@ -481,7 +535,7 @@ func TestCaptureGrounding_OneDirectionScoresAnswerOnlyFromTheDraft(t *testing.T)
 		proctest.WithRelevance(store), proctest.WithPrefilter(sdd.Prefilter{Scorer: scorer, Judge: "test:forward"}))
 	serve := session.Start(t, "capture", nil)
 	instance := serve.Instance
-	session.Report(t, instance, map[string]any{"body": "A tactical gap: the fixture observes something.", "entryKind": "gap"})
+	session.Report(t, instance, map[string]any{"body": "# Tactical gap fixture observes n6867\n\nA tactical gap: the fixture observes something.", "entryKind": "gap"})
 	session.Gather(t, instance)
 	serve = session.Report(t, instance, captureDraft())
 	proctest.RequireStep(t, serve, "playback")
@@ -548,5 +602,37 @@ func TestCaptureGrounding_LateEntryHeldPrintsAsItsPointer(t *testing.T) {
 				t.Fatalf("the held late entry should list as its pointer only while cuts are on:\n%s", serve.Instructions)
 			}
 		})
+	}
+}
+
+// answerMarked adds to fields a verdict for every line a graph check marked
+// that the fixture draft does not reference.
+func answerMarked(text string, fields map[string]any) map[string]any {
+	var ids []any
+	for _, id := range markedLines(text) {
+		if id != captureRefID {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) > 0 {
+		fields["verdicts"] = []any{map[string]any{"ids": ids, "code": model.VerdictCovered}}
+	}
+	return fields
+}
+
+// Inside a begun reading, a check naming only IDs opens those entries in
+// full and runs no search, listing or judge call.
+func TestCaptureGrounding_OpeningByIDRunsNothingElse(t *testing.T) {
+	scorer := &countingScorer{score: 0.25}
+	_, session := newCaptureWorld(t, "grounding-open",
+		proctest.WithGrounding(sdd.GroundingPolicy{Enforce: true, Prefilter: true, PrefilterFrom: 1}),
+		proctest.WithPrefilter(sdd.Prefilter{Scorer: scorer, Judge: "test:counting"}))
+	instance := session.Start(t, "capture", nil).Instance
+	session.Report(t, instance, map[string]any{"body": "# Tactical gap fixture observes n6867\n\nA tactical gap: the fixture observes something.", "entryKind": "gap", "topics": []any{"cli/ux"}})
+	session.Gather(t, instance)
+	paid := scorer.scored
+	opened := session.Open(t, instance, captureRef2ID, captureRefID)
+	if scorer.scored != paid || len(opened.FullIDs) != 2 || len(opened.SummaryIDs) != 0 || strings.Contains(opened.Text, "reads: ") {
+		t.Fatalf("full %v, lines %v, %d judge calls: opening by ID should serve both entries and run nothing else:\n%s", opened.FullIDs, opened.SummaryIDs, scorer.scored-paid, opened.Text)
 	}
 }

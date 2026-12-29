@@ -263,8 +263,7 @@ type ResumeSessionResult struct {
 }
 
 // ResultQuestion ends a response that starts, resumes or advances a session
-// with the questions the next call that advances it answers
-// (20261121-230157-d-tac-ym8).
+// with the questions the next call that advances it answers.
 type ResultQuestion struct {
 	Question string `json:"question,omitempty" jsonschema:"two questions about texts sdd served you, one per line, each as q <text>: …? | lost. Answer both in answer on your next call that advances this session, in their order and parted by ; (reach sdd ; 280): the words each asks for, looked up in its text, or lost"`
 }
@@ -353,10 +352,14 @@ type ShowResult struct {
 type GatherArgs struct {
 	Rereads
 	Session  string   `json:"session,omitempty" jsonschema:"attached session's handle, from start_session or resume_session; required"`
-	Instance string   `json:"instance,omitempty" jsonschema:"the running capture this reading grounds. Its reported draft writes the searches. Only reads made through gather inside it count for its grounding. Report the draft at assemble first"`
 	IDs      []string `json:"ids,omitempty" jsonschema:"entries to open in full; an entry the call already holds serves its pointer"`
-	Draft    string   `json:"draft,omitempty" jsonschema:"without instance: the draft text the searches are written from; credits nothing"`
-	Topics   []string `json:"topics,omitempty" jsonschema:"without instance: the draft's topic labels, each listed in full"`
+	Instance string   `json:"instance,omitempty" jsonschema:"the running capture this reading grounds. Its reported draft is searched with its own text and its topics listed. Only reads made through gather inside it count for its grounding. Report the draft at assemble first"`
+	Draft    string   `json:"draft,omitempty" jsonschema:"without instance: the draft text, searched by meaning as it stands; credits nothing"`
+	Topics   []string `json:"topics,omitempty" jsonschema:"without instance: the draft's topic labels; with one: topics listed beside the draft's own. Each is listed in full"`
+	Query    string   `json:"query,omitempty" jsonschema:"your search phrase, searched by meaning beside the draft's own text. Write it for one hypothesis about how the sought entry was written: who wrote it, what prompted it, and whether it frames the situation, the solution or the mechanism"`
+	Terms    []string `json:"terms,omitempty" jsonschema:"your keyword terms, one search each, matched as whole words regardless of case. Each tests another hypothesis about the sought entry's wording, not a rephrasing of the same guess"`
+	Wait     bool     `json:"wait,omitempty" jsonschema:"have the ranking judge score until the minimum is judged, without its time limit: what to pass, with the same searches, when a check judged too few and the person chose to wait"`
+	Rejudge  bool     `json:"rejudge,omitempty" jsonschema:"have the ranking judge score every candidate against the draft as it stands, the judgements the capture keeps from earlier drafts included"`
 }
 
 type GatherResult struct {
@@ -513,10 +516,11 @@ func (s *toolSet) register(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "gather",
 		Description: "Ground a draft before its capture, in one call, within the session named by session " +
-			"(required): on a small graph every live entry's brief; above it a semantic search, keyword " +
-			"searches and the live listing of every draft topic, written from the draft. Name the running " +
-			"capture as instance: only reads made through gather inside it ground the capture. Pass ids to " +
-			"open entries in full. An entry already served in full in the same result prints as a pointer with its brief.",
+			"(required). Runs a keyword search per term, the live listing of every draft topic, and a search " +
+			"by meaning where an embedding model is set, with the draft's own text and your query; the ranking " +
+			"judge orders what they found. Name the running capture as instance: only reads made through gather " +
+			"inside it ground the capture. Pass ids to open entries in full. An entry already served in full in " +
+			"the same result prints as a pointer with its brief.",
 	}, toolBoundary(s.gather))
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -1272,7 +1276,7 @@ func (s *toolSet) gather(ctx context.Context, req *mcp.CallToolRequest, args Gat
 	defer ss.mu.Unlock()
 	result, err := ss.root.Gather(ctx, s.requestIdentity(req), sdd.WorkflowGatherRequest{
 		Instance: strings.TrimSpace(args.Instance), IDs: args.IDs, Draft: args.Draft, Topics: args.Topics,
-		SyncMode: s.searchSyncMode,
+		Query: args.Query, Terms: args.Terms, Wait: args.Wait, Rejudge: args.Rejudge, SyncMode: s.searchSyncMode,
 	})
 	if err != nil {
 		return nil, GatherResult{}, err
