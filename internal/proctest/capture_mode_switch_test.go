@@ -73,3 +73,26 @@ func TestCapture_AGuidedConfirmStaysThePersonsAfterAModeSwitch(t *testing.T) {
 		})
 	}
 }
+
+// A draft sent back after a high finding and confirmed again unchanged is
+// checked again: only an accepted or a held check stands in for a new one.
+func TestCapture_AnUnchangedDraftAfterAHighFindingIsCheckedAgain(t *testing.T) {
+	for _, mode := range personModes {
+		t.Run(mode.name, func(t *testing.T) {
+			connID := "unchanged-after-high-" + mode.name
+			world, session := heldPreflightWorld(t, connID, mode.options(connID)...)
+			instance, serve := mode.checkedDraft(t, session, captureDraft())
+			proctest.RequireStep(t, serve, "preflightRoute")
+
+			serve = session.Answer(t, instance, "preflightRoute", "revise", nil, "")
+			if mode.guided {
+				proctest.RequireStep(t, serve, "playback")
+				serve = session.Answer(t, instance, "playback", "confirm", nil, "write it as it stands")
+			}
+			proctest.RequireStep(t, serve, "preflightRoute")
+			if got := world.LLM.Calls("preflight"); got != 2 {
+				t.Errorf("the unchanged draft should be checked again, got %d pre-flight calls", got)
+			}
+		})
+	}
+}
