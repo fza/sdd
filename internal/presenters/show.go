@@ -145,6 +145,14 @@ type showEnvelope struct {
 	Refs         []model.Ref          `yaml:"refs,omitempty"`
 	Closes       []string             `yaml:"closes,omitempty"`
 	Supersedes   []string             `yaml:"supersedes,omitempty"`
+	Approves     []string             `yaml:"approves,omitempty"`
+	DecidedBy    string               `yaml:"decided-by,omitempty"`
+	RunBy        string               `yaml:"run-by,omitempty"`
+	ApprovedBy   string               `yaml:"approved-by,omitempty"`
+	ReasonBy     string               `yaml:"reason-by,omitempty"`
+	IntentBy     string               `yaml:"intent-by,omitempty"`
+	AgentMark    string               `yaml:"agent-mark,omitempty"`
+	Reason       string               `yaml:"reason,omitempty"`
 	Attachments  []string             `yaml:"attachments,omitempty"`
 	Preflight    string               `yaml:"preflight,omitempty"`
 	Grounding    string               `yaml:"grounding,omitempty"`
@@ -190,6 +198,14 @@ func writeEnvelope(w io.Writer, e types.GraphEntry, opts ShowOptions) {
 		Refs:         envelopeRefs(e.Refs),
 		Closes:       e.Closes,
 		Supersedes:   e.Supersedes,
+		Approves:     e.Approves,
+		DecidedBy:    e.DecidedBy,
+		RunBy:        e.RunBy,
+		ApprovedBy:   e.ApprovedBy,
+		ReasonBy:     e.ReasonBy,
+		IntentBy:     e.IntentBy,
+		AgentMark:    FormatAgentMark(e.AgentMark),
+		Reason:       e.Reason,
 		Attachments:  envelopeAttachments(e, opts),
 		Preflight:    e.Preflight,
 		Grounding:    e.Grounding,

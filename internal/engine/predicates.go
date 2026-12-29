@@ -42,6 +42,12 @@ type playbackConfirmation struct {
 	// Fields names the state fields the confirm answer carried; the snapshot
 	// binds the state after them.
 	Fields []string `json:"fields,omitempty"`
+	// Approval marks a person's confirmation at an assisted session's
+	// approval gate.
+	Approval bool `json:"approval,omitempty"`
+	// Agent marks a confirmation the agent gave in a session where it
+	// answers the person's choices.
+	Agent bool `json:"agent,omitempty"`
 }
 
 // presenceFields maps each presence predicate to the store field it reads.
@@ -181,6 +187,15 @@ func registerBuiltinPredicates(r *Registry) {
 
 	mustRegisterPredicate(r, Predicate{
 		Doc: FuncDoc{
+			Name: "revisedSinceGate",
+			Doc:  "The draft changed since an assisted session's approval gate last held it, or no such gate held it: a draft the person sent back waits for its revision.",
+		},
+		Fn:          revisedSinceGate,
+		FailMessage: "the person sent this draft back at its approval gate: revise it before it is checked and played back again",
+	})
+
+	mustRegisterPredicate(r, Predicate{
+		Doc: FuncDoc{
 			Name: "specLoads",
 			Doc: "For a procedure draft, the declared workflow loads: procedureSpec parses and validates " +
 				"against this registry through the engine's own loader — capture never duplicates spec rules. " +
@@ -233,7 +248,7 @@ func registerBuiltinPredicates(r *Registry) {
 		Doc: FuncDoc{
 			Name:  "refsResolve",
 			Doc:   "Every entry referenced by refs, supersedes, and closes exists in the graph (capture-time invariant).",
-			Reads: []string{"refs", "supersedes", "closes"},
+			Reads: []string{"refs", "supersedes", "closes", "approves"},
 		},
 		Fn:          refsResolve,
 		FailMessage: "a referenced entry does not resolve in the graph — every reference must point at an existing entry",
@@ -245,7 +260,7 @@ func registerBuiltinPredicates(r *Registry) {
 			Doc: "Every draft ref (refs, supersedes, closes) was served to this session at full depth — " +
 				"a show call, an injected chain's primary, or a same-session write. The read set is " +
 				"session-level, so evidence inspected by a dispatching parent counts for its seeded children.",
-			Reads: []string{"refs", "supersedes", "closes"},
+			Reads: []string{"refs", "supersedes", "closes", "approves"},
 		},
 		Fn: func(ctx *Context) (bool, error) {
 			return len(uninspectedRefs(ctx)) == 0, nil
@@ -278,7 +293,7 @@ func registerBuiltinPredicates(r *Registry) {
 				"(model.EntryConstruction, per the type-system contract) — so a gate never restates a " +
 				"per-kind required-field list — and the body's title heading repeats no other entry's title, superseded entries aside. " +
 				"Graph-edge resolution stays with refsResolve.",
-			Reads: []string{"body", "entryKind", "layer", "refs", "topics", "index", "confidence", "intent", "participants", "supersedes", "closes", "canonical", "aliases", "actorKind", "roleActor", "involvement", "focusActors", "focusWhen"},
+			Reads: []string{"body", "entryKind", "layer", "refs", "topics", "index", "confidence", "intent", "participants", "supersedes", "closes", "approves", "canonical", "aliases", "actorKind", "roleActor", "involvement", "focusActors", "focusWhen"},
 		},
 		Fn: func(ctx *Context) (bool, error) {
 			return len(draftStructuralFindings(ctx)) == 0, nil
@@ -489,7 +504,7 @@ func registerBuiltinCommands(r *Registry) {
 	mustRegisterCommand(r, Command{
 		Doc: FuncDoc{
 			Name:   commandConfirmPlayback,
-			Doc:    "Records the user's confirmation bound to the current state snapshot (chooser call, user options only). The snapshot follows the fields the confirm carried, which the record names. Any later state edit invalidates it and reopens the recording chooser.",
+			Doc:    "Records the user's confirmation bound to the current state snapshot (chooser call, user options only), at an assisted session's approval gate as the person's approval. The snapshot follows the fields the confirm carried, which the record names. Any later state edit invalidates it and reopens the recording chooser.",
 			Writes: []string{fieldPlaybackConfirmation},
 		},
 		Fn: func(ctx *Context) error {
@@ -497,6 +512,8 @@ func registerBuiltinCommands(r *Registry) {
 				Snapshot: ctx.Store.StateSnapshot(),
 				Step:     ctx.Step,
 				Fields:   ctx.answered,
+				Approval: ctx.approval,
+				Agent:    ctx.agentAnswers && !ctx.approval,
 			})
 		},
 	})
@@ -597,7 +614,7 @@ func refsResolve(ctx *Context) (bool, error) {
 			}
 		}
 	}
-	for _, field := range []string{"supersedes", "closes"} {
+	for _, field := range []string{"supersedes", "closes", "approves"} {
 		v, ok := ctx.Store.Get(field)
 		if !ok {
 			continue
@@ -611,7 +628,7 @@ func refsResolve(ctx *Context) (bool, error) {
 	return true, nil
 }
 
-// uninspectedRefs returns the draft's ref targets (refs, supersedes, closes)
+// uninspectedRefs returns the draft's ref targets (refs, supersedes, closes, approves)
 // not yet served to the session at full depth, sorted. Presence and
 // resolution are other predicates' jobs — this one only compares against the
 // read set.
@@ -638,7 +655,7 @@ func uninspectedRefs(ctx *Context) []string {
 			check(r.ID)
 		}
 	}
-	for _, field := range []string{"supersedes", "closes"} {
+	for _, field := range []string{"supersedes", "closes", "approves"} {
 		if v, ok := ctx.Store.Get(field); ok {
 			for _, id := range asStrings(v) {
 				check(id)
@@ -783,7 +800,7 @@ func draftEntryFromStore(store *Store) (*model.Entry, []model.Finding) {
 		Content: str("body"), Confidence: str("confidence"),
 		Intent:    model.Intent(str("intent")),
 		Canonical: str("canonical"), Aliases: strs("aliases"), ActorKind: model.ActorKind(str("actorKind")), Actor: str("roleActor"),
-		Participants: strs("participants"), Closes: strs("closes"), Supersedes: strs("supersedes"),
+		Participants: strs("participants"), Closes: strs("closes"), Supersedes: strs("supersedes"), Approves: strs("approves"),
 		FocusActors: strs("focusActors"), Attachments: strs("attachments"),
 	}
 	if v, ok := store.Get("refs"); ok {
@@ -1094,10 +1111,12 @@ func asConfirmation(v any) (playbackConfirmation, bool) {
 	case map[string]any:
 		snap, _ := c["snapshot"].(string)
 		step, _ := c["step"].(string)
+		approval, _ := c["approval"].(bool)
+		agent, _ := c["agent"].(bool)
 		if snap == "" {
 			return playbackConfirmation{}, false
 		}
-		return playbackConfirmation{Snapshot: snap, Step: step, Fields: asStrings(c["fields"])}, true
+		return playbackConfirmation{Snapshot: snap, Step: step, Fields: asStrings(c["fields"]), Approval: approval, Agent: agent}, true
 	default:
 		return playbackConfirmation{}, false
 	}

@@ -150,19 +150,23 @@ func TestEntryLine_SupersededDecision(t *testing.T) {
 }
 
 func renderEntryLine(e *model.Entry, g *model.Graph) string {
-	return renderAsList(g, model.FlatList{Entries: []*model.Entry{e}})
+	return renderAsList(g, model.FlatList{Entries: []*model.Entry{e}}, false)
 }
 
 func renderScoredEntryLine(e *model.Entry, g *model.Graph, score float64) string {
-	return renderAsList(g, model.FlatList{Entries: []*model.Entry{e}, Scores: []float64{score}})
+	return renderAsList(g, model.FlatList{Entries: []*model.Entry{e}, Scores: []float64{score}}, false)
 }
 
 // renderAsList renders the entries as the one as-list section of a view.
-func renderAsList(g *model.Graph, flat model.FlatList) string {
-	result := &query.ViewResult{Graph: g, Sections: []query.SectionResult{{Render: "as-list", Data: flat}}}
+func renderAsList(g *model.Graph, flat model.FlatList, brief bool) string {
+	result := &query.ViewResult{Graph: g, Sections: []query.SectionResult{{Render: "as-list", Data: flat, Brief: brief}}}
 	var buf bytes.Buffer
 	presenters.RenderView(&buf, result.ViewSections(""), nil)
 	return buf.String()
+}
+
+func renderBriefEntryLine(e *model.Entry, g *model.Graph) string {
+	return renderAsList(g, model.FlatList{Entries: []*model.Entry{e}}, true)
 }
 
 func TestEntryLineWithScore(t *testing.T) {

@@ -49,7 +49,7 @@ func (w *WorkflowSession) Gather(ctx context.Context, identity RequestIdentity, 
 		}
 		return w.checkPage(ctx, request.Instance, request.Page, budget)
 	}
-	gather := GatherRequest{SyncMode: request.SyncMode, Draft: request.Draft, Topics: request.Topics, IDs: request.IDs, Query: strings.TrimSpace(request.Query), Terms: nonEmpty(request.Terms), Wait: request.Wait, Rejudge: request.Rejudge, unattended: w.session.DialogueMode == model.DialogueAuto}
+	gather := GatherRequest{SyncMode: request.SyncMode, Draft: request.Draft, Topics: request.Topics, IDs: request.IDs, Query: strings.TrimSpace(request.Query), Terms: nonEmpty(request.Terms), Wait: request.Wait, Rejudge: request.Rejudge, unattended: w.session.DialogueMode.AgentAnswers()}
 	fresh := map[string]bool{}
 	if repeats := w.repeats(); repeats != nil {
 		gather.Held = repeats.Held
@@ -180,7 +180,7 @@ func (w *WorkflowSession) listLanded(ctx context.Context, identity RequestIdenti
 			}
 		}
 	}
-	gather := GatherRequest{SyncMode: SearchSyncLocal, openOnly: true, judgeLanded: true, unattended: w.session.DialogueMode == model.DialogueAuto}
+	gather := GatherRequest{SyncMode: SearchSyncLocal, openOnly: true, judgeLanded: true, unattended: w.session.DialogueMode.AgentAnswers()}
 	if repeats := w.repeats(); repeats != nil {
 		gather.Held, gather.Served = repeats.Held, repeats.Served
 	}
@@ -210,6 +210,7 @@ func captureAnswered(store *engine.Store) []string {
 		}
 	}
 	answered = append(answered, workflowStoreStrings(store, "supersedes")...)
+	answered = append(answered, workflowStoreStrings(store, "approves")...)
 	return append(answered, workflowStoreStrings(store, "closes")...)
 }
 

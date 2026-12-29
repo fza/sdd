@@ -45,7 +45,7 @@ A pre-flight answer that was cut short, or a call past `llm.timeout`, judges not
 | The answer was cut short | Revise the draft, skip the check, or drop the capture. Sending the same request again would be cut the same way. |
 | The call ran past `llm.timeout` | Send the call again, which is billed again, revise the draft, skip the check, or drop the capture. The error names `llm.timeout`, its value and the command that raises it. |
 
-Only you can skip, never while a serious finding is open, and not under `verify.skip: never`. A skipped check writes the entry with `verification: skipped` at low confidence. Under `dialogue.mode: auto` the agent revises after a cut answer and sends the call again after a timeout, once each; a second block parks the capture for you.
+Only you can skip, never while a serious finding is open, and not under `verify.skip: never`. A skipped check writes the entry with `verification: skipped` at low confidence. Under `dialogue.mode: auto` the agent revises after a cut answer and sends the call again after a timeout, once each; a second block parks the capture for you. Under `assisted` the second block goes to you in the dialogue.
 
 It leaves one new entry. The entry can also close or replace an earlier one, and then says why. [Getting started](/sdd/getting-started/#6-record-your-first-observation) walks through a first capture.
 

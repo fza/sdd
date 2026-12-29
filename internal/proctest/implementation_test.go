@@ -50,7 +50,7 @@ func implDoneEntry() *model.Entry {
 // parent's dispatch seed — harness Session.Start always parents on the shell.
 func startImplChild(t *testing.T, session *proctest.Session, canonical, parent string) *sdd.WorkflowServe {
 	t.Helper()
-	serve, err := session.WF.Start(t.Context(), session.World.Identity, sdd.WorkflowStartRequest{Canonical: canonical, Parent: parent})
+	serve, err := session.WF.Start(t.Context(), session.World.Identity, sdd.WorkflowStartRequest{Canonical: canonical, Parent: parent, ClientName: session.Client})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -266,11 +266,20 @@ type DialogueMode string
 const (
 	DialogueGuided DialogueMode = "guided"
 	DialogueAuto   DialogueMode = "auto"
+	// DialogueAssisted is auto up to one final gate per entry: the person
+	// approves the checked draft, and the entry is written as theirs.
+	DialogueAssisted DialogueMode = "assisted"
 )
+
+// AgentAnswers reports whether the agent takes the choices procedures hand
+// over: in auto, and in assisted outside its approval gate.
+func (m DialogueMode) AgentAnswers() bool {
+	return m == DialogueAuto || m == DialogueAssisted
+}
 
 // DialogueModes returns the values dialogue.mode takes.
 func DialogueModes() []DialogueMode {
-	return []DialogueMode{DialogueGuided, DialogueAuto}
+	return []DialogueMode{DialogueGuided, DialogueAuto, DialogueAssisted}
 }
 
 // AllowedValues lists the dialogue modes.
@@ -284,8 +293,8 @@ func ignoredDialogueMode(mode DialogueMode, committed bool) string {
 		return ""
 	case committed:
 		return personalOnly.reason()
-	case mode != DialogueGuided && mode != DialogueAuto:
-		return fmt.Sprintf("%q is not %s or %s", mode, DialogueGuided, DialogueAuto)
+	case !slices.Contains(DialogueModes(), mode):
+		return fmt.Sprintf("%q is not %s, %s or %s", mode, DialogueGuided, DialogueAuto, DialogueAssisted)
 	}
 	return ""
 }
@@ -971,7 +980,8 @@ func FormatConfig(cfg PerRepoConfig) string {
 		"# user-global config, under sync.default and sync.hosts.\n" +
 		"\n" +
 		"# Dialogue, set per person: mode: auto lets the agent take the\n" +
-		"# choices an engine session otherwise puts to you.\n" +
+		"# choices an engine session otherwise puts to you; mode: assisted\n" +
+		"# does too, and plays each checked entry back for your approval.\n" +
 		"# dialogue:\n" +
 		"#   mode: " + string(DialogueGuided) + "\n"
 }
@@ -1039,8 +1049,8 @@ func FormatGraphRepoPointerConfig(cfg PerRepoConfig) string {
 
 // ResolveDialogueMode returns the effective dialogue mode from cfg.
 func ResolveDialogueMode(cfg *PerRepoConfig) DialogueMode {
-	if cfg != nil && cfg.Dialogue.Mode == DialogueAuto {
-		return DialogueAuto
+	if cfg != nil && cfg.Dialogue.Mode.AgentAnswers() {
+		return cfg.Dialogue.Mode
 	}
 	return DialogueGuided
 }

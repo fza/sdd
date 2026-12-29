@@ -63,6 +63,9 @@ type Instance struct {
 	// parking is the step an autonomous session parked the instance at,
 	// cleared by its next answer.
 	parking *Parking
+	// sealed is the state snapshot the approval gate last held the instance
+	// at (revisedSinceGate); replayed from the park event.
+	sealed string
 	// lastWords holds, per chooser, the choice and user words of its latest
 	// answer: replayed from the log, so the refusal of repeatedWords holds
 	// across a resume.
@@ -294,6 +297,9 @@ func (s *Session) funcContext(inst *Instance) (*Context, error) {
 	if step := inst.currentStep(); step != nil {
 		ctx.Arrived = inst.arrived(step)
 	}
+	if s.DialogueMode == model.DialogueAssisted {
+		ctx.sealed = inst.sealed
+	}
 	return ctx, nil
 }
 
@@ -455,7 +461,7 @@ func confirmingStep(spec *Spec) string {
 	found := ""
 	for _, step := range spec.Steps {
 		for _, o := range step.Options {
-			if o.Call != "confirmPlayback" {
+			if o.Call != commandConfirmPlayback {
 				continue
 			}
 			if found != "" && found != step.ID {
@@ -481,7 +487,10 @@ func (s *Session) runCommand(inst *Instance, name, to string, answered []string,
 	if !ok {
 		return fmt.Errorf("instance %s: %q is not a registered command", inst.ID, name)
 	}
-	ctx := &Context{Instance: inst.ID, Store: inst.Store, Step: inst.Step, Reads: s.reads, Reading: &inst.reading, answered: answered}
+	ctx := &Context{Instance: inst.ID, Store: inst.Store, Step: inst.Step, Reads: s.reads, Reading: &inst.reading, answered: answered, agentAnswers: s.DialogueMode.AgentAnswers()}
+	if step := inst.currentStep(); step != nil {
+		ctx.approval = s.approvalGateAt(inst, step)
+	}
 	if cmd.Rounds {
 		step := inst.currentStep()
 		ctx.Round = func(fields map[string]any) error {
@@ -621,6 +630,7 @@ func (s *Session) moveTo(inst *Instance, to string, reopen bool, consumed []stri
 		return err
 	}
 	inst.consume(consumed)
+	inst.unpark(to)
 
 	switch to {
 	case EndCompleted:
@@ -730,9 +740,17 @@ func (s *Session) serveWith(inst *Instance, fullDraft bool) (*Serve, error) {
 		sv.Sizes = []PartSize{{Part: "operation", Bytes: len(sv.Instructions)}}
 		return sv, nil
 	}
-	if s.unattendedAt(step) != nil && inst.unattendedSpent(step) {
-		s.park(inst, step, sv)
-		return sv, nil
+	personAnswers := s.personAnswersAt(inst, step)
+	switch {
+	case personAnswers:
+		if err := s.hold(inst, step); err != nil {
+			return nil, err
+		}
+	case s.unattendedAt(step) != nil && inst.unattendedSpent(step):
+		return sv, s.park(inst, step, sv)
+	}
+	if s.approvalGateAt(inst, step) {
+		s.holdForApproval(inst, step)
 	}
 	switch {
 	case len(step.Await) == 0:
@@ -754,6 +772,9 @@ func (s *Session) serveWith(inst *Instance, fullDraft bool) (*Serve, error) {
 	lanes, sizes, cuts, err := s.renderUnit(inst, step)
 	if err != nil {
 		return nil, err
+	}
+	if personAnswers {
+		lanes = append([]ServeLane{s.heldForPersonLane(inst, step)}, lanes...)
 	}
 	if lane, exchangeCuts := s.exchangeLane(inst); lane != nil {
 		lanes = append(lanes, *lane)
@@ -844,14 +865,18 @@ func (s *Session) serveWith(inst *Instance, fullDraft bool) (*Serve, error) {
 		// At a chooser the report is a chooser-answer envelope, not a flat
 		// state write — serve the schema that matches, so collected fields nest
 		// under `fields` and the chooser is named where the answer needs it.
-		sv.ReportSchema = inst.Spec.AnswerSchemaForStep(step, s.DialogueMode, inst.Store)
+		sv.ReportSchema = inst.Spec.AnswerSchemaForStep(step, s.modeAt(inst, step), inst.Store)
 		switch {
+		case personAnswers:
+			sv.Goal = "put the choice to the person as your own question rules say, else through " + s.HowToAsk() + "; relay their answer verbatim"
 		case s.unattendedAt(step) != nil:
 			sv.Goal = fmt.Sprintf("answer %q yourself with a one-line reason; nothing else passes here", step.Unattended.Answer)
-		case step.Chooser == ChooserUser && step.Delegable && s.DialogueMode == model.DialogueAuto:
+		case s.approvalGateAt(inst, step):
+			sv.Goal = "play the checked draft back to the person and ask as your own question rules say, else through " + s.HowToAsk() + "; relay their answer verbatim"
+		case step.Chooser == ChooserUser && step.Delegable && s.DialogueMode.AgentAnswers():
 			sv.Goal = "decide the choice yourself and answer with a one-line reason"
 		case step.Chooser == ChooserUser:
-			sv.Goal = "put the choice to the user and relay their answer verbatim"
+			sv.Goal = "put the choice to the user as your own question rules say, else through " + s.HowToAsk() + "; relay their answer verbatim"
 		default:
 			sv.Goal = "judge and answer the chooser, with the evidence its option collects"
 		}
@@ -1121,23 +1146,33 @@ func (s *Session) templateContext(inst *Instance) (map[string]any, error) {
 		}
 		ctx[name] = value
 	}
-	if _, ok := inst.Spec.Params[dialogueModeValue]; ok {
-		return nil, fmt.Errorf("template value %q collides with a procedure param", dialogueModeValue)
+	for _, name := range []string{dialogueModeValue, questionToolValue, heldForApprovalValue} {
+		if _, ok := inst.Spec.Params[name]; ok {
+			return nil, fmt.Errorf("template value %q collides with a procedure param", name)
+		}
+		if _, ok := inst.Spec.State[name]; ok {
+			return nil, fmt.Errorf("template value %q collides with a procedure state field", name)
+		}
 	}
-	if _, ok := inst.Spec.State[dialogueModeValue]; ok {
-		return nil, fmt.Errorf("template value %q collides with a procedure state field", dialogueModeValue)
-	}
-	ctx[dialogueModeValue] = string(s.dialogueMode())
+	ctx[dialogueModeValue] = string(s.modeAt(inst, inst.currentStep()))
+	ctx[questionToolValue] = s.HowToAsk()
+	ctx[heldForApprovalValue] = inst.sealed != "" && inst.sealed == inst.Store.StateSnapshot()
 	return ctx, nil
 }
 
-// dialogueModeValue names the session's dialogue mode in every unit's
-// template context.
-const dialogueModeValue = "dialogueMode"
+// dialogueModeValue names the dialogue mode the current step is served in
+// (Session.modeAt), questionToolValue how the agent puts a choice to its
+// person, and heldForApprovalValue whether an assisted approval gate held the
+// instance at its current state, in every unit's template context.
+const (
+	dialogueModeValue    = "dialogueMode"
+	questionToolValue    = "questionTool"
+	heldForApprovalValue = "heldForApproval"
+)
 
 func (s *Session) dialogueMode() model.DialogueMode {
-	if s.DialogueMode == model.DialogueAuto {
-		return model.DialogueAuto
+	if s.DialogueMode.AgentAnswers() {
+		return s.DialogueMode
 	}
 	return model.DialogueGuided
 }

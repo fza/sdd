@@ -190,6 +190,7 @@ func inboundRewrites(inbound []*model.Entry, oldID, newID string, now time.Time)
 		rewritten.Refs = slices.Clone(e.Refs)
 		rewritten.Closes = slices.Clone(e.Closes)
 		rewritten.Supersedes = slices.Clone(e.Supersedes)
+		rewritten.Approves = slices.Clone(e.Approves)
 		rewriteRefs(&rewritten, oldID, newID)
 		if !rewritten.MarkUpdatedIfChanged(before, now) {
 			continue
@@ -201,7 +202,7 @@ func inboundRewrites(inbound []*model.Entry, oldID, newID string, now time.Time)
 }
 
 // rewriteRefs replaces every occurrence of oldID with newID across the entry's
-// refs, closes, and supersedes fields.
+// refs, closes, supersedes and approves fields.
 func rewriteRefs(e *model.Entry, oldID, newID string) {
 	for i, ref := range e.Refs {
 		if ref.ID == oldID {
@@ -216,6 +217,11 @@ func rewriteRefs(e *model.Entry, oldID, newID string) {
 	for i, id := range e.Supersedes {
 		if id == oldID {
 			e.Supersedes[i] = newID
+		}
+	}
+	for i, id := range e.Approves {
+		if id == oldID {
+			e.Approves[i] = newID
 		}
 	}
 }

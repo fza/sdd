@@ -29,7 +29,7 @@ type guideBase struct {
 
 // guideDraftFields are the reported fields a delta check compares, the body
 // last.
-var guideDraftFields = []string{"entryKind", "layer", "refs", "closes", "supersedes", "topics", "participants", "index", "confidence", "intent", "attachments", "canonical", "class", "procedureSpec", "aliases", "actorKind", "roleActor", "involvement", "focusActors", "focusWhen", "body"}
+var guideDraftFields = []string{"entryKind", "layer", "refs", "closes", "supersedes", "approves", "topics", "participants", "index", "confidence", "intent", "attachments", "canonical", "class", "procedureSpec", "aliases", "actorKind", "roleActor", "involvement", "focusActors", "focusWhen", "body"}
 
 // draftText renders the draft as lines a delta check diffs: one line per
 // reported field, then the body.
@@ -112,10 +112,10 @@ func (w *WorkflowSession) registerWorkflowTiming(registry *engine.Registry) erro
 			Selector: true,
 		},
 		{
-			Doc: engine.FuncDoc{Name: "verifyBeforePlayback", Doc: "An autonomous capture with the verifier on: the verifier runs before playback, since no dialogue edits follow."},
+			Doc: engine.FuncDoc{Name: "verifyBeforePlayback", Doc: "An autonomous capture with the verifier on, or any assisted one: every check runs before playback, since no dialogue edits follow, and the person approves only a checked draft."},
 			Fn: func(ctx *engine.Context) (bool, error) {
-				if !w.Autonomous() {
-					return false, nil
+				if !w.Autonomous() || w.assisted() {
+					return w.assisted(), nil
 				}
 				mode, err := w.verifierMode(ctx)
 				return mode != model.VerifierOff, err

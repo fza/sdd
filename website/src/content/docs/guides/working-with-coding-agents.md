@@ -77,7 +77,57 @@ $ sdd sessions
   - 9d1e4b: capture parked at reviseOrOverride · 9h ago · blocked again after 1 unattended revise
 ```
 
-`sdd sessions --format json` lists every open move, parked or not, with `session`, `procedure`, `parked`, `step` and `since`, the park time or else the last activity, `reason` for a parked move, and `lateCatches` where a compaction was caught one call late. Your next guided session names each parked capture when it opens. Resume the session in a guided dialogue to answer the step yourself.
+`sdd sessions --format json` lists every open move, parked or not, with `session`, `procedure`, `parked`, `step` and `since`, the park time or else the last activity, `reason` for a parked move, and `lateCatches` where a compaction was caught one call late. Your next guided session names each parked capture when it opens. Resume the session in a guided or assisted dialogue to answer the step yourself.
+
+## Decisions an agent takes alone
+
+Under `dialogue.mode: auto` the agent works as in `assisted`, without your approval: it infers a directive's intent, and may infer a decision's reason, from the dialogue and the graph, and writes the entry itself. sdd marks every entry it writes in `auto` as the agent's:
+
+```yaml
+decided-by: agent
+run-by: Ada              # the participant sdd runs as
+participants: [Claude]   # the agent's actor
+reason: The flaky step fails one run in ten.   # optional, decisions only
+```
+
+The participant is the actor whose canonical or alias matches the name the MCP client that started the capture reports: Claude Code reports `claude-code`, which matches an actor `Claude` with the alias `Claude Code`. sdd never writes the name a client reports. A capture from a client no actor matches is held at its draft, before any check calls a model, with the fix: capture an actor signal for the client first, for example canonical `Claude` with the client's name among its aliases, then report the draft again. The agent may capture that actor itself, in the same session; that capture is not held, and the actor it writes is its own participant. A later attach to the session, such as `sdd new --session`, does not change it. A client that reports no name cannot start or write a capture in `auto`; sdd refuses it and tells the client to send a name. Its session, its reads and its abandon still work. The agent reports no participants itself. No entry needs a reason; a directive needs its intent (`pending`, `guiding` or `settled`). An entry without `decided-by` is a person's.
+
+A draft the agent made in `auto` that you confirm or write in a guided dialogue, after a park or after you switched the mode, is written as yours, without `decided-by`. Its drafted reason and a directive's intent become yours, marked `reason-by` and `intent-by` you, as your confirm adopts them. sdd asks you for no reason.
+
+An agent alone writes every signal kind, and plans, activities and pending directives on the tactical and operational layers. It never supersedes or closes an entry a person decided; a done may close any. Any other draft parks for you before a check runs: every strategic, conceptual and process decision, a guiding or settled directive, an aspiration, contract, role, focus or procedure, and an approval. The park reason names the rule, for example `agent limit: a conceptual decision takes a person`, and `sdd sessions` lists the capture parked at `agentLimit`. Resume the session in a guided dialogue: you adjust the draft, with your own reason if you give one, and it is written as yours, or you drop it.
+
+An agent's entry built on another unapproved agent entry through `grounded-in`, `builds-on`, `refines` or `depends-on` carries the mark on: `sdd view` and `sdd show` name its origin, as in `{agent-reasoned via d-tac-agt, 2 steps}`. A person's entry is never marked and stops the chain. The catch-up lists each chain still waiting for review.
+
+To review a chain, approve or dismiss it in a guided session or with `sdd new --approves`. An approval is a settled directive that lists the entries it vouches for:
+
+```yaml
+kind: directive
+intent: settled
+approves:
+    - 20261117-101500-d-tac-agt
+```
+
+An approved entry loses its mark and stops the chain: an agent's entry built on it starts a chain of its own. A dismissal is a settled directive that closes the agent's entries; the catch-up then drops a chain whose start it closed. In `auto` both park for you.
+
+## Entries you approve
+
+Under `dialogue.mode: assisted` the agent works as in `auto` up to one final gate per entry. It drafts the capture, runs every check, and answers each step itself. A check that cannot judge the draft a second time, such as a pre-flight call that times out again, goes to you instead of parking, and your relayed answer settles it. Once the writing guide, pre-flight and the verifier have run, the draft is sealed and played back to you once through your agent's question tool: `AskUserQuestion` in Claude Code and Claude Desktop, `request_user_input` in Codex where its tools list it. Every choice sdd puts to you goes the same way, in `guided` too. Your answer is relayed verbatim, as in a guided dialogue. The agent cannot answer that step, and it cannot drop a sealed draft; `abort` is yours.
+
+Your approval binds to the draft you saw. Any change after it, such as an `adjust`, sends the draft back through the checks and plays it back again. The entry is then yours, without `decided-by`:
+
+```yaml
+approved-by: Ada         # the participant sdd runs as
+participants: [Ada]
+reason: The flaky step fails one run in ten.   # optional, decisions only
+reason-by: Ada           # with a reason
+intent-by: Ada           # directives only
+```
+
+The agent infers a directive's intent from the dialogue and the graph and drafts it, and may draft a decision's reason the same way; no entry needs a reason. The playback shows the reason with the rest of the draft and names a directive's intent plainly: `pending` needs follow-up, `guiding` is a standing guideline, `settled` is closed when written. Your one approval adopts both as yours; there is no separate reason question. To change them, answer with an `adjust`, or resume the dialogue. No agent limit applies, since you approve every entry. An approved entry is never marked as agent reasoning and stops a chain as a person's entry does.
+
+The agent may hold several sealed drafts and play them back together. One answer settles them all: the agent answers one draft's playback and names the others in `batch`, by the choice each takes. In "all except 3", the others take `confirm` and draft 3 takes `adjust`: it returns to the draft and waits there until the agent revises it, then is checked and played back again. A draft is listed by its instance id. Each approval still binds to its own draft.
+
+A sealed draft you never answer waits at its playback, parked. Nothing is written. `sdd sessions` lists it as parked at `playback`, and every `assisted` session opens by naming the drafts other sessions left waiting, so you approve, batch or drop them. Resume the session in `assisted` or `guided` to answer it yourself. Resumed in `auto`, the agent confirms it as its own, with `decided-by: agent`, and a draft past the agent limit parks at `agentLimit`, named there as drafted in `assisted`.
 
 ## Wrap up sessions
 

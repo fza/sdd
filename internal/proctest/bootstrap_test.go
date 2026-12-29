@@ -31,7 +31,7 @@ func bootstrapAspirationFixture() *model.Entry {
 // graduate into the harness.
 func startBootstrapChild(t *testing.T, s *proctest.Session, canonical, parent string) *sdd.WorkflowServe {
 	t.Helper()
-	serve, err := s.WF.Start(t.Context(), s.World.Identity, sdd.WorkflowStartRequest{Canonical: canonical, Parent: parent})
+	serve, err := s.WF.Start(t.Context(), s.World.Identity, sdd.WorkflowStartRequest{Canonical: canonical, Parent: parent, ClientName: s.Client})
 	if err != nil {
 		t.Fatal(err)
 	}

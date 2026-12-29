@@ -12,11 +12,11 @@ const entryWithUnknownFields = "---\n" +
 	"layer: tactical\n" +
 	"kind: directive\n" +
 	"headline: Keep unknown fields\n" +
-	"reason: |-\n" +
+	"remark: |-\n" +
 	"    Another tool reads these.\n" +
 	"    Two lines.\n" +
-	"decided-by: agent\n" +
-	"approves:\n" +
+	"seen-from: desk\n" +
+	"watches:\n" +
 	"    - 20260101-100000-s-tac-aaa\n" +
 	"provenance:\n" +
 	"    read: [20260101-100000-s-tac-aaa]\n" +
@@ -36,7 +36,7 @@ func TestFormatFrontmatterKeepsUnknownFields(t *testing.T) {
 	for _, f := range e.UnknownFields {
 		keys = append(keys, f.Key)
 	}
-	if got, want := strings.Join(keys, ","), "headline,reason,decided-by,approves,provenance"; got != want {
+	if got, want := strings.Join(keys, ","), "headline,remark,seen-from,watches,provenance"; got != want {
 		t.Fatalf("unknown keys = %s, want %s", got, want)
 	}
 
@@ -48,11 +48,11 @@ func TestFormatFrontmatterKeepsUnknownFields(t *testing.T) {
 		"kind: directive\n" +
 		"summary: New summary.\n" +
 		"headline: Keep unknown fields\n" +
-		"reason: |-\n" +
+		"remark: |-\n" +
 		"    Another tool reads these.\n" +
 		"    Two lines.\n" +
-		"decided-by: agent\n" +
-		"approves:\n" +
+		"seen-from: desk\n" +
+		"watches:\n" +
 		"    - 20260101-100000-s-tac-aaa\n" +
 		"provenance:\n" +
 		"    read: [20260101-100000-s-tac-aaa]\n" +

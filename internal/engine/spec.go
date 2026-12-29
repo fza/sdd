@@ -262,10 +262,13 @@ type Step struct {
 // Unattended bounds an autonomous session at a user chooser guarding a check:
 // the agent answers only Answer, with its reason, never user words. Limit > 0
 // parks the instance at the step once the agent answered it Limit times,
-// until a person answers it.
+// until a person answers it. Park instead parks the instance at the step on
+// arrival, the agent answering nothing: it names the predicate whose failure
+// message is the park reason.
 type Unattended struct {
 	Answer string
 	Limit  int
+	Park   string
 }
 
 // Terminal transition targets. A procedure ends by transitioning to one of
@@ -707,12 +710,17 @@ func parseStep(sy types.ProcedureStep, index int) (*Step, []string) {
 		addProblem("%s: delegable applies only to a user chooser", prefix)
 	}
 	if u := sy.Unattended; u != nil {
-		step.Unattended = &Unattended{Answer: u.Answer, Limit: u.Limit}
+		step.Unattended = &Unattended{Answer: u.Answer, Limit: u.Limit, Park: u.Park}
 		switch {
 		case step.Chooser != ChooserUser:
 			addProblem("%s: unattended applies only to a user chooser", prefix)
 		case sy.Delegable:
 			addProblem("%s: unattended and delegable exclude each other", prefix)
+		case u.Park != "" && (u.Answer != "" || u.Limit != 0):
+			addProblem("%s: unattended park excludes answer and limit", prefix)
+		case u.Park != "" && !isValidFuncName(u.Park):
+			addProblem("%s: unattended park names %q, not a predicate name (identifiers only)", prefix, u.Park)
+		case u.Park != "":
 		case u.Limit < 0:
 			addProblem("%s: unattended limit %d is negative", prefix, u.Limit)
 		case !slices.ContainsFunc(sy.Options, func(o types.ProcedureOption) bool { return o.Choice == u.Answer }):

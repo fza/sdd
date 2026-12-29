@@ -44,7 +44,8 @@ func TestCaptureWording_SummaryCheckNamesTheDeepFindings(t *testing.T) {
 		ownUnedited   = "Name each in what you report."
 	)
 	for _, mode := range []wordingMode{
-		{name: "autonomous", options: []proctest.Option{proctest.WithAutonomousDialogue()}, want: []string{ownWithdrawn, ownUnedited}, unwanted: []string{"Tell the user"}},
+		{name: "autonomous", options: []proctest.Option{proctest.WithAutonomousDialogue(), clientActor("deep-summary-autonomous")}, want: []string{ownWithdrawn, ownUnedited}, unwanted: []string{"Tell the user"}},
+		{name: "assisted", options: []proctest.Option{proctest.WithAssistedDialogue(), clientActor("deep-summary-assisted")}, unwanted: []string{"Tell the user", ownWithdrawn, ownUnedited, "withdrew", "which carried no edit"}},
 		{name: "guided", guided: true, want: []string{toldWithdrawn, toldUnedited}, unwanted: []string{"in what you report"}},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
@@ -76,7 +77,7 @@ func TestCaptureWording_SummaryCheckNamesTheDeepFindings(t *testing.T) {
 			proctest.RequireStep(t, session.Report(t, x.instance, nil), "deepProposal")
 			serve := session.Answer(t, x.instance, "deepProposal", "accept", nil, "")
 			proctest.RequireStep(t, serve, "playback")
-			if mode.guided {
+			if mode.guided || mode.name == "assisted" {
 				serve = session.Answer(t, x.instance, "playback", "confirm", nil, "fine as it is")
 			} else {
 				serve = session.Decide(t, x.instance, "playback", "confirm", nil, "the draft holds")
@@ -89,7 +90,7 @@ func TestCaptureWording_SummaryCheckNamesTheDeepFindings(t *testing.T) {
 
 func TestCaptureWording_GuideReviewNamesSubstantiveFindings(t *testing.T) {
 	for _, mode := range []wordingMode{
-		{name: "autonomous", options: []proctest.Option{proctest.WithAutonomousDialogue()}, want: []string{"Name each `substantive` finding you act on or dismiss in what you report;"}, unwanted: []string{"to the user in your own words"}},
+		{name: "autonomous", options: []proctest.Option{proctest.WithAutonomousDialogue(), clientActor("guide-wording-autonomous")}, want: []string{"Name each `substantive` finding you act on or dismiss in what you report;"}, unwanted: []string{"to the user in your own words"}},
 		{name: "guided", guided: true, want: []string{"name to the user in your own words each `substantive` finding you dismiss"}, unwanted: []string{"in what you report"}},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
@@ -112,7 +113,7 @@ func TestCaptureWording_GuideReviewNamesSubstantiveFindings(t *testing.T) {
 
 func TestCaptureWording_LightVerdictNamesSetAsideFindings(t *testing.T) {
 	for _, mode := range []wordingMode{
-		{name: "autonomous", options: []proctest.Option{proctest.WithAutonomousDialogue()}, want: []string{"Set aside a finding only a person can settle.", "naming each `medium` finding you set aside in what you report."}, unwanted: []string{"to the user in your own words", "Ask the user"}},
+		{name: "autonomous", options: []proctest.Option{proctest.WithAutonomousDialogue(), clientActor("light-wording-autonomous")}, want: []string{"Set aside a finding only a person can settle.", "naming each `medium` finding you set aside in what you report."}, unwanted: []string{"to the user in your own words", "Ask the user"}},
 		{name: "guided", guided: true, want: []string{"Ask the user where only they can settle a finding.", "naming each `medium` finding you set aside to the user in your own words."}, unwanted: []string{"in what you report", "only a person can settle"}},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
@@ -142,7 +143,7 @@ func TestCaptureWording_PlaybackTellsTheUserOnlyWhenGuided(t *testing.T) {
 		"whatever confidence the block shows. Tell the user before they confirm.",
 	}
 	for _, mode := range []wordingMode{
-		{name: "autonomous", options: []proctest.Option{proctest.WithAutonomousDialogue()}, want: []string{"the entry is written with the local participant alone.", "whatever confidence the block shows."}, unwanted: append([]string{"Tell the user", "to the user"}, told...)},
+		{name: "autonomous", options: []proctest.Option{proctest.WithAutonomousDialogue(), clientActor("playback-wording-autonomous")}, want: []string{"the entry is written with the local participant alone.", "whatever confidence the block shows."}, unwanted: append([]string{"Tell the user", "to the user"}, told...)},
 		{name: "guided", guided: true, want: told},
 	} {
 		t.Run(mode.name, func(t *testing.T) {

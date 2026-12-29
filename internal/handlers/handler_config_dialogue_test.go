@@ -21,6 +21,7 @@ func TestConfigSetJudgesTheDialogueModeValue(t *testing.T) {
 	}{
 		{name: "local auto", target: "local", value: "auto"},
 		{name: "global guided", target: "global", value: "guided"},
+		{name: "local assisted", target: "local", value: "assisted"},
 		{name: "local unknown value", target: "local", value: "free", refused: true},
 		{name: "local former autonomous", target: "local", value: "autonomous", refused: true},
 		{name: "global wrong case", target: "global", value: "Auto", refused: true},
@@ -37,13 +38,13 @@ func TestConfigSetJudgesTheDialogueModeValue(t *testing.T) {
 
 			err := h.ConfigSet(context.Background(), &command.ConfigSetCmd{Target: tc.target, Key: "dialogue.mode", Value: tc.value})
 			if tc.refused {
-				if err == nil || !strings.Contains(err.Error(), "dialogue.mode") || !strings.Contains(err.Error(), "guided or auto") {
-					t.Errorf("a value other than guided or auto should be refused naming the key and the allowed values, got %v", err)
+				if err == nil || !strings.Contains(err.Error(), "dialogue.mode") || !strings.Contains(err.Error(), "guided, auto or assisted") {
+					t.Errorf("a value other than guided, auto or assisted should be refused naming the key and the allowed values, got %v", err)
 				}
 				return
 			}
 			if err != nil {
-				t.Errorf("guided and auto should be written: %v", err)
+				t.Errorf("guided, auto and assisted should be written: %v", err)
 			}
 		})
 	}

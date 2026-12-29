@@ -16,7 +16,7 @@ func TestCapture_NeverPassesItsWordsOffAsTheUsers(t *testing.T) {
 	proctest.RequireStep(t, serve, "assemble")
 	assemble := serve.Instructions
 	for _, want := range []string{
-		"Never write words they did not give.",
+		"Never write words they did not pick or give.",
 		"Words the user gives for it go to `intentWords`; never write ones they did not.",
 	} {
 		if !strings.Contains(assemble, want) {
@@ -49,7 +49,7 @@ func TestCapture_NeverPassesItsWordsOffAsTheUsers(t *testing.T) {
 // An autonomous capture has no user to ask, so its assemble serves no rule
 // to ask for the user's words.
 func TestCapture_AutonomousAssembleAsksNoUserWords(t *testing.T) {
-	_, session := newCaptureWorld(t, "capture-autonomous-no-ask", proctest.WithAutonomousDialogue())
+	_, session := newCaptureWorld(t, "capture-autonomous-no-ask", proctest.WithAutonomousDialogue(), clientActor("capture-autonomous-no-ask"))
 	serve := session.Start(t, "capture", nil)
 	proctest.RequireStep(t, serve, "assemble")
 	if assemble := serve.Instructions; strings.Contains(assemble, "reasonWords") || strings.Contains(assemble, "intentWords") {

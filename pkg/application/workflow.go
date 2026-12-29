@@ -32,6 +32,7 @@ const (
 	// sees, keyed by instance like the branch binding is keyed by session
 	// (d-cpt-yjc).
 	workflowInstanceProjectCode = "workflow_instance_project"
+	workflowInstanceClientCode  = "workflow_instance_client"
 	BranchBoundEventCode        = "branchBound"
 	BranchClearedEventCode      = "branchCleared"
 	DefaultShellCanonical       = "user-dialogue"
@@ -71,6 +72,9 @@ type WorkflowStartRequest struct {
 	// Project pins the project the new instance targets. Empty leaves it to
 	// the dispatching parent's project, else the home project.
 	Project ProjectID
+	// ClientName is the MCP client starting the move, the one an autonomous
+	// capture writes for (startingClient).
+	ClientName string
 }
 
 // WorkflowAdvanceRequest supplies one nonempty report or one exact retry/cancel reference.
@@ -182,6 +186,8 @@ type WorkflowParked struct {
 	Reason string
 	Since  time.Time
 	Resume string
+	// Approval marks a draft waiting at an assisted session's approval gate.
+	Approval bool
 }
 
 // ComposeInstructions joins host-recomposed unit text (e.g. the deduped lane
@@ -294,6 +300,10 @@ type WorkflowSession struct {
 	// startProject is the project the instance being started targets, which
 	// the sink records in the same append as the engine's start event.
 	startProject ProjectID
+	// instanceClients holds the client each instance was started through;
+	// startClient is the one the sink records with the start event.
+	instanceClients map[string]string
+	startClient     *string
 	// cutRepeats applies the no-repeat rule to the step serves (CutRepeats).
 	cutRepeats bool
 	// checks holds, per capture, the lines its last graph check keeps for
@@ -363,10 +373,11 @@ func (a *Application) OpenWorkflow(ctx context.Context, identity RequestIdentity
 	if err != nil {
 		return nil, nil, err
 	}
-	w.session = w.engine.NewSession(string(id), info.Participant, w.sink, engine.WithDialogue(model.DialogueMode(dialogue.Mode), dialogue.Source), engine.WithCourier(&workflowCourier{workflow: w}), engine.WithHooks(w.hooks), engine.WithStepDone(w.stepDone))
+	w.session = w.engine.NewSession(string(id), info.Participant, w.sink, engine.WithDialogue(model.DialogueMode(dialogue.Mode), dialogue.Source),
+		engine.WithQuestionTool(model.QuestionTool(request.ClientName)), engine.WithCourier(&workflowCourier{workflow: w}), engine.WithHooks(w.hooks), engine.WithStepDone(w.stepDone))
 	link.apply(w)
-	if !w.Autonomous() {
-		if w.parked, err = a.parkedBlock(ctx, identity, info.Project.ID, id); err != nil {
+	if !w.Autonomous() || w.assisted() {
+		if w.parked, err = a.parkedBlock(ctx, identity, info.Project.ID, id, w.assisted()); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -381,7 +392,9 @@ func (a *Application) OpenWorkflow(ctx context.Context, identity RequestIdentity
 	if spec.Class != model.ProcedureClassShell {
 		return nil, nil, fmt.Errorf("%q is a move, not a session shell", canonical)
 	}
+	w.startClient = &request.ClientName
 	serve, err := w.session.Start(spec, nil, "")
+	w.startClient = nil
 	if err != nil {
 		return nil, nil, err
 	}
@@ -472,12 +485,20 @@ func (a *Application) replayWorkflow(ctx context.Context, identity RequestIdenti
 	if err := w.restoreInstanceProjects(stored.Events); err != nil {
 		return nil, err
 	}
+	if err := w.restoreInstanceClients(stored.Events); err != nil {
+		return nil, err
+	}
 	events, err := decodeWorkflowEvents(stored.Events)
 	if err != nil {
 		return nil, err
 	}
 	resolve := func(canonical string) (*engine.Spec, error) { return w.loadProcedure(canonical) }
-	w.session, err = w.engine.ReplaySession(string(stored.Metadata.ID), stored.Metadata.Participant, events, resolve, w.sink, engine.WithCourier(&workflowCourier{workflow: w}), engine.WithHooks(w.hooks), engine.WithStepDone(w.stepDone))
+	var client string
+	if attachment := stored.Metadata.Attachment; attachment != nil {
+		client = attachment.ClientName
+	}
+	w.session, err = w.engine.ReplaySession(string(stored.Metadata.ID), stored.Metadata.Participant, events, resolve, w.sink,
+		engine.WithQuestionTool(model.QuestionTool(client)), engine.WithCourier(&workflowCourier{workflow: w}), engine.WithHooks(w.hooks), engine.WithStepDone(w.stepDone))
 	if err != nil {
 		return nil, fmt.Errorf("replaying session %s: %w", stored.Metadata.ID, err)
 	}
@@ -565,7 +586,7 @@ func newAttachment(subject, clientName, clientVersion string, now time.Time) *At
 func (a *Application) newWorkflow(ctx context.Context, identity RequestIdentity, project ProjectID, binding SessionBinding, branch string) (*WorkflowSession, error) {
 	w := &WorkflowSession{
 		app: a, project: project, identity: identity, ctx: ctx, binding: binding, branch: branch,
-		staged: map[string]string{}, stagedFrom: map[string]string{}, instanceProjects: map[string]ProjectID{},
+		staged: map[string]string{}, stagedFrom: map[string]string{}, instanceProjects: map[string]ProjectID{}, instanceClients: map[string]string{},
 	}
 	w.graphs = &workflowGraphs{workflow: w}
 	w.sink = &workflowSink{workflow: w}
@@ -645,10 +666,16 @@ func (w *WorkflowSession) OpenInstances() []WorkflowInstanceSummary {
 
 func (w *WorkflowSession) IsShell(instance string) bool { return instance != "" && instance == w.shell }
 
-// Autonomous reports whether the session opened in the autonomous dialogue
-// mode, where the agent takes the choices procedures hand over.
+// Autonomous reports whether the session is in an autonomous dialogue mode,
+// where the agent takes the choices procedures hand over: auto, and assisted
+// outside its approval gate.
 func (w *WorkflowSession) Autonomous() bool {
-	return w.session.DialogueMode == model.DialogueAuto
+	return w.session.DialogueMode.AgentAnswers()
+}
+
+// assisted reports whether the session runs in the assisted dialogue mode.
+func (w *WorkflowSession) assisted() bool {
+	return w.session.DialogueMode == model.DialogueAssisted
 }
 
 // Finished reports whether this dialogue is over: the shell has left running,
@@ -695,6 +722,9 @@ func (w *WorkflowSession) Start(ctx context.Context, identity RequestIdentity, r
 	if startsDelegate(spec) {
 		return nil, fmt.Errorf("%s runs as a delegate: answering the option whose dispatch names it forks it, so it is never started by hand", spec.Canonical)
 	}
+	if err := w.refuseNamelessCapture(spec, request.ClientName); err != nil {
+		return nil, err
+	}
 	// The target is settled before the instance exists, so a project the
 	// session may not work in refuses the start rather than leaving an
 	// instance behind that derives the wrong one.
@@ -721,9 +751,9 @@ func (w *WorkflowSession) Start(ctx context.Context, identity RequestIdentity, r
 			return nil, err
 		}
 	}
-	w.startProject = project
+	w.startProject, w.startClient = project, &request.ClientName
 	serve, err := w.session.Start(spec, request.Params, parent)
-	w.startProject = ""
+	w.startProject, w.startClient = "", nil
 	if err != nil {
 		return w.operationOutcome(err)
 	}
@@ -763,9 +793,10 @@ func (w *WorkflowSession) Advance(ctx context.Context, identity RequestIdentity,
 	}
 	live := w.liveChildren(request.Instance)
 	var (
-		serve  *engine.Serve
-		err    error
-		landed string
+		serve   *engine.Serve
+		err     error
+		landed  string
+		settled string
 	)
 	chooser, hasChooser := request.Report["chooser"].(string)
 	choice, hasChoice := request.Report["choice"].(string)
@@ -790,7 +821,7 @@ func (w *WorkflowSession) Advance(ctx context.Context, identity RequestIdentity,
 		// (20260811-233331-s-tac-bjn). Refuse by name instead.
 		for _, key := range slices.Sorted(maps.Keys(request.Report)) {
 			switch key {
-			case "chooser", "choice", "fields", "userWords", "reason":
+			case "chooser", "choice", "fields", "userWords", "reason", "batch":
 			default:
 				return nil, fmt.Errorf("field %q cannot ride a chooser answer at the top level and was not applied — state a chooser answer collects goes inside its fields object", key)
 			}
@@ -801,7 +832,14 @@ func (w *WorkflowSession) Advance(ctx context.Context, identity RequestIdentity,
 		if err := w.checkUserWordsQuoted(request.Instance, fields, words); err != nil {
 			return nil, err
 		}
+		batch, batchErr := w.readBatch(request.Instance, chooser, request.Report["batch"])
+		if batchErr != nil {
+			return nil, batchErr
+		}
 		serve, err = w.session.AnswerWith(request.Instance, chooser, choice, fields, engine.AnswerWords{User: words, Reason: reason})
+		if err == nil && len(batch) > 0 {
+			settled, err = w.answerBatch(chooser, words, batch)
+		}
 	} else {
 		landed, err = w.listLanded(ctx, identity, request.Instance, request.Report)
 		if err != nil {
@@ -839,6 +877,9 @@ func (w *WorkflowSession) Advance(ctx context.Context, identity RequestIdentity,
 	result, err := w.publicServe(serve)
 	if err != nil {
 		return nil, err
+	}
+	if settled != "" {
+		result.Instructions = strings.TrimSpace(result.Instructions + "\n\n" + settled)
 	}
 	if landed != "" {
 		result.Instructions = strings.TrimSpace(result.Instructions + "\n\n" + landed)
@@ -1529,8 +1570,10 @@ func (a *Application) ListWorkflowSessions(ctx context.Context, identity Request
 }
 
 // parkedBlock renders the moves an autonomous session parked in the project,
-// for the person whose session opens; empty when none waits.
-func (a *Application) parkedBlock(ctx context.Context, identity RequestIdentity, project ProjectID, opening SessionID) (string, error) {
+// for the person whose session opens; only the drafts waiting at an approval
+// gate for an assisted one, the moves the person there can settle. Empty when
+// none waits.
+func (a *Application) parkedBlock(ctx context.Context, identity RequestIdentity, project ProjectID, opening SessionID, approvals bool) (string, error) {
 	sessions, err := a.ListWorkflowSessions(ctx, identity, project)
 	if err != nil {
 		return "", err
@@ -1538,7 +1581,7 @@ func (a *Application) parkedBlock(ctx context.Context, identity RequestIdentity,
 	var b strings.Builder
 	for _, session := range sessions {
 		for _, open := range session.Open {
-			if open.Parked == nil || session.Session == opening {
+			if open.Parked == nil || session.Session == opening || approvals && !open.Parked.Approval {
 				continue
 			}
 			title := session.Label
@@ -1549,8 +1592,11 @@ func (a *Application) parkedBlock(ctx context.Context, identity RequestIdentity,
 				open.Parked.Since.Local().Format("2006-01-02 15:04"), open.Parked.Reason, open.Parked.Resume)
 		}
 	}
-	if b.Len() == 0 {
+	switch {
+	case b.Len() == 0:
 		return "", nil
+	case approvals:
+		return "Drafts in other sessions wait for the person's approval. Tell them about each; resuming its session plays it back, so they approve it, batch it with the others waiting there, or drop it:" + b.String(), nil
 	}
 	return "Parked moves wait for a person. Tell the user about each:" + b.String(), nil
 }
@@ -2000,15 +2046,16 @@ func (s *workflowSink) Append(event engine.Event) (uint64, error) {
 	// The started instance's target lands in the same append as its start, so
 	// no instance ever exists without the project it was started in.
 	var project ProjectID
+	var client *string
 	if event.Event == engine.EventStarted {
-		project = w.startProject
-		w.startProject = ""
+		project, client = w.startProject, w.startClient
+		w.startProject, w.startClient = "", nil
 	}
 	var events []StoredEvent
 	// A catch-up moves the event's sequence, so each try encodes it anew.
 	err := w.appendCaughtUp(&event, func() ([]StoredEvent, error) {
 		var err error
-		events, err = sinkEvents(event, project)
+		events, err = sinkEvents(event, project, client)
 		return events, err
 	})
 	if err != nil {
@@ -2017,23 +2064,33 @@ func (s *workflowSink) Append(event engine.Event) (uint64, error) {
 	if project != "" {
 		w.instanceProjects[event.Instance] = project
 	}
+	if client != nil {
+		w.instanceClients[event.Instance] = *client
+	}
 	return w.binding.Version - uint64(len(events)) + 1, nil
 }
 
-func sinkEvents(event engine.Event, project ProjectID) ([]StoredEvent, error) {
+func sinkEvents(event engine.Event, project ProjectID, client *string) ([]StoredEvent, error) {
 	payload, err := json.Marshal(event)
 	if err != nil {
 		return nil, err
 	}
 	events := []StoredEvent{{CodecVersion: SessionCodecVersion, Code: WorkflowEventCode, Payload: payload}}
-	if project == "" {
-		return events, nil
+	if project != "" {
+		record, err := instanceProjectRecord(event.Instance, project)
+		if err != nil {
+			return nil, err
+		}
+		events = append(events, record)
 	}
-	record, err := instanceProjectRecord(event.Instance, project)
-	if err != nil {
-		return nil, err
+	if client != nil {
+		record, err := instanceClientRecord(event.Instance, *client)
+		if err != nil {
+			return nil, err
+		}
+		events = append(events, record)
 	}
-	return append(events, record), nil
+	return events, nil
 }
 
 func isSessionConflict(err error) bool {
@@ -2135,6 +2192,10 @@ func (w *WorkflowSession) catchUp(pending *engine.Event) error {
 		return err
 	}
 	err = w.restoreInstanceProjects(newer)
+	if err != nil {
+		return err
+	}
+	err = w.restoreInstanceClients(newer)
 	if err != nil {
 		return err
 	}
@@ -2299,6 +2360,7 @@ func deriveWorkflowSummary(id SessionID, events []engine.Event) WorkflowSessionS
 					step, _ := event.Data["step"].(string)
 					reason, _ := event.Data["reason"].(string)
 					item.parked = workflowParked(id, step, reason, event.TS)
+					item.parked.Approval = engine.ParkedForApproval(event)
 				}
 			}
 		case engine.EventMutationOutcome:

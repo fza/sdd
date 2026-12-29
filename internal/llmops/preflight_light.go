@@ -229,6 +229,7 @@ func DeepReadingHeader(graph *model.Graph, e *model.Entry, role model.LightRole,
 	var b strings.Builder
 	writeDeepFirstLine(&b, e, graph.DerivedStatus(e))
 	writeReadingContext(&b, graph, e)
+	writeAgentMark(&b, graph, e)
 	if role != model.LightRoleBrief {
 		writeReadingRole(&b, role, code)
 	}
@@ -258,6 +259,45 @@ func writeDeepFirstLine(b *strings.Builder, e *model.Entry, status model.Status)
 		return
 	}
 	fmt.Fprintf(b, "ID: %s | Type: %s, kind: %s, layer: %s | Status: %s | Time: %s\n", e.ID, e.Type, e.Kind, e.Layer, deepStatus(status), e.Time.Format("2006-01-02 15:04:05"))
+}
+
+// writeAgentMark states who decided e when an agent did, and where the
+// unapproved agent reasoning it rests on starts.
+func writeAgentMark(b *strings.Builder, graph *model.Graph, e *model.Entry) {
+	if e.AgentDecided() {
+		fmt.Fprintf(b, "Decided by: an agent alone, run by %s\n", e.RunBy)
+	}
+	writeApproval(b, e)
+	if mark := graph.AgentMark(e.ID); mark.Hops > 0 {
+		roots := make([]string, 0, len(mark.Roots))
+		for _, root := range mark.Roots {
+			roots = append(roots, model.ShortID(root))
+		}
+		fmt.Fprintf(b, "Agent-reasoned via %s, %d step(s) back: no person approved the agent reasoning it rests on\n", strings.Join(roots, " and "), mark.Hops)
+	}
+}
+
+// writeApproval states who approved e (model.Entry.Approved) and who stated
+// its reason and a directive's intent.
+func writeApproval(b *strings.Builder, e *model.Entry) {
+	if !e.Approved() {
+		return
+	}
+	fmt.Fprintf(b, "Approved by: %s, drafted by an agent\n", e.ApprovedBy)
+	if e.Reason != "" {
+		stated := "given by " + e.ReasonBy
+		if e.ReasonBy == model.DraftedByAgent {
+			stated = "drafted by the agent"
+		}
+		fmt.Fprintf(b, "Reason, %s: %s\n", stated, e.Reason)
+	}
+	if e.IntentBy != "" {
+		by := e.IntentBy
+		if by == model.DraftedByAgent {
+			by = "the agent"
+		}
+		fmt.Fprintf(b, "Intent set by: %s\n", by)
+	}
 }
 
 func writeReadingContext(b *strings.Builder, graph *model.Graph, e *model.Entry) {

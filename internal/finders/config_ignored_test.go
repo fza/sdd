@@ -71,7 +71,7 @@ func TestUnknownConfigKeysReportsAnUnknownLocalDialogueMode(t *testing.T) {
 	if len(result.Ignored) != 1 {
 		t.Fatalf("an unknown local value should be reported once as ignored, got %+v", result.Ignored)
 	}
-	if got := result.Ignored[0]; got.File != localPath || got.Key != "dialogue.mode" || !strings.Contains(got.Reason, "guided or auto") {
+	if got := result.Ignored[0]; got.File != localPath || got.Key != "dialogue.mode" || !strings.Contains(got.Reason, "guided, auto or assisted") {
 		t.Errorf("the ignored setting should name its file, its key and the allowed values, got %+v", got)
 	}
 }

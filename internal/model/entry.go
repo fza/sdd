@@ -237,15 +237,28 @@ func IsValidIntent(s string) bool {
 type Warning = types.Warning
 
 type Entry struct {
-	ID           string
-	Type         EntryType
-	Layer        Layer
-	Kind         Kind // only meaningful for decisions; empty = directive (default)
-	Refs         []Ref
-	Supersedes   []string
-	Closes       []string
+	ID         string
+	Type       EntryType
+	Layer      Layer
+	Kind       Kind // only meaningful for decisions; empty = directive (default)
+	Refs       []Ref
+	Supersedes []string
+	Closes     []string
+	// Approves lists the agent-decided entries a person's approval, a settled
+	// directive, vouches for (see Graph.AgentMarks).
+	Approves     []string
 	Participants []string
-	Confidence   string
+	// DecidedBy, RunBy and Reason are the authorship mark sdd writes on an
+	// autonomous capture (see DecidedBy).
+	DecidedBy DecidedBy
+	RunBy     string
+	Reason    string
+	// ApprovedBy, ReasonBy and IntentBy mark an entry a person approved in an
+	// assisted dialogue (see Entry.Approved).
+	ApprovedBy string
+	ReasonBy   string
+	IntentBy   string
+	Confidence string
 	// Intent is the lifecycle posture of a directive (pending|guiding|settled).
 	// Stored frontmatter, meaningful only on kind: directive decisions; empty on
 	// every other entry and on legacy directives captured before the attribute
@@ -487,7 +500,13 @@ type frontmatter struct {
 	Refs         []Ref             `yaml:"refs,omitempty"`
 	Supersedes   idOnlyList        `yaml:"supersedes,omitempty"`
 	Closes       idOnlyList        `yaml:"closes,omitempty"`
+	Approves     idOnlyList        `yaml:"approves,omitempty"`
 	Participants []string          `yaml:"participants,omitempty"`
+	DecidedBy    string            `yaml:"decided-by,omitempty"`
+	RunBy        string            `yaml:"run-by,omitempty"`
+	ApprovedBy   string            `yaml:"approved-by,omitempty"`
+	ReasonBy     string            `yaml:"reason-by,omitempty"`
+	IntentBy     string            `yaml:"intent-by,omitempty"`
 	Confidence   string            `yaml:"confidence,omitempty"`
 	Intent       string            `yaml:"intent,omitempty"`
 	Canonical    string            `yaml:"canonical,omitempty"`
@@ -511,6 +530,7 @@ type frontmatter struct {
 	Grounding    string            `yaml:"grounding,omitempty"`
 	Verification string            `yaml:"verification,omitempty"`
 	Title        string            `yaml:"title,omitempty"`
+	Reason       string            `yaml:"reason,omitempty"`
 	Summary      string            `yaml:"summary,omitempty"`
 	Updated      entryStamp        `yaml:"updated,omitempty"`
 
@@ -688,7 +708,14 @@ func ParseEntry(filename, content string) (*Entry, error) {
 		Refs:         fm.Refs,
 		Supersedes:   []string(fm.Supersedes),
 		Closes:       []string(fm.Closes),
+		Approves:     []string(fm.Approves),
 		Participants: fm.Participants,
+		DecidedBy:    DecidedBy(fm.DecidedBy),
+		RunBy:        fm.RunBy,
+		ApprovedBy:   fm.ApprovedBy,
+		ReasonBy:     fm.ReasonBy,
+		IntentBy:     fm.IntentBy,
+		Reason:       fm.Reason,
 		Confidence:   fm.Confidence,
 		Intent:       Intent(fm.Intent),
 		Canonical:    fm.Canonical,
@@ -952,7 +979,14 @@ func FormatFrontmatter(e *Entry) string {
 		Refs:         e.Refs,
 		Supersedes:   idOnlyList(e.Supersedes),
 		Closes:       idOnlyList(e.Closes),
+		Approves:     idOnlyList(e.Approves),
 		Participants: e.Participants,
+		DecidedBy:    string(e.DecidedBy),
+		RunBy:        e.RunBy,
+		ApprovedBy:   e.ApprovedBy,
+		ReasonBy:     e.ReasonBy,
+		IntentBy:     e.IntentBy,
+		Reason:       e.Reason,
 		Confidence:   e.Confidence,
 		Intent:       string(e.Intent),
 		Canonical:    e.Canonical,

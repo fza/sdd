@@ -376,7 +376,7 @@ steps:
           - {choice: adjust, collect: ["body?"], to: draft}
           - {choice: abort, to: end(abandoned)}`
 
-func redraftSession(t *testing.T) (*engine.Session, *recordingSink, string) {
+func redraftSession(t *testing.T, opts ...engine.SessionOption) (*engine.Session, *recordingSink, string) {
 	t.Helper()
 	content := "---\ntype: decision\nlayer: prc\nkind: procedure\ncanonical: redraftproc\n" +
 		redraftMachine + "\n---\n\nredraft procedure\n\n## unit: draft\n\nDraft it.\n\n## unit: playback\n\nPlay the draft back.\n"
@@ -389,7 +389,7 @@ func redraftSession(t *testing.T) (*engine.Session, *recordingSink, string) {
 		t.Fatal(err)
 	}
 	sink := &recordingSink{}
-	sess := engine.New(engine.NewRegistry(), engine.StaticGraphs{Graph: model.NewGraph(nil)}).NewSession("s_redraft", "tester", sink)
+	sess := engine.New(engine.NewRegistry(), engine.StaticGraphs{Graph: model.NewGraph(nil)}).NewSession("s_redraft", "tester", sink, opts...)
 	sv, err := sess.Start(spec, map[string]any{"body": "first draft"}, "")
 	if err != nil {
 		t.Fatal(err)
@@ -479,5 +479,96 @@ func TestDraftServe_ARedraftNeedsADraftStepAndATarget(t *testing.T) {
 				t.Errorf("the spec should be refused naming the redraft, got %v", err)
 			}
 		})
+	}
+}
+
+// A redraft returning to an assisted session's approval gate holds the draft
+// there afresh, so the gate binds to the redrafted draft.
+func TestDraftServe_ARedraftReturnsToTheApprovalGateHeldAfresh(t *testing.T) {
+	sess, sink, instance := redraftSession(t, assisted())
+	if _, err := sess.Answer(instance, "playback", "confirm", nil, "yes"); err != nil {
+		t.Fatal(err)
+	}
+	holds := 0
+	for _, ev := range sink.events {
+		if engine.ParkedForApproval(ev) {
+			holds++
+		}
+	}
+	if holds != 2 {
+		t.Errorf("the draft should be held at the gate on its arrival and again on its return, got %d holds", holds)
+	}
+}
+
+// A session replayed while the redrafted draft is still being checked holds
+// it at the approval gate afresh on its return, as the live session does.
+func TestDraftServe_AReplayedRedraftReturnsToTheApprovalGateHeldAfresh(t *testing.T) {
+	const machine = `state:
+    body: {type: prose, desc: the draft}
+    note: {type: text, optional: true, desc: a note}
+steps:
+    - id: draft
+      collect: [body, "note?"]
+      guard: checksPass
+      transitions:
+          - otherwise: playback
+    - id: playback
+      chooser: user
+      serveDelta: [body]
+      redraft: draft
+      options:
+          - {choice: confirm, call: confirmPlayback, to: end(completed)}`
+	content := "---\ntype: decision\nlayer: prc\nkind: procedure\ncanonical: redraftproc\n" +
+		machine + "\n---\n\nredraft procedure\n\n## unit: draft\n\nDraft it.\n\n## unit: playback\n\nPlay the draft back.\n"
+	entry, err := model.ParseEntry("20260826-140000-d-prc-rdr.md", content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := engine.ParseSpec(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pass := true
+	registry := engine.NewRegistry()
+	if err := registry.RegisterPredicate(engine.Predicate{
+		Doc: engine.FuncDoc{Name: "checksPass"},
+		Fn:  func(*engine.Context) (bool, error) { return pass, nil },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	eng := engine.New(registry, engine.StaticGraphs{Graph: model.NewGraph(nil)})
+	sink := &recordingSink{}
+	sv, err := eng.NewSession("s_redraft_replay", "tester", sink, assisted()).Start(spec, map[string]any{"body": "first draft"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	instance := sv.Instance
+	replay := func() *engine.Session {
+		t.Helper()
+		sess, err := eng.ReplaySession("s_redraft_replay", "tester", sink.events, func(string) (*engine.Spec, error) { return spec, nil }, sink, assisted())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sess
+	}
+	if err := replay().Update(instance, map[string]any{"body": "second draft"}); err != nil {
+		t.Fatal(err)
+	}
+	pass = false
+	if sv, err = replay().Answer(instance, "playback", "confirm", nil, "yes"); err != nil || sv.Step != "draft" {
+		t.Fatalf("the redraft should wait at its checks, got %v at %v", err, sv)
+	}
+	pass = true
+	if sv, err = replay().Report(instance, map[string]any{"note": "checked"}); err != nil || sv.Step != "playback" {
+		t.Fatalf("the checked draft should return to the gate, got %v at %v", err, sv)
+	}
+	holds := 0
+	for _, ev := range sink.events {
+		if engine.ParkedForApproval(ev) {
+			holds++
+		}
+	}
+	if holds != 2 {
+		t.Errorf("the replayed session should hold the returning draft at the gate afresh, got %d holds", holds)
 	}
 }

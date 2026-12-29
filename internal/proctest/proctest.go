@@ -266,6 +266,12 @@ func WithAutonomousDialogue() Option {
 	return func(c *config) { c.dialogue = sdd.Dialogue{Mode: "auto", Source: "config.local.yaml"} }
 }
 
+// WithAssistedDialogue opens every session of the world in the assisted
+// dialogue mode.
+func WithAssistedDialogue() Option {
+	return func(c *config) { c.dialogue = sdd.Dialogue{Mode: "assisted", Source: "config.local.yaml"} }
+}
+
 // WithGroundingEnforced turns grounding enforcement on for the world's project.
 func WithGroundingEnforced() Option {
 	return func(c *config) { c.grounding.Enforce = true }
@@ -476,6 +482,12 @@ func (w *World) SetDialogue(mode string) {
 	w.options.Access.(*accessResolver).dialogue = sdd.Dialogue{Mode: mode, Source: "config.local.yaml"}
 }
 
+// SetParticipant changes the participant the person's config resolves to,
+// which a session follows from its next call; "" unsets it.
+func (w *World) SetParticipant(name string) {
+	w.options.Access.(*accessResolver).participant = name
+}
+
 type accessResolver struct {
 	runtime     *sdd.ProjectRuntime
 	participant string
@@ -621,6 +633,9 @@ type Session struct {
 	World *World
 	WF    *sdd.WorkflowSession
 	ID    sdd.SessionID
+	// Client is the MCP client this wrapper attached as, which its starts
+	// name.
+	Client string
 }
 
 // Open opens a fresh workflow session; connID names the client for the
@@ -631,7 +646,7 @@ func (w *World) Open(t *testing.T, connID string) *Session {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Session{World: w, WF: workflow, ID: serve.Session}
+	return &Session{World: w, WF: workflow, ID: serve.Session, Client: connID}
 }
 
 // Refresh replays the session from its log into a fresh WorkflowSession, as
@@ -655,7 +670,7 @@ func (w *World) Resume(t *testing.T, sessionID sdd.SessionID, connID string) (*S
 	if err != nil {
 		t.Fatal(err)
 	}
-	session := &Session{World: w, WF: workflow, ID: sessionID}
+	session := &Session{World: w, WF: workflow, ID: sessionID, Client: connID}
 	for i := range result.Open {
 		if _, err := session.deliver(t, &result.Open[i], nil); err != nil {
 			t.Fatal(err)
@@ -677,7 +692,7 @@ func (s *Session) Start(t *testing.T, canonical string, params map[string]any) *
 // StartErr is Start for tests asserting the failure.
 func (s *Session) StartErr(t *testing.T, canonical string, params map[string]any) (*sdd.WorkflowServe, error) {
 	t.Helper()
-	serve, err := s.WF.Start(t.Context(), s.World.Identity, sdd.WorkflowStartRequest{Canonical: canonical, Params: params})
+	serve, err := s.WF.Start(t.Context(), s.World.Identity, sdd.WorkflowStartRequest{Canonical: canonical, Params: params, ClientName: s.Client})
 	return s.deliver(t, serve, err)
 }
 
@@ -728,7 +743,7 @@ func (s *Session) StageItem(t *testing.T, item sdd.StageItem) (sdd.StagedFile, e
 // recorded on the parent's answered junction applies to the new instance.
 func (s *Session) StartChild(t *testing.T, canonical string, params map[string]any, parent string) *sdd.WorkflowServe {
 	t.Helper()
-	serve, err := s.WF.Start(t.Context(), s.World.Identity, sdd.WorkflowStartRequest{Canonical: canonical, Params: params, Parent: parent})
+	serve, err := s.WF.Start(t.Context(), s.World.Identity, sdd.WorkflowStartRequest{Canonical: canonical, Params: params, Parent: parent, ClientName: s.Client})
 	serve, err = s.deliver(t, serve, err)
 	if err != nil {
 		t.Fatal(err)
@@ -740,7 +755,7 @@ func (s *Session) StartChild(t *testing.T, canonical string, params map[string]a
 // error a refused start or launch gives.
 func (s *Session) StartChildErr(t *testing.T, canonical string, params map[string]any, parent string) (*sdd.WorkflowServe, error) {
 	t.Helper()
-	return s.WF.Start(t.Context(), s.World.Identity, sdd.WorkflowStartRequest{Canonical: canonical, Params: params, Parent: parent})
+	return s.WF.Start(t.Context(), s.World.Identity, sdd.WorkflowStartRequest{Canonical: canonical, Params: params, Parent: parent, ClientName: s.Client})
 }
 
 // Report sends state fields to the instance's current step.

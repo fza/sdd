@@ -130,6 +130,12 @@ func (g *Graph) StructuredEntry(e *Entry, repo RepoID, summaryOnly bool) types.G
 	}
 	out.Title, out.ActorKind, out.Preflight = e.Title, string(e.ActorKind), e.Preflight
 	out.Grounding, out.Verification = e.Grounding, e.Verification
+	out.Approves = append([]string(nil), e.Approves...)
+	out.DecidedBy, out.RunBy, out.Reason = string(e.DecidedBy), e.RunBy, e.Reason
+	out.ApprovedBy, out.ReasonBy, out.IntentBy = e.ApprovedBy, e.ReasonBy, e.IntentBy
+	if mark := g.AgentMark(e.ID); mark.Marked {
+		out.AgentMark = &types.AgentMark{Roots: append([]string(nil), mark.Roots...), Hops: mark.Hops}
+	}
 	out.Hash = EntryHash(e)
 	if out.DisplayID == e.ID {
 		out.Brief = EntryBrief(e)
