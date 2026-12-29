@@ -76,7 +76,7 @@ func serveCmd(launchCachePrune func(dir, logPath string) error, updates updateSo
 				},
 			},
 		),
-		Action: withPendingGraphClone(withWriteGate(func(ctx context.Context, cmd *cli.Command) error {
+		Action: withServedChildren(withPendingGraphClone(withWriteGate(func(ctx context.Context, cmd *cli.Command) error {
 			ctx = handlers.WithoutSyncReport(ctx)
 			watched, err := servedConfigFiles()
 			if err != nil {
@@ -146,7 +146,7 @@ func serveCmd(launchCachePrune func(dir, logPath string) error, updates updateSo
 					return call, notices, err
 				},
 			})
-		})),
+		}))),
 	}
 }
 
