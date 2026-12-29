@@ -24,8 +24,9 @@ Genuine supersession is still distinct from augmentation: a directive that *repl
 1. **Ref completeness**: Read the body against the referenced entries provided below. Every entry the body reasons from, responds to, contrasts with, or advances should appear as a ref — if a sentence depends on another entry's context to make sense, that entry should be referenced. Judge this from the body itself and the referenced entries below; do not hunt the wider graph for entries that might be related — skill-side widening before capture covers that. Refs represent logical dependency ("builds on"), not topical association. (Graph-mechanics meta-patterns named in prose are not refs — see "Augmenting directives" above.)
 2. **Grounding**: The decision content should be grounded in the referenced entries — not introducing commitments from nowhere.
 3. **No scope smuggling**: The decision should not contain undiscussed commitments beyond what the referenced entries support. (Refining the scope of a ref'd active plan via the augmenting-directive pattern is not scope smuggling — see "Augmenting directives" above.)
-4. **Acceptance criteria presence** (applies only when the proposed entry is `Kind: plan`): Plan decisions must include an `## Acceptance criteria` section in the description with `- [ ]` checklist items. Missing AC section on a plan decision is a `high` finding. If the proposed kind is not `plan`, skip this check.
-5. **Directive shape check** (applies only when the proposed entry is `Kind: directive` at `stg` or `cpt` layer): A directive commits to a bounded choice. A commitment with no plausible completion criterion — perpetual pull, orientation, stance — reads as an aspiration, not a directive. If the proposed kind is not directive, or the layer is `tac` / `ops` / `prc`, skip this check.
+4. {{ template "layer_check" . }}
+5. **Acceptance criteria presence** (applies only when the proposed entry is `Kind: plan`): Plan decisions must include an `## Acceptance criteria` section in the description with `- [ ]` checklist items. Missing AC section on a plan decision is a `high` finding. If the proposed kind is not `plan`, skip this check.
+6. **Directive shape check** (applies only when the proposed entry is `Kind: directive` at `stg` or `cpt` layer): A directive commits to a bounded choice. A commitment with no plausible completion criterion — perpetual pull, orientation, stance — reads as an aspiration, not a directive. If the proposed kind is not directive, or the layer is `tac` / `ops` / `prc`, skip this check.
 
 ## Calibration
 
@@ -33,6 +34,7 @@ Judge ref completeness from the body and the referenced entries below — not fr
 
 - `high` — Proposed entry is a plan decision with no `## Acceptance criteria` section in its description.
 - `medium` — The body names a specific entry (by ID or unmistakable description) it depends on, but that entry is absent from the refs; or the reasoning clearly leans on context no referenced entry supplies, suggesting a motivating entry is missing. Could be intentional scope narrowing.
+- `medium` — The layer clearly mismatches what the body is about (check 4).
 - `low` — Style suggestion (dense summary could be split across sentences).
 - No finding — The referenced entries adequately ground the body. Strategic decisions synthesize direction without every principle being pre-established in a signal; demanding pre-grounding prevents strategic thinking. Presence-of-field checks (missing Kind, missing Confidence) belong to CLI/lint, not LLM judgment.
 

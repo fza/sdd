@@ -190,6 +190,10 @@ type preflightContext struct {
 	RefKindVocabulary string
 }
 
+// LayerGuide is the layer meanings the capture serves, so the layer check
+// judges by the same definitions.
+func (p *preflightContext) LayerGuide() string { return model.LayerGuide() }
+
 // selectCheckType determines the pre-flight check type from entry properties and graph context.
 // Dispatch is kind-aware: the same structural shape (signal with closes) routes to different
 // templates based on the entry's kind and the closed target's kind.
