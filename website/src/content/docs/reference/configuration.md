@@ -34,6 +34,7 @@ A later row overrides an earlier one: local wins over project, project wins over
 | `repos` | User-global | sdd ignores it in the project files. |
 | `contribution` | Local | sdd refuses it in `.sdd/config.yaml` and ignores it in the user-global file. |
 | `hooks` | Any file | The lists of all files run together; those that came with the repository only once [allowed](#allowing-a-projects-hooks). See [hooks](#hooks). |
+| `llm.debug` | User-global or local | sdd ignores it in the shared `.sdd/config.yaml`. |
 
 :::caution[Keep API keys out of the project file]
 `.sdd/config.yaml` is committed and shared. sdd reads `api_keys` from any file and does not stop you, so put keys in the user-global or the local file. `sdd config set` writes only to those two.
@@ -210,6 +211,7 @@ For a fork whose features go upstream as pull requests: keeps each feature's ent
 | `llm.claude_cli.credentials` | `login` | What `claude-cli` authenticates with. `login` uses your Claude Code login: `claude -p` gets no `ANTHROPIC_*` or `CLAUDE_*` variable but the login's own and a few TLS and path ones, and no user, project or local settings file. `env` passes the environment and your settings, so `claude -p` can run on an Anthropic API key or another provider such as Bedrock or Vertex. See [Claude Code CLI](#claude-code-cli). |
 | `llm.concurrency` | `4` | Not applied in this version. `sdd summarize --all` takes its worker count from `--concurrency`, which defaults to 4. |
 | `llm.context_tokens` | None | The model's context window in tokens, which sizes the calls of the [prose verifier](#verify) only. Unset, a call holds about 100,000 characters, which fits every supported model. Set, a call fills half the window, counting 3 characters a token. |
+| `llm.debug` | `false` | `true` writes one transcript per call into `.sdd/tmp/llm-debug/`: the purpose, provider, model, duration and tokens, both prompt parts, the response schema and the raw response. Transcripts hold graph content, so sdd ignores the key in the project file, with a warning. `sdd serve` reads it at start. |
 
 sdd retries a call that failed with a temporary error, such as a rate limit or a dropped connection, and waits as long as the provider asks when it names a time. `claude-cli` ignores the rate limit and retry keys, since the `claude` command retries on its own.
 

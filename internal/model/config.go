@@ -475,8 +475,17 @@ type LLMConfig struct {
 	// exponential backoff with jitter). Ignored by the claude-cli provider,
 	// whose own CLI handles retries.
 	Retry RetryConfig `yaml:"retry,omitempty"`
+	// Debug writes a transcript of every call under .sdd/tmp/llm-debug/.
+	// Transcripts hold graph content, so only a person's own config may turn it
+	// on.
+	Debug *bool `yaml:"debug,omitempty"`
 	// ClaudeCLI tunes the claude-cli provider alone.
 	ClaudeCLI ClaudeCLIConfig `yaml:"claude_cli,omitempty"`
+}
+
+// DebugOn reports whether calls write transcripts.
+func (c LLMConfig) DebugOn() bool {
+	return c.Debug != nil && *c.Debug
 }
 
 // ClaudeCLIConfig holds the settings only the claude-cli provider reads.
@@ -868,6 +877,9 @@ func mergeLLMConfig(base, overlay LLMConfig) LLMConfig {
 	out.Retry = mergeRetryConfig(base.Retry, overlay.Retry)
 	if overlay.ClaudeCLI.Credentials != "" {
 		out.ClaudeCLI.Credentials = overlay.ClaudeCLI.Credentials
+	}
+	if overlay.Debug != nil {
+		out.Debug = overlay.Debug
 	}
 	if len(overlay.APIKeys) > 0 {
 		if out.APIKeys == nil {

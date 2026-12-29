@@ -42,6 +42,7 @@ var configDefaults = map[string]string{
 	"llm.max_tokens":         strconv.Itoa(DefaultLLMMaxTokens),
 	"llm.concurrency":        strconv.Itoa(DefaultLLMConcurrency),
 	"llm.extract_timeout":    DefaultLLMExtractTimeout.String(),
+	"llm.debug":              "false",
 	"dialogue.mode":          string(DialogueGuided),
 	"verify.mode":            string(DefaultVerifyMode),
 	"verify.skip":            string(VerifierSkipFailure),
