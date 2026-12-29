@@ -82,3 +82,28 @@ func TestOperationsMarkTheDraftAsNew(t *testing.T) {
 		})
 	}
 }
+
+// The scan after writing marks the written entry as new, so the provider
+// guard reads it for credentials.
+func TestScanJudgeMarksTheWrittenEntryAsNew(t *testing.T) {
+	content, err := fs.ReadFile(test.SecretFixtures(), "positive/github-pat.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	guarded := secrets.GuardRunner(llm.RunnerFunc(func(context.Context, llm.Request) (llm.Result, error) {
+		calls++
+		return llm.Result{Text: `{"flagged": []}`}, nil
+	}))
+	scan, err := llmops.NewScanJudge(guarded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = scan.Scan(t.Context(), "Setup:\n"+strings.TrimSpace(string(content)), []relevance.Candidate{{ID: "a", Text: "A stored entry.", Line: "A stored entry."}})
+	if !errors.Is(err, secrets.ErrCredential) || !strings.Contains(err.Error(), "written entry") {
+		t.Errorf("the written entry should be refused naming it: %v", err)
+	}
+	if calls != 0 {
+		t.Error("a refused entry must not reach the provider")
+	}
+}
