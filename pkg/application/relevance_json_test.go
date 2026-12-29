@@ -17,17 +17,17 @@ import (
 // exported and imported into an empty store yields the same segment, and bytes
 // this sdd cannot name keep their number.
 func TestRelevanceJSON_RoundTripsByteForByte(t *testing.T) {
-	pair := model.NewRelevancePair("20261101-120000-s-tac-aaa", "20261108-120000-d-cpt-f01")
+	pair := model.NewRelevancePair("20261101-120000-s-tac-aaa", "20261109-004506-d-cpt-udz")
 	other := model.NewRelevancePair("20261101-120000-s-tac-aaa", "20261102-120000-d-tac-bbb")
 	batches := []model.RelevanceBatch{
-		{Readers: []model.ReaderRecord{{Pair: pair, Verdict: model.ReaderVerdict{Code: model.ReaderDismissed, Reason: 3, Audit: true, OpenedHidden: true}}}},
+		{Readers: []model.ReaderRecord{{Pair: pair, Verdict: model.ReaderVerdict{Code: model.ReaderDismissed, Reason: 3, Audit: true, Floor: true, OpenedHidden: true}}}},
 		{Readers: []model.ReaderRecord{{Pair: other, Verdict: model.ReaderVerdict{Code: model.ReaderReferenced, Reason: 9, Relations: model.RelationOutdates | 1<<6, Source: model.SourceReplay}}}},
 		{Readers: []model.ReaderRecord{{Pair: model.NewRelevancePair("20261101-120000-s-tac-aaa", "20261103-120000-d-tac-ccc"), Verdict: model.ReaderVerdict{Code: model.ReaderImplicit, Flipped: true}}}},
 		{Scores: []model.ScoreRecord{
-			{Pair: pair, Score: model.FilterScore{Judge: "generate:gpt-5-mini", Direction: model.DirectionBoth, Score: 17}},
-			{Pair: other, Score: model.FilterScore{Judge: "generate:haiku", Direction: model.DirectionBToA, Score: 230}},
+			{Pair: pair, Score: model.FilterScore{Judge: "systemone:jev-1.14.0", Direction: model.DirectionBoth, Score: 17}},
+			{Pair: other, Score: model.FilterScore{Judge: "cohere-rerank:rerank-v3.5", Direction: model.DirectionBToA, Score: 230}},
 		}},
-		{Steps: []model.DriftStep{{Judge: "generate:gpt-5-mini", At: time.Date(2026, 11, 9, 12, 0, 0, 500, time.UTC), SetAside: 40}}},
+		{Steps: []model.DriftStep{{Judge: "systemone:jev-1.14.0", At: time.Date(2026, 11, 9, 12, 0, 0, 500, time.UTC), SetAside: 40}}},
 	}
 	source, err := localadapter.NewFilesystemRelevanceStore(filepath.Join(t.TempDir(), "source"))
 	if err != nil {
@@ -45,7 +45,7 @@ func TestRelevanceJSON_RoundTripsByteForByte(t *testing.T) {
 	if err := sdd.ExportRelevanceJSON(t.Context(), source, &exported); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"reason":"reason-9"`, `"bits-64"`, `"audit":true`, `"opened_hidden":true`, `"code":"implicit"`, `"flipped":true`, `"source":"replay"`, `"direction":"b-to-a"`, `"type":"step"`} {
+	for _, want := range []string{`"reason":"reason-9"`, `"bits-64"`, `"audit":true`, `"floor":true`, `"opened_hidden":true`, `"code":"implicit"`, `"flipped":true`, `"source":"replay"`, `"direction":"b-to-a"`, `"type":"step"`} {
 		if !strings.Contains(exported.String(), want) {
 			t.Fatalf("export should carry %s:\n%s", want, exported.String())
 		}

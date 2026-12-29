@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/networkteam/sdd/internal/model"
 	"github.com/networkteam/sdd/internal/proctest"
@@ -40,7 +41,7 @@ func TestCaptureDismissals_UnansweredBriefIsDismissedImplicitly(t *testing.T) {
 	instance := serve.Instance
 	gathered := session.Gather(t, instance)
 	if !slices.Contains(gathered.SummaryIDs, captureRef2ID) {
-		t.Fatalf("the small fixture graph should print every live brief to judge:\n%s", gathered.Text)
+		t.Fatalf("the check should list the fixture entry as a line:\n%s", gathered.Text)
 	}
 	serve = session.Report(t, instance, captureDraft())
 	proctest.RequireStep(t, serve, "playback")
@@ -55,10 +56,33 @@ func TestCaptureDismissals_UnansweredBriefIsDismissedImplicitly(t *testing.T) {
 	}
 }
 
-// Behind a calibrated prefilter the set-aside entries are listed only by ID
-// and get no record; the blind audit sample, shown and left unanswered, is
-// an implicit dismissal carrying the audit bit.
-func TestCaptureDismissals_SetAsidesStayUnlabelledAndSamplesAreImplicit(t *testing.T) {
+// provenThreshold holds 189 replayed checks by judge, each keeping its
+// needed entry at score 200: a full proof of a threshold calibrated on
+// positives at that score, which moves none of its thresholds.
+func provenThreshold(t *testing.T, judge string) *local.MemoryProofStore {
+	t.Helper()
+	var records model.ProofRecords
+	for i := range 189 {
+		records.Replays = append(records.Replays, model.ReplayCheck{
+			Subject: fmt.Sprintf("20250701-%06d-d-tac-rpl", i), Judge: judge, At: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), GraphSize: 100000,
+			Candidates: []model.ReplayCandidate{{ID: fmt.Sprintf("20250102-%06d-s-tac-ned", i), Score: 200, Needed: true}},
+		})
+	}
+	segment, err := relevance.EncodeProofs(records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := local.NewMemoryProofStore()
+	if err := store.Append(t.Context(), segment); err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+// Behind a calibrated prefilter whose threshold holds a proof the set-aside
+// entries are listed only by ID and get no record, and none returns blind
+// among the lines to judge.
+func TestCaptureDismissals_SetAsidesStayUnlabelledAndNoneReturnsBlind(t *testing.T) {
 	const judge = "test:counting"
 	var seed model.RelevanceBatch
 	for i := range 189 {
@@ -72,14 +96,13 @@ func TestCaptureDismissals_SetAsidesStayUnlabelledAndSamplesAreImplicit(t *testi
 	}
 	world, session := newCaptureWorld(t, "dismissals-audit",
 		proctest.WithGrounding(sdd.GroundingPolicy{Enforce: true, Prefilter: true, PrefilterFrom: 1}),
-		proctest.WithRelevance(store), proctest.WithPrefilter(sdd.Prefilter{Scorer: &countingScorer{score: 0}, Judge: judge}))
+		proctest.WithRelevance(store), proctest.WithProofs(provenThreshold(t, judge)), proctest.WithPrefilter(sdd.Prefilter{Scorer: &countingScorer{score: 0}, Judge: judge}))
 	serve := session.Start(t, "capture", nil)
 	instance := serve.Instance
-	session.Report(t, instance, map[string]any{"body": "A tactical gap: the fixture observes something.", "entryKind": "gap"})
+	session.Report(t, instance, map[string]any{"body": "# Tactical gap fixture observes n6867\n\nA tactical gap: the fixture observes something.", "entryKind": "gap"})
 	gathered := session.Gather(t, instance)
-	samples := slices.DeleteFunc(slices.Clone(gathered.SummaryIDs), func(id string) bool { return id == captureRefID })
-	if len(samples) == 0 || slices.Contains(gathered.SummaryIDs, captureRef2ID) {
-		t.Fatalf("every candidate scored low, so the lines to judge should be audit samples and the fixture signal set aside:\n%s", gathered.Text)
+	if shown := slices.DeleteFunc(slices.Clone(gathered.SummaryIDs), func(id string) bool { return id == captureRefID }); len(shown) > 0 {
+		t.Fatalf("every candidate scored low, so none should return among the lines to judge, got %v:\n%s", shown, gathered.Text)
 	}
 	asides := []string{captureRef2ID}
 	serve = session.Report(t, instance, captureDraft())
@@ -87,11 +110,6 @@ func TestCaptureDismissals_SetAsidesStayUnlabelledAndSamplesAreImplicit(t *testi
 	entry := confirmCapture(t, world, session, instance)
 
 	ledger := foldLedger(t, store)
-	for _, id := range samples {
-		if verdict, ok := ledger.Reader(model.NewRelevancePair(entry.ID, id)); !ok || verdict.Code != model.ReaderImplicit || !verdict.Audit {
-			t.Errorf("the unanswered sample %s should be an implicit dismissal with the audit bit, got %+v, %v", id, verdict, ok)
-		}
-	}
 	for _, id := range asides {
 		if verdict, ok := ledger.Reader(model.NewRelevancePair(entry.ID, id)); ok {
 			t.Errorf("the set-aside %s was never shown and should get no record, got %+v", id, verdict)
@@ -123,16 +141,16 @@ func TestCaptureDismissals_PublishFlipsAPairTheEntryJoins(t *testing.T) {
 	}
 }
 
-// The deep verifier's reading marks a brief the drafter was shown and left
-// unanswered as implicitly dismissed, and leaves an answered one unmarked.
+// The deep verifier's reading marks an entry the drafter was shown and left
+// unanswered as implicitly dismissed.
 func TestCaptureDismissals_DeepReadingMarksImplicitDismissals(t *testing.T) {
 	world, session := newDeepWorld(t, "dismissals-deep", sdd.VerifierPolicy{})
 	x := startDeep(t, world, session, captureDraft())
 	reading := verifierReading(t, x)
-	if !strings.Contains(reading, "ID: "+captureRef2ID+" | kind: gap | Status: open\nSummary: A signal no fixture session has read in full.\nRole in the reading: implicitly dismissed\n") {
-		t.Fatalf("the brief left unanswered should carry the implicit dismissal role:\n%s", reading)
+	if line := readingLine(reading, captureRef2ID); !strings.Contains(line, "A signal no fixture session has read in full.") || !strings.Contains(line, "drafter: shown, left unanswered") {
+		t.Fatalf("the entry left unanswered should be a line naming what the drafter did, got %q:\n%s", line, reading)
 	}
-	if !strings.Contains(reading, "implicitly dismissed (shown, left unanswered") {
+	if !strings.Contains(reading, "was shown it and left it unanswered") {
 		t.Fatalf("the verifier's instructions should describe the implicit role:\n%s", reading)
 	}
 }
@@ -152,40 +170,42 @@ func TestCaptureDismissals_LightReadingMarksImplicitDismissals(t *testing.T) {
 	}
 }
 
-// The assemble instructions name the four states every shown entry ends in.
-func TestCaptureDismissals_AssembleNamesTheFourStates(t *testing.T) {
+// The assemble instructions ask a verdict or a ref only of a line marked
+// likely bearing; any other line owes neither.
+func TestCaptureDismissals_AssembleOwesAVerdictOnlyForMarkedLines(t *testing.T) {
 	_, session := newGroundingWorld(t, "dismissals-served")
 	serve := session.Start(t, "capture", nil)
 	proctest.RequireStep(t, serve, "assemble")
-	if !strings.Contains(serve.Instructions, "every entry shown ends referenced, opened, dismissed in `verdicts`") || !strings.Contains(serve.Instructions, "or else implicitly at publish") {
-		t.Fatalf("the assemble step should state the four states a shown entry ends in:\n%s", serve.Instructions)
+	instructions := serve.Instructions
+	if !strings.Contains(instructions, "a line marked `!` needs a verdict in `verdicts`") || !strings.Contains(instructions, "Any other line owes neither") {
+		t.Fatalf("the assemble step should owe a verdict only for a marked line:\n%s", serve.Instructions)
+	}
+	if strings.Contains(instructions, "every entry shown ends") {
+		t.Fatalf("the assemble step should not ask a state of every entry shown:\n%s", serve.Instructions)
 	}
 }
 
-// The deep reading's one-line lane marks an entry the drafter was shown and
-// left unanswered, keeping one line per entry.
+// The deep reading names on each line an entry the drafter was shown and
+// left unanswered, the audit samples of the set-aside entries among them.
 func TestCaptureDismissals_DeepLaneMarksImplicitDismissals(t *testing.T) {
 	scorer := &test.ScriptedScorer{Scores: map[string]float64{laneRelevant: 0.9}}
 	world, session := newDeepWorld(t, "dismissals-deep-lane", sdd.VerifierPolicy{}, proctest.WithEntries(laneEntries()...),
 		proctest.WithRelevance(laneLedger(t, true)), proctest.WithPrefilter(sdd.Prefilter{Scorer: scorer, Judge: laneJudge}))
 	x := startDeep(t, world, session, captureDraft())
 	reading := verifierReading(t, x)
-	_, lane, ok := strings.Cut(reading, "## Listed below the prefilter's threshold (")
-	if !ok {
-		t.Fatalf("the calibrated reading should serve the one-line lane:\n%s", reading)
-	}
 	var marked int
-	for line := range strings.Lines(lane) {
-		id, title, isEntry := strings.Cut(strings.TrimSuffix(line, "\n"), "  ")
-		if !isEntry || !strings.HasPrefix(id, "20260603-") {
+	for i := range 40 {
+		id := fmt.Sprintf("20260603-1200%02d-d-tac-l%02d", i, i)
+		line := readingLine(reading, id)
+		if line == "" {
 			continue
 		}
-		if !strings.HasPrefix(title, "Low directive ") || !strings.HasSuffix(title, ".  (implicitly dismissed)") {
-			t.Fatalf("a lane entry shown and left unanswered should carry the implicit mark on its line, got %q", line)
+		if !strings.Contains(line, "Low directive ") || !strings.HasSuffix(line, "drafter: shown, left unanswered") {
+			t.Fatalf("a lane entry shown and left unanswered should say so on its line, got %q:\n%s", line, reading)
 		}
 		marked++
 	}
 	if marked == 0 {
-		t.Fatalf("the lane should hold entries shown and left unanswered:\n%s", lane)
+		t.Fatalf("the lines should hold entries shown and left unanswered:\n%s", reading)
 	}
 }

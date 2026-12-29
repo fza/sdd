@@ -13,7 +13,7 @@ import (
 func TestReading_ShownHoldsBriefsAndFullReadsButNotSetAsides(t *testing.T) {
 	reading := &model.Reading{}
 	reading.Fold(model.ReadPayload{
-		Reads: []model.GroundingRead{{Mode: model.GroundingBriefs, IDs: []string{"brief", "full", "aside"}}},
+		Reads: []model.GroundingRead{{Mode: model.GroundingSemantic, IDs: []string{"brief", "full", "aside"}}},
 		Full:  []string{"full"},
 		Shown: []string{"brief"},
 	})

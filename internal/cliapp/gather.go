@@ -18,16 +18,17 @@ import (
 func gatherCmd() *cli.Command {
 	return &cli.Command{
 		Name:      "gather",
-		Usage:     "Print the grounding reading of a draft: every live brief on a small graph, else its searches and topic listings",
+		Usage:     "Print the grounding reading of a draft: a search with its own text, your searches and its topic listings",
 		ArgsUsage: "[entry-id...]",
 		Flags: append(embeddingFlags(),
-			&cli.StringFlag{Name: "draft", Usage: "Draft text the searches are written from"},
+			&cli.StringFlag{Name: "draft", Usage: "Draft text, searched by meaning as it stands"},
 			&cli.StringFlag{Name: "draft-file", Usage: "File holding the draft text"},
 			&cli.StringFlag{Name: "kind", Usage: "The draft's entry kind"},
 			&cli.StringSliceFlag{Name: "topic", Usage: "A draft topic label, listed in full (repeatable)"},
-			&cli.StringFlag{Name: "query", Aliases: []string{"q"}, Usage: "Semantic search phrase, instead of the query writer"},
-			&cli.StringSliceFlag{Name: "term", Aliases: []string{"t"}, Usage: "Keyword term, matched as whole words; one search each, instead of the query writer (repeatable)"},
+			&cli.StringFlag{Name: "query", Aliases: []string{"q"}, Usage: "Search phrase, searched by meaning beside the draft's text"},
+			&cli.StringSliceFlag{Name: "term", Aliases: []string{"t"}, Usage: "Keyword term, matched as whole words; one search each (repeatable)"},
 			&cli.StringFlag{Name: "subject", Usage: "An existing entry the reading grounds: its text stands in for the draft, and stored verdicts against it answer repeat pairs"},
+			&cli.BoolFlag{Name: "wait", Usage: "Have the ranking judge score until the minimum is judged, without its time limit"},
 		),
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			draft := cmd.String("draft")
@@ -47,7 +48,7 @@ func gatherCmd() *cli.Command {
 			}
 			result, err := application.Gather(ctx, identity, project, sdd.GatherRequest{
 				SyncMode: sdd.SearchSyncAll, Draft: draft, Kind: cmd.String("kind"), Topics: cmd.StringSlice("topic"),
-				IDs: cmd.Args().Slice(), Query: cmd.String("query"), Terms: cmd.StringSlice("term"), Subject: cmd.String("subject"),
+				IDs: cmd.Args().Slice(), Query: cmd.String("query"), Terms: cmd.StringSlice("term"), Subject: cmd.String("subject"), Wait: cmd.Bool("wait"),
 			})
 			if err != nil {
 				return err
@@ -90,8 +91,8 @@ func groundingPolicy(cfg *model.PerRepoConfig) sdd.GroundingPolicy {
 	policy := block.GroundingPolicy()
 	return sdd.GroundingPolicy{
 		Enforce: policy.Enforce, DepthDown: policy.DepthDown, DepthUp: policy.DepthUp,
-		BriefAllBelow: policy.BriefAllBelow, PrefilterFrom: policy.PrefilterFrom, Prefilter: policy.Prefilter,
-		RecheckResponsible: recheck.Responsible,
+		PrefilterFrom: policy.PrefilterFrom, Prefilter: policy.Prefilter, JudgeTimeout: policy.JudgeTimeout, JudgeMinimum: policy.JudgeMinimum,
+		AutoCalibrate: policy.AutoCalibrate, RecheckResponsible: recheck.Responsible,
 	}
 }
 

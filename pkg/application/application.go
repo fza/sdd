@@ -66,6 +66,9 @@ type Application struct {
 	entrySuffix   func(length int) (string, error)
 	launcher      DelegateLauncher
 	processes     RoundProcesses
+	rankings      RankingStore
+	background    background
+	liveChecks    liveChecks
 }
 
 func NewApplication(options ApplicationOptions) (*Application, error) {
@@ -89,10 +92,17 @@ func NewApplication(options ApplicationOptions) (*Application, error) {
 	if suffix == nil {
 		suffix = model.RandomSuffix
 	}
+	blobs := options.StagedBlobs
+	rankings, ok := blobs.(RankingStore)
+	if !ok {
+		memory := &memoryRankings{StagedBlobStore: blobs}
+		blobs, rankings = memory, memory
+	}
 	return &Application{
 		access:        options.Access,
 		sessions:      legacyEndStore{options.Sessions},
-		blobs:         options.StagedBlobs,
+		blobs:         blobs,
+		rankings:      rankings,
 		clock:         clock,
 		prepareSearch: options.PrepareSearch,
 		entrySuffix:   suffix,

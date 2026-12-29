@@ -19,7 +19,6 @@ import (
 	"github.com/networkteam/sdd/internal/model"
 	"github.com/networkteam/sdd/internal/serveview"
 	"github.com/networkteam/sdd/internal/textdiff"
-	"github.com/networkteam/sdd/pkg/llm/relevance"
 )
 
 // The deep draft verifier: once the light pre-flight leaves no high finding
@@ -348,7 +347,7 @@ func (w *WorkflowSession) registerWorkflowDeep(registry *engine.Registry) error 
 			},
 		},
 		{
-			Doc: engine.FuncDoc{Name: "readDeepFindings", Doc: "Lists the verifier's findings for the drafter to answer, apart from those only the user can settle, and the problems still refusing them.", Reads: []string{fieldDeepFindings, fieldDeepBase}, Writes: []string{fieldDeepListed, fieldDeepUserListed, fieldDeepProblems, fieldDeepRounds}},
+			Doc: engine.FuncDoc{Name: "readDeepFindings", Doc: "Lists the verifier's findings for the drafter to answer, apart from those only the user can settle, with which lines marked for the verifier it opened, and the problems still refusing them.", Reads: []string{fieldDeepFindings, fieldDeepBase, fieldDeepReadIDs}, Writes: []string{fieldDeepListed, fieldDeepUserListed, fieldDeepProblems, fieldDeepRounds}},
 			Fn:  w.readDeepFindings,
 		},
 		{
@@ -447,7 +446,16 @@ func (w *WorkflowSession) prepareDeep(ctx *engine.Context) error {
 	if fresh != "" {
 		writes[fieldDeepFresh] = fresh
 	}
-	pages, held, err := w.deepPages(ctx, base)
+	// One placement serves every rendering of the round: another would start
+	// a ranking pass over what the first left unscored.
+	var placed verifierPlaced
+	if ctx.Graph != nil {
+		placed, err = w.verifierPlacement(ctx)
+		if err != nil {
+			return fmt.Errorf("prepareDeep: %w", err)
+		}
+	}
+	pages, held, err := deepPages(ctx, base, placed)
 	if err != nil {
 		return fmt.Errorf("prepareDeep: %w", err)
 	}
@@ -465,7 +473,7 @@ func (w *WorkflowSession) prepareDeep(ctx *engine.Context) error {
 		taken, _ := ctx.Store.Get(fieldDeepRevisions)
 		number := deepRoundCount(taken) + 1
 		writes[fieldDeepRevisions] = number
-		revision, err := w.deepRevisionPages(ctx, base, number, previous)
+		revision, err := deepRevisionPages(ctx, base, number, previous, placed)
 		if err != nil {
 			return fmt.Errorf("prepareDeep: %w", err)
 		}
@@ -558,7 +566,7 @@ func checkoutFile(checkout fs.FS, path string) (string, bool, error) {
 // deepPages renders the verifier's whole reading, led by the draft document,
 // its refs' fit, what pre-flight raised and the changed passages since the
 // last verdict, and names the entries it serves.
-func (w *WorkflowSession) deepPages(ctx *engine.Context, base string) ([]model.DeepReadingPage, deepHeld, error) {
+func deepPages(ctx *engine.Context, base string, placed verifierPlaced) ([]model.DeepReadingPage, deepHeld, error) {
 	refFit, err := deepRefFit(ctx)
 	if err != nil {
 		return nil, deepHeld{}, err
@@ -575,7 +583,8 @@ func (w *WorkflowSession) deepPages(ctx *engine.Context, base string) ([]model.D
 			}
 		}
 	}
-	return w.deepReading(ctx, lead.String(), preflightRules(ctx.Store), deepHeld{})
+	pages, served := deepReading(ctx, lead.String(), preflightRules(ctx.Store), deepHeld{}, placed)
+	return pages, served, nil
 }
 
 // deepHeld names the entries a verifier's reading served in full and those it
@@ -583,9 +592,17 @@ func (w *WorkflowSession) deepPages(ctx *engine.Context, base string) ([]model.D
 type deepHeld struct {
 	Full   []string `json:"full,omitempty"`
 	Listed []string `json:"listed,omitempty"`
-	// Hidden are the listed entries the reading served as one line.
+	// Hidden are the entries the reading set aside and only counted.
 	Hidden []string `json:"hidden,omitempty"`
+	// Marked are the lines the reading marked for the verifier.
+	Marked []string `json:"marked,omitempty"`
+	// Read are the entries the drafter had read in full by the reading.
+	Read []string `json:"read,omitempty"`
 }
+
+// deepRoleTarget is the role line of a declared target in the verifier's
+// reading.
+const deepRoleTarget model.LightRole = "declared target"
 
 // deepRefFit renders each ref of the draft against the applicability matrix,
 // as pre-flight reads it, for the verifier's ref-fit axis.
@@ -618,14 +635,14 @@ func preflightRaised(store *engine.Store) string {
 	return b.String()
 }
 
-// deepReading pages lead and rules with the declared targets and the entries
-// read in full, then the briefs, in the order the reading listed them, each
-// set-aside with its code, a closed brief beside its closer short; it leaves
-// out what skip holds already, and names what it serves.
-func (w *WorkflowSession) deepReading(ctx *engine.Context, lead string, rules []model.DeepReadingPage, skip deepHeld) ([]model.DeepReadingPage, deepHeld, error) {
+// deepReading joins lead and rules with the declared targets in full, then
+// the lines of the shared placement in one closing block, an entry the
+// drafter dismissed among them with its verdict's code; it leaves out what
+// skip holds already, and names what it serves.
+func deepReading(ctx *engine.Context, lead string, rules []model.DeepReadingPage, skip deepHeld, placed verifierPlaced) ([]model.DeepReadingPage, deepHeld) {
 	graph := ctx.Graph
 	if graph == nil {
-		return model.DeepReadingPages(lead, rules, nil, nil), deepHeld{}, nil
+		return model.DeepReadingPages(lead, rules, nil, nil), deepHeld{}
 	}
 	heldFull := map[string]bool{}
 	for _, id := range skip.Full {
@@ -635,7 +652,6 @@ func (w *WorkflowSession) deepReading(ctx *engine.Context, lead string, rules []
 	for _, id := range skip.Listed {
 		heldAny[id] = true
 	}
-	inReading := maps.Clone(heldAny)
 	var served deepHeld
 	codes := map[string]string{}
 	for _, verdict := range storeVerdicts(ctx.Store) {
@@ -644,144 +660,125 @@ func (w *WorkflowSession) deepReading(ctx *engine.Context, lead string, rules []
 		}
 	}
 	reading := instanceReading(ctx)
-	shown := map[string]bool{}
+	shown, read := map[string]bool{}, map[string]bool{}
 	for _, id := range reading.shown {
 		shown[id] = true
 	}
+	for _, id := range reading.full {
+		read[id] = true
+	}
 	seen := map[string]bool{}
 	var first, rest []model.DeepReadingBlock
-	block := func(id string, role model.LightRole, full bool) (model.DeepReadingBlock, bool) {
+	block := func(id string, role model.LightRole) (model.DeepReadingBlock, bool) {
 		e, ok := graph.ByID[id]
 		if !ok || seen[id] {
 			return model.DeepReadingBlock{}, false
 		}
 		seen[id] = true
-		if (full && heldFull[id]) || (!full && heldAny[id]) {
+		if heldFull[id] {
 			return model.DeepReadingBlock{}, false
 		}
-		if full {
-			served.Full = append(served.Full, id)
-		} else {
-			served.Listed = append(served.Listed, id)
-		}
+		served.Full = append(served.Full, id)
 		if _, aside := codes[id]; aside {
 			role = model.LightRoleSetAside
-		} else if role == model.LightRoleBrief && shown[id] {
+		} else if shown[id] && role != deepRoleTarget {
 			role = model.LightRoleImplicit
 		}
-		return llmops.DeepReadingBlock(graph, e, role, codes[id], full, func(id string) bool { return inReading[id] }), true
+		return llmops.DeepReadingBlock(graph, e, role, codes[id]), true
 	}
-	var targets []string
-	for _, ref := range workflowStoreDocuments(ctx.Store, "refs") {
-		if id, _ := ref["id"].(string); id != "" {
-			targets = append(targets, id)
+	placement := placed.placement
+	lead += llmops.DeepRankingNote(model.VerifierRankingSources(placement, placed.input), placed.judge, placed.input.Widened)
+	for _, id := range placement.Targets {
+		if served, ok := block(id, deepRoleTarget); ok {
+			first = append(first, served)
 		}
 	}
-	targets = append(append(targets, workflowStoreStrings(ctx.Store, "supersedes")...), workflowStoreStrings(ctx.Store, "closes")...)
-	for _, ids := range [][]string{targets, reading.full, reading.listed} {
-		for _, id := range ids {
-			if graph.ByID[id] != nil {
-				inReading[id] = true
+	// A revision serves in full what the drafter read in full since the
+	// verifier's last reading; the start serves the targets alone.
+	served.Read = slices.Clone(reading.full)
+	if len(skip.Full)+len(skip.Listed) > 0 {
+		for _, id := range reading.full {
+			if slices.Contains(skip.Read, id) {
+				continue
+			}
+			if served, ok := block(id, model.LightRoleFull); ok {
+				first = append(first, served)
 			}
 		}
 	}
-	for _, id := range targets {
-		served, ok := block(id, "declared target", true)
-		if ok {
-			first = append(first, served)
+	lines := placement.Lines
+	unheld := func(lines []model.Line) []model.Line {
+		return slices.DeleteFunc(slices.Clone(lines), func(line model.Line) bool { return heldAny[line.Entry.ID] || seen[line.Entry.ID] })
+	}
+	lines.Bearing, lines.Doubt, lines.Lower = unheld(lines.Bearing), unheld(lines.Doubt), unheld(lines.Lower)
+	lines.Counted = slices.DeleteFunc(slices.Clone(lines.Counted), func(id string) bool { return heldAny[id] || seen[id] })
+	for _, group := range lines.SetAside {
+		served.Hidden = append(served.Hidden, group.IDs...)
+	}
+	marked := map[string]bool{}
+	for _, line := range slices.Concat(lines.Bearing, lines.Doubt, lines.Lower) {
+		served.Listed = append(served.Listed, line.Entry.ID)
+		if line.Marked {
+			marked[line.Entry.ID] = true
+			served.Marked = append(served.Marked, line.Entry.ID)
 		}
 	}
-	for _, id := range reading.full {
-		served, ok := block(id, model.LightRoleFull, true)
-		if ok {
-			first = append(first, served)
+	drafter := func(id string) string {
+		switch {
+		case codes[id] != "":
+			return "drafter: dismissed, " + codes[id]
+		case read[id]:
+			return "drafter: read"
+		case shown[id]:
+			return "drafter: shown, left unanswered"
+		case marked[id]:
+			return "not read by the drafter"
 		}
+		return ""
 	}
-	lanes, err := w.verifierLanes(ctx, reading, targets)
-	if err != nil {
-		return nil, deepHeld{}, err
+	if len(lines.Bearing)+len(lines.Doubt)+len(lines.Lower)+len(lines.Counted)+len(lines.SetAside) > 0 {
+		rest = append(rest, llmops.DeepLinesBlock(graph, lines, drafter))
 	}
-	for _, id := range lanes.Inspect {
-		served, ok := block(id, model.LightRoleBrief, false)
-		if ok {
-			rest = append(rest, served)
-		}
-	}
-	var hidden []*model.Entry
-	for _, id := range lanes.Hidden {
-		if e := graph.ByID[id]; e != nil && !seen[id] && !heldAny[id] {
-			seen[id] = true
-			served.Listed = append(served.Listed, id)
-			hidden = append(hidden, e)
-			served.Hidden = append(served.Hidden, id)
-		}
-	}
-	if len(hidden) > 0 {
-		rest = append(rest, llmops.DeepCompactBlock(hidden, func(id string) bool {
-			_, aside := codes[id]
-			return shown[id] && !aside
-		}))
-	}
-	return model.DeepReadingPages(lead, rules, first, rest), served, nil
+	return model.DeepReadingPages(lead, rules, first, rest), served
 }
 
-// verifierLanes splits the reading's listed entries for the deep verifier
-// by gather's prefilter judge and its shared calibration (SetAside, the
-// threshold the recall bound holds at), scoring only the pairs the reading
-// holds no score for and recording each fresh score in the reading, which
-// publish writes to the ledger.
-func (w *WorkflowSession) verifierLanes(ctx *engine.Context, reading *captureReading, targets []string) (model.VerifierLanes, error) {
-	runtime, err := w.targetRuntime(w.instanceProject(ctx.Instance), AccessRead)
-	if err != nil {
-		return model.VerifierLanes{}, err
-	}
-	_, thresholds, err := runtime.prefilterCalibration(w.ctx)
-	if err != nil {
-		return model.VerifierLanes{}, err
-	}
-	if !thresholds.Valid {
-		return model.VerifierLanes{Inspect: reading.listed}, nil
-	}
-	graph := ctx.Graph
-	draft := w.draftFromStore(ctx.Store)
-	verifierDraft := model.VerifierDraft{Kind: model.Kind(draft.Kind), Targets: targets}
-	for _, label := range draft.Topics {
-		if topic, err := model.ParseTopicPath(label); err == nil {
-			verifierDraft.Topics = append(verifierDraft.Topics, topic)
+// markedOpened states, for each line the verifier's reading marked, whether
+// a verify delegate of the capture opened it, as its deliveries reported, and
+// logs the statement; empty when the reading marked none.
+func (w *WorkflowSession) markedOpened(ctx *engine.Context) (string, error) {
+	var held deepHeld
+	if value, ok := ctx.Store.Get(fieldDeepReadIDs); ok && value != nil {
+		err := decodeStoreValue(value, &held)
+		if err != nil {
+			return "", fmt.Errorf("reading %s: %w", fieldDeepReadIDs, err)
 		}
 	}
-	structural := model.VerifierStructural(graph, verifierDraft, reading.listed, reading.full, storeVerdictIDs(ctx.Store))
-	prefilter := runtime.options.Prefilter
-	subject := model.RelevanceText(draft.Kind, draft.Topics, draft.Body)
-	held, _ := ctx.Reading.Scores(prefilter.Judge, model.RelevanceSubjectHash(subject))
-	scores := maps.Clone(held)
-	if scores == nil {
-		scores = map[string]uint8{}
+	if len(held.Marked) == 0 {
+		return "", nil
 	}
-	var pending []relevance.Candidate
-	for _, id := range reading.listed {
-		if _, scored := scores[id]; !scored && !structural[id] && graph.ByID[id] != nil {
-			pending = append(pending, entryCandidate(graph, graph.ByID[id]))
+	var reads []string
+	for _, fork := range w.session.Forks(ctx.Instance) {
+		if fork.Procedure == verifyProcedure {
+			reads = append(reads, fork.Reads...)
 		}
 	}
-	if len(pending) > 0 && prefilter.Scorer != nil {
-		scored := scoreCandidates(w.ctx, prefilter, subject, pending)
-		if scored.unanswered > 0 || scored.oversize > 0 {
-			slogutils.FromContext(w.ctx).Warn("the verifier's reading inspects the entries the prefilter left unscored", "unanswered", scored.unanswered, "oversize", scored.oversize, "failures", scored.failures)
-		}
-		if len(scored.fresh) > 0 {
-			maps.Copy(scores, scored.fresh)
-			payload := &model.PrefilterPayload{Judge: prefilter.Judge, Forward: prefilter.Scorer.Direction() == relevance.Forward, Subject: model.RelevanceSubjectHash(subject), Scores: scored.fresh}
-			if err := w.session.Record(engine.Read{Tool: "verify", Instance: ctx.Instance, Grounding: model.ReadPayload{Prefilter: payload}}); err != nil {
-				return model.VerifierLanes{}, err
-			}
+	var opened, unopened []string
+	for _, id := range held.Marked {
+		if slices.Contains(reads, id) {
+			opened = append(opened, id)
+		} else {
+			unopened = append(unopened, id)
 		}
 	}
-	seed := model.NewCorpusMark(reading.listed).Hash
-	if ctx.Reading != nil && ctx.Reading.Corpus != nil {
-		seed = ctx.Reading.Corpus.Hash
+	slogutils.FromContext(w.ctx).Info("the verifier's marked lines", "instance", ctx.Instance, "opened", opened, "unopened", unopened)
+	statement := fmt.Sprintf("The verifier opened %d of the %d lines sdd marked for it", len(opened), len(held.Marked))
+	if len(opened) > 0 {
+		statement += ": " + strings.Join(opened, ", ")
 	}
-	return model.SplitVerifierLanes(reading.listed, structural, scores, thresholds, thresholds.SetAside, seed), nil
+	if len(unopened) > 0 {
+		statement += "; not opened: " + strings.Join(unopened, ", ")
+	}
+	return statement + ".", nil
 }
 
 func pageTexts(pages []model.DeepReadingPage) ([]string, [][]string) {
@@ -843,6 +840,13 @@ func (w *WorkflowSession) readDeepFindings(ctx *engine.Context) error {
 			}
 		}
 		listed.WriteString("\n")
+	}
+	opened, err := w.markedOpened(ctx)
+	if err != nil {
+		return err
+	}
+	if opened != "" && answerable.Len() > 0 {
+		answerable.WriteString("\n" + opened + "\n")
 	}
 	err = ctx.Store.WriteEngine(fieldDeepListed, answerable.String())
 	if err != nil {

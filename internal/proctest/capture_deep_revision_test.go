@@ -122,8 +122,8 @@ func TestCaptureDeep_ARevisionCanBeReadWhole(t *testing.T) {
 // served, as one over the first reading is.
 func TestCaptureDeep_ARevisionIsJudgedOnlyOnceServed(t *testing.T) {
 	read := &model.Entry{
-		ID: "20260602-120000-s-tac-big", Type: model.TypeSignal, Kind: model.KindGap, Layer: model.LayerTactical,
-		Summary: "A gap whose text fills a page.", Content: strings.Repeat("A sentence of the gap read in full after the verdict.\n", 1000),
+		ID: "20260602-120000-s-tac-big", Type: model.TypeSignal, Kind: model.KindDone, Layer: model.LayerTactical,
+		Summary: "A done whose text fills a page.", Content: strings.Repeat("A sentence of the gap read in full after the verdict.\n", 1000),
 	}
 	world, session := newDeepWorld(t, "deep-revision-served", sdd.VerifierPolicy{}, proctest.WithEntries(read))
 	x := startDeep(t, world, session, captureDraft())
@@ -131,10 +131,8 @@ func TestCaptureDeep_ARevisionIsJudgedOnlyOnceServed(t *testing.T) {
 	x.pickUp(t)
 	session.Answer(t, x.instance, "deepAnswer", "accept", nil, "")
 	proctest.RequireStep(t, session.Answer(t, x.instance, "deepProposal", "accept", nil, ""), "playback")
-	session.Gather(t, x.instance, read.ID)
+	session.Open(t, x.instance, read.ID)
 	serve := session.Answer(t, x.instance, "playback", "adjust", map[string]any{"body": "A tactical gap: the fixture observes a subject twice."}, "one more change")
-	proctest.RequireStep(t, serve, "assemble")
-	serve = session.Report(t, x.instance, map[string]any{"verdicts": []any{map[string]any{"ids": []any{read.ID}, "code": "other"}}})
 	proctest.RequireStep(t, serve, "playback")
 	proctest.RequireStep(t, session.Answer(t, x.instance, "playback", "confirm", nil, "now write it"), "deepWait")
 	if _, err := x.delegate.AnswerErr(t, x.child, "read", "judge", map[string]any{"findings": []any{}}, ""); err == nil {

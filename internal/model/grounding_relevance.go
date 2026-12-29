@@ -10,9 +10,10 @@ import (
 // supersede and close is referenced; every verdict sets its entries aside
 // with its code, as opened when the reading served them in full; every
 // other entry the reading showed is opened when served in full, else
-// dismissed implicitly; an audit sample carries the audit bit; every
+// dismissed implicitly; an audit sample carries the audit bit, and the floor
+// bit when the far floor had set it aside (Reading.audited); every
 // prefilter score the reading holds, from the latest draft its judge scored
-// against (the placement it calibrates), is kept with its judge.
+// against, is kept with its judge.
 func CaptureRelevance(entryID string, reading *Reading, answered []string, verdicts []GroundingVerdict) (RelevanceBatch, error) {
 	var batch RelevanceBatch
 	if reading == nil {
@@ -24,7 +25,7 @@ func CaptureRelevance(entryID string, reading *Reading, answered []string, verdi
 			continue
 		}
 		seen[id] = true
-		batch.Readers = append(batch.Readers, ReaderRecord{Pair: NewRelevancePair(entryID, id), Verdict: ReaderVerdict{Code: ReaderReferenced, Audit: reading.audit[id]}})
+		batch.Readers = append(batch.Readers, ReaderRecord{Pair: NewRelevancePair(entryID, id), Verdict: reading.audited(id, ReaderVerdict{Code: ReaderReferenced})})
 	}
 	for _, verdict := range verdicts {
 		reason, err := VerdictReasonByte(verdict.Code)
@@ -40,7 +41,7 @@ func CaptureRelevance(entryID string, reading *Reading, answered []string, verdi
 			if reading.full[id] {
 				code = ReaderOpened
 			}
-			batch.Readers = append(batch.Readers, ReaderRecord{Pair: NewRelevancePair(entryID, id), Verdict: ReaderVerdict{Code: code, Reason: reason, Audit: reading.audit[id]}})
+			batch.Readers = append(batch.Readers, ReaderRecord{Pair: NewRelevancePair(entryID, id), Verdict: reading.audited(id, ReaderVerdict{Code: code, Reason: reason})})
 		}
 	}
 	for _, id := range reading.Shown() {
@@ -51,7 +52,7 @@ func CaptureRelevance(entryID string, reading *Reading, answered []string, verdi
 		if reading.full[id] {
 			code = ReaderOpened
 		}
-		batch.Readers = append(batch.Readers, ReaderRecord{Pair: NewRelevancePair(entryID, id), Verdict: ReaderVerdict{Code: code, Audit: reading.audit[id]}})
+		batch.Readers = append(batch.Readers, ReaderRecord{Pair: NewRelevancePair(entryID, id), Verdict: reading.audited(id, ReaderVerdict{Code: code})})
 	}
 	for _, judge := range slices.Sorted(maps.Keys(reading.scores)) {
 		held := reading.scores[judge]
@@ -104,7 +105,8 @@ func SplitByLedger(candidates []GatherCandidate, subject string, ledger *Relevan
 // published capture: the entry each
 // finding rests on is referenced from the entry written, as an audit sample
 // when the reading showed it as one or when the verifier opened it from the
-// entries its reading hid, a miss for the drift rule. A hidden entry opened
+// entries its reading hid, a miss for the drift rule, or for the far floor
+// that had set it aside. A hidden entry opened
 // with no finding resting on it only carries the OpenedHidden flag.
 func VerifierRelevance(entryID string, reading *Reading, findings []DeepFinding, openedHidden []string) []ReaderRecord {
 	var records []ReaderRecord
@@ -115,8 +117,8 @@ func VerifierRelevance(entryID string, reading *Reading, findings []DeepFinding,
 				continue
 			}
 			seen[id] = true
-			audit := (reading != nil && reading.audit[id]) || slices.Contains(openedHidden, id)
-			records = append(records, ReaderRecord{Pair: NewRelevancePair(entryID, id), Verdict: ReaderVerdict{Code: ReaderReferenced, Audit: audit}})
+			verdict := reading.audited(id, ReaderVerdict{Code: ReaderReferenced, Audit: slices.Contains(openedHidden, id)})
+			records = append(records, ReaderRecord{Pair: NewRelevancePair(entryID, id), Verdict: verdict})
 		}
 	}
 	for _, id := range openedHidden {
@@ -152,4 +154,29 @@ func PairFlips(ledger *RelevanceLedger, answered []string) []ReaderRecord {
 		}
 	}
 	return flips
+}
+
+// RefPairs returns the graph's own reference pairs, each once and sorted:
+// every entry with each entry it refs, closes or supersedes that the graph
+// holds, leaving out actors and roles, which are never candidates, and the
+// entries the binary ships.
+func RefPairs(g *Graph) []RelevancePair {
+	seen := map[RelevancePair]bool{}
+	for _, e := range g.Entries {
+		if e.Embedded || GroundingExemptKind(e.Kind) {
+			continue
+		}
+		answered := slices.Concat(e.Closes, e.Supersedes)
+		for _, ref := range e.Refs {
+			answered = append(answered, ref.ID)
+		}
+		for _, id := range answered {
+			other := g.ByID[id]
+			if other == nil || id == e.ID || other.Embedded || GroundingExemptKind(other.Kind) {
+				continue
+			}
+			seen[NewRelevancePair(e.ID, id)] = true
+		}
+	}
+	return sortedPairs(slices.Collect(maps.Keys(seen)))
 }

@@ -55,7 +55,7 @@ func serveCmd() *cli.Command {
 			},
 		),
 		Action: withWriteGate(func(ctx context.Context, cmd *cli.Command) error {
-			application, _, identity, err := localApplication(ctx, cmd, "")
+			application, project, identity, err := localApplication(ctx, cmd, "")
 			if err != nil {
 				return err
 			}
@@ -69,12 +69,17 @@ func serveCmd() *cli.Command {
 			}
 			collectSessions(ctx, application, retention)
 
+			activity := newCallActivity()
+			stopBackground := startServedBackground(ctx, application, identity, project, activity)
+			defer stopBackground()
+
 			transport := cmd.String("transport")
 			srv, err := mcpserver.New(mcpserver.Options{SearchSyncMode: sdd.SearchSyncAll,
 				Application:   application,
 				LocalIdentity: identity,
 				LocalClient:   transport == "stdio",
 				Version:       cmd.Root().Version,
+				OnRequest:     activity.touch,
 			})
 			if err != nil {
 				return err
@@ -426,7 +431,23 @@ func buildLocalApplication(ctx context.Context, cmd *cli.Command, graphDir, sddD
 	if err != nil {
 		return nil, "", sdd.RequestIdentity{}, err
 	}
-	prefilter, err := projectPrefilter(cfg)
+	sizes, err := chatBatchSizes(locations.StateRoot)
+	if err != nil {
+		return nil, "", sdd.RequestIdentity{}, err
+	}
+	prefilter, err := projectPrefilter(cfg, statsSink(), sizes)
+	if err != nil {
+		return nil, "", sdd.RequestIdentity{}, err
+	}
+	ranking, err := projectRanking(cfg, statsSink(), sizes)
+	if err != nil {
+		return nil, "", sdd.RequestIdentity{}, err
+	}
+	proofs, err := proofStore(locations.StateRoot, baseRepoKey)
+	if err != nil {
+		return nil, "", sdd.RequestIdentity{}, err
+	}
+	calibrationRuns, err := localadapter.NewFilesystemCalibrationRuns(relevanceLedgerDir(locations.StateRoot, baseRepoKey))
 	if err != nil {
 		return nil, "", sdd.RequestIdentity{}, err
 	}
@@ -436,6 +457,7 @@ func buildLocalApplication(ctx context.Context, cmd *cli.Command, graphDir, sddD
 		Dependencies: dependencies, Graph: localadapter.BranchReadStore{GraphStore: graph, Branches: targets, DefaultBranch: cfg.DefaultBranch}, Targets: targets, Branches: targets, Base: targets,
 		Embedder: embeddings, SearchIndex: optionalSearchIndex(embeddings, baseIndex),
 		LLM: runner, Events: events, Relevance: verdicts, Prefilter: prefilter,
+		Ranking: ranking, Proofs: proofs, CalibrationRuns: calibrationRuns,
 		HandEdits: localadapter.GitHandEdits{GraphDir: graphDir},
 		Grounding: groundingPolicy(cfg), Verifier: verifierPolicy(cfg), ContextTokens: cfg.LLM.ContextTokens,
 		Checkout: os.DirFS(workRoot), Commits: git.CLI{Dir: workRoot},

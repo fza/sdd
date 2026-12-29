@@ -312,7 +312,7 @@ func (a *Application) OpenWorkflow(ctx context.Context, identity RequestIdentity
 	if err != nil {
 		return nil, nil, err
 	}
-	w.session = w.engine.NewSession(string(id), info.Participant, w.sink, engine.WithDialogue(model.DialogueMode(dialogue.Mode), dialogue.Source), engine.WithCourier(&workflowCourier{workflow: w}))
+	w.session = w.engine.NewSession(string(id), info.Participant, w.sink, engine.WithDialogue(model.DialogueMode(dialogue.Mode), dialogue.Source), engine.WithCourier(&workflowCourier{workflow: w}), engine.WithStepDone(w.stepDone))
 	if !w.Autonomous() {
 		if w.parked, err = a.parkedBlock(ctx, identity, info.Project.ID, id); err != nil {
 			return nil, nil, err
@@ -402,7 +402,7 @@ func (a *Application) replayWorkflow(ctx context.Context, identity RequestIdenti
 		return nil, err
 	}
 	resolve := func(canonical string) (*engine.Spec, error) { return w.loadProcedure(canonical) }
-	w.session, err = w.engine.ReplaySession(string(stored.Metadata.ID), stored.Metadata.Participant, events, resolve, w.sink, engine.WithCourier(&workflowCourier{workflow: w}))
+	w.session, err = w.engine.ReplaySession(string(stored.Metadata.ID), stored.Metadata.Participant, events, resolve, w.sink, engine.WithCourier(&workflowCourier{workflow: w}), engine.WithStepDone(w.stepDone))
 	if err != nil {
 		return nil, fmt.Errorf("replaying session %s: %w", stored.Metadata.ID, err)
 	}
@@ -668,8 +668,9 @@ func (w *WorkflowSession) Advance(ctx context.Context, identity RequestIdentity,
 	}
 	live := w.liveChildren(request.Instance)
 	var (
-		serve *engine.Serve
-		err   error
+		serve  *engine.Serve
+		err    error
+		landed string
 	)
 	chooser, hasChooser := request.Report["chooser"].(string)
 	choice, hasChoice := request.Report["choice"].(string)
@@ -704,6 +705,10 @@ func (w *WorkflowSession) Advance(ctx context.Context, identity RequestIdentity,
 		}
 		serve, err = w.session.AnswerWith(request.Instance, chooser, choice, fields, engine.AnswerWords{User: words, Reason: reason})
 	} else {
+		landed, err = w.listLanded(ctx, identity, request.Instance, request.Report)
+		if err != nil {
+			return nil, err
+		}
 		serve, err = w.session.Report(request.Instance, request.Report)
 	}
 	if err != nil {
@@ -736,6 +741,9 @@ func (w *WorkflowSession) Advance(ctx context.Context, identity RequestIdentity,
 	result, err := w.publicServe(serve)
 	if err != nil {
 		return nil, err
+	}
+	if landed != "" {
+		result.Instructions = strings.TrimSpace(result.Instructions + "\n\n" + landed)
 	}
 	result.Dispatches, err = w.filledDispatches(ctx, identity)
 	if forked != nil {
