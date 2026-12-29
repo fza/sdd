@@ -147,7 +147,9 @@ func TestKillEndsTheCallsOfItsChildren(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, "grandchild")); err != nil {
 		t.Fatal(err)
 	}
-	_, err := runner.Run(ctx, llm.Request{UserPrompt: "U"})
+	lateCtx, cancelLate := context.WithTimeout(ctx, 5*time.Second)
+	defer cancelLate()
+	_, err := runner.Run(lateCtx, llm.Request{UserPrompt: "U"})
 	if !errors.Is(err, claude.ErrChildrenKilled) {
 		t.Fatalf("Run after Kill = %v: a call should be refused once the children were killed", err)
 	}
