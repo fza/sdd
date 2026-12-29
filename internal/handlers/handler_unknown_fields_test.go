@@ -12,10 +12,10 @@ import (
 )
 
 // unknownFields is frontmatter another sdd build writes and this one does not read.
-const unknownFields = "title: Fields another build writes\n" +
-	"reason: |-\n" +
+const unknownFields = "headline: Fields another build writes\n" +
+	"remark: |-\n" +
 	"    Kept across rewrites.\n" +
-	"approves:\n" +
+	"watches:\n" +
 	"    - 20260101-100000-s-tac-aaa\n"
 
 func assertKeepsUnknownFields(t *testing.T, graphDir, id string) {
