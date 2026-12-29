@@ -71,10 +71,15 @@ func setDistinctive(t *testing.T, f reflect.Value) {
 		f.SetInt(7)
 	case reflect.Float64:
 		f.SetFloat(1.5)
+	case reflect.Bool:
+		f.SetBool(true)
 	case reflect.Map:
 		m := reflect.MakeMap(f.Type())
 		m.SetMapIndex(reflect.ValueOf("k"), reflect.ValueOf("v"))
 		f.Set(m)
+	case reflect.Pointer:
+		f.Set(reflect.New(f.Type().Elem()))
+		setDistinctive(t, f.Elem())
 	case reflect.Struct:
 		for i := 0; i < f.NumField(); i++ {
 			setDistinctive(t, f.Field(i))
