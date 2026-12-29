@@ -63,6 +63,8 @@ func (ss *shellSession) notice(name, text string) string {
 type pageRead struct {
 	full     []string
 	unserved map[int]bool
+	// instance is the capture a gather's pages belong to.
+	instance string
 }
 
 // flushServed records the pieces this call served and the playbacks its

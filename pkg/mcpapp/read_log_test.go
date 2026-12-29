@@ -106,10 +106,10 @@ func TestGatherCreditsTheNamedCapture(t *testing.T) {
 // page, not the to-judge heading alone.
 func TestGatherFirstPageCarriesCandidatesToJudge(t *testing.T) {
 	graphDir := writeFixtureGraph(t)
-	for n := range 60 {
-		summary := fmt.Sprintf("Gap %d of the paging fixture is a candidate whose brief line runs long enough that sixty of them fill more than one gather result.", n)
+	for n := range 120 {
+		summary := fmt.Sprintf("Gap %d of the paging fixture is a candidate whose brief line runs long enough that a hundred and twenty of them fill more than one gather result.", n)
 		entry := strings.Replace(gapEntry, "summary: Pre-flight verdict oscillation produces contradictory findings across runs.", "summary: "+summary, 1)
-		path := filepath.Join(graphDir, fmt.Sprintf("2026/06/02-%06d-s-tac-p%02d.md", 100000+n, n))
+		path := filepath.Join(graphDir, fmt.Sprintf("2026/06/02-%06d-s-tac-%03d.md", 100000+n, n))
 		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 			t.Fatal(err)
 		}
@@ -122,16 +122,16 @@ func TestGatherFirstPageCarriesCandidatesToJudge(t *testing.T) {
 	session := openSession(t, cs).Session
 
 	var first mcpserver.GatherResult
-	call(t, cs, "gather", map[string]any{"session": session}, &first)
+	call(t, cs, "gather", map[string]any{"session": session, "terms": []string{"paging"}, "topics": []string{"testing/fixture"}}, &first)
 	if !strings.Contains(first.Serve, "(page 1 of ") {
 		t.Fatalf("the fixture's gather should page past the result bound:\n%.400s", first.Serve)
 	}
-	_, toJudge, ok := strings.Cut(first.Serve, "# to judge (")
+	_, toJudge, ok := strings.Cut(first.Serve, "## in doubt (")
 	if !ok {
-		t.Fatalf("the first page should open the to-judge section:\n%.400s", first.Serve)
+		t.Fatalf("the first page should open the in-doubt section:\n%.400s", first.Serve)
 	}
-	if !strings.Contains(toJudge, "\n- ") {
-		t.Fatalf("the first page should carry candidates to judge, got:\n%s", toJudge)
+	if !strings.Contains(toJudge, "\n  ? ") {
+		t.Fatalf("the first page should carry lines in doubt, got:\n%s", toJudge)
 	}
 }
 

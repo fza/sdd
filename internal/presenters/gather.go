@@ -28,7 +28,7 @@ func RenderGather(w io.Writer, result *query.GatherResult) {
 	renderGather(w, result, &Repeats{Held: result.Held, Served: result.Served, Graph: result.Graph})
 }
 
-func renderGather(w io.Writer, result *query.GatherResult, repeats *Repeats) error {
+func renderGather(w io.Writer, result *query.GatherResult, repeats *Repeats) {
 	g := result.Graph
 	lines := result.Lines
 	setAside := 0
@@ -115,7 +115,6 @@ func renderGather(w io.Writer, result *query.GatherResult, repeats *Repeats) err
 			fmt.Fprintf(w, "  %d %s\n", len(group.IDs), group.Reason)
 		}
 	}
-	return nil
 }
 
 // topicPathLabels is each topic path in its label form.
@@ -125,6 +124,54 @@ func topicPathLabels(paths []model.TopicPath) []string {
 		labels = append(labels, path.String())
 	}
 	return labels
+}
+
+// CheckPage is a later page of a graph check, built when asked for: the
+// lines a late score marks as likely bearing, the held lines in doubt and
+// of lower rank it serves, how many held lines a late score set aside, and how
+// many the check counts without listing.
+type CheckPage struct {
+	Number   int
+	Late     []model.Line
+	Doubt    []model.Line
+	Lower    []model.Line
+	SetAside int
+	Counted  int
+}
+
+// RenderCheckPage writes a later page of a graph check. Nothing is cut.
+func RenderCheckPage(w io.Writer, g *model.Graph, page CheckPage, repeats *Repeats) {
+	fmt.Fprintf(w, "# graph check, page %d   %d shown\n", page.Number, len(page.Late)+len(page.Doubt)+len(page.Lower))
+	if len(page.Late) > 0 {
+		fmt.Fprintln(w)
+		fmt.Fprintf(w, "## likely bearing, scored since the last page (%d) — each owes a verdict or a reference\n", len(page.Late))
+		for _, line := range page.Late {
+			writeMarkedLine(w, g, line, repeats)
+		}
+	}
+	if len(page.Doubt) > 0 {
+		fmt.Fprintln(w)
+		fmt.Fprintf(w, "## in doubt (%d)\n", len(page.Doubt))
+		for _, line := range page.Doubt {
+			writeMarkedLine(w, g, line, repeats)
+		}
+	}
+	if len(page.Lower) > 0 || page.Counted > 0 {
+		fmt.Fprintln(w)
+		fmt.Fprintf(w, "## lower ranks (%d)\n", len(page.Lower))
+		for _, line := range page.Lower {
+			fmt.Fprintf(w, "  %s  %s\n", line.Entry.ID, line.Entry.FirstSummarySentence())
+		}
+		if page.Counted > 0 {
+			fmt.Fprintf(w, "  +%d more, not listed\n", page.Counted)
+		}
+	}
+	repeats.WriteWayBack(w)
+	if page.SetAside > 0 {
+		fmt.Fprintln(w)
+		fmt.Fprintf(w, "## set aside since the last page (%d)\n", page.SetAside)
+		fmt.Fprintf(w, "  %d %s\n", page.SetAside, model.SetAsideFiltered)
+	}
 }
 
 // writeMarkedLine writes one line (MarkedLine). A held entry prints its

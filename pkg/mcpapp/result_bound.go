@@ -80,19 +80,57 @@ func callKey(req *mcp.CallToolRequest) string {
 // so refsInspected never passes on a body the agent did not get.
 func (s *toolSet) pagedRead(ctx context.Context, req *mcp.CallToolRequest, ss *shellSession, tool, text string, full, summary []string) (string, error) {
 	text = pagedText(ctx, ss, tool, text)
-	delete(ss.pageReads, tool)
-	if pages := len(ss.pages[tool]); pages > 1 && len(full) > 0 {
-		unserved := map[int]bool{}
-		for page := 2; page <= pages; page++ {
-			unserved[page] = true
-		}
-		if ss.pageReads == nil {
-			ss.pageReads = map[string]pageRead{}
-		}
-		ss.pageReads[tool] = pageRead{full: full, unserved: unserved}
+	if ss.awaitPages(tool, pageRead{full: full}) {
 		full = nil
 	}
 	return text, s.logRootRead(ctx, req, ss, tool, full, summary)
+}
+
+// awaitPages holds read until the later pages of tool's last result served,
+// and reports whether it has any.
+func (ss *shellSession) awaitPages(tool string, read pageRead) bool {
+	delete(ss.pageReads, tool)
+	pages := len(ss.pages[tool])
+	if pages < 2 {
+		return false
+	}
+	read.unserved = map[int]bool{}
+	for page := 2; page <= pages; page++ {
+		read.unserved[page] = true
+	}
+	if ss.pageReads == nil {
+		ss.pageReads = map[string]pageRead{}
+	}
+	ss.pageReads[tool] = read
+	return true
+}
+
+// pagedGather is pagedRead for a gather, whose reads instance takes.
+func (s *toolSet) pagedGather(ctx context.Context, req *mcp.CallToolRequest, ss *shellSession, instance string, result sdd.GatherResult) (string, error) {
+	text := pagedText(ctx, ss, "gather", result.Text)
+	read := pageRead{full: result.Withheld, instance: instance}
+	if ss.awaitPages("gather", read) {
+		return text, nil
+	}
+	return text, s.creditPages(ctx, req, ss, "gather", read)
+}
+
+// awaitsGatherPage reports whether a page of instance's last gather waits to
+// be served, ahead of the later pages of the capture's graph check.
+func (ss *shellSession) awaitsGatherPage(instance string) bool {
+	read, ok := ss.pageReads["gather"]
+	return ok && read.instance == instance
+}
+
+func (s *toolSet) creditPages(ctx context.Context, req *mcp.CallToolRequest, ss *shellSession, tool string, read pageRead) error {
+	switch {
+	case len(read.full) == 0:
+		return nil
+	case tool == "gather":
+		return ss.root.CreditOpened(ctx, s.requestIdentity(req), read.instance, read.full)
+	default:
+		return s.logRootRead(ctx, req, ss, tool, read.full, nil)
+	}
 }
 
 // heldPageRead is heldPage for a read pagedRead logged, logging its bodies
@@ -111,7 +149,7 @@ func (s *toolSet) heldPageRead(ctx context.Context, req *mcp.CallToolRequest, ss
 		return text, nil
 	}
 	delete(ss.pageReads, tool)
-	return text, s.logRootRead(ctx, req, ss, tool, pending.full, nil)
+	return text, s.creditPages(ctx, req, ss, tool, pending)
 }
 
 // heldPage serves a later page of tool's last paged result.

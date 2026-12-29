@@ -129,7 +129,23 @@ type GatherResult struct {
 	Text       string
 	FullIDs    []string
 	SummaryIDs []string
-	payload    model.ReadPayload
+	// Withheld are the FullIDs of a text past the call's result bound, which
+	// count as read only through WorkflowSession.CreditOpened.
+	Withheld []string
+	payload  model.ReadPayload
+	check    *checkParts
+}
+
+// checkParts are what a capture's check builds its later pages from: the
+// result its text renders, and the judge, the draft and the thresholds it
+// placed its lines by; judging marks a judge that ran.
+type checkParts struct {
+	served     *query.GatherResult
+	runtime    *ProjectRuntime
+	judge      Prefilter
+	judging    bool
+	subject    string
+	thresholds model.RelevanceThresholds
 }
 
 // Gather serves the reading of a draft: the semantic search with the draft's
@@ -390,6 +406,7 @@ func (a *Application) gatherOn(ctx context.Context, runtime *ProjectRuntime, sel
 		served.Opened = shown
 	}
 	result := GatherResult{Project: runtime.options.Project, FullIDs: slices.Clone(opened), SummaryIDs: lines.Shown()}
+	result.check = &checkParts{served: served, runtime: runtime, judge: prefilter, judging: pass.judged && policy.Prefilter, subject: subject, thresholds: thresholds}
 	var rendered bytes.Buffer
 	presenters.RenderGather(&rendered, served)
 	result.Text = strings.TrimRight(rendered.String(), "\n")

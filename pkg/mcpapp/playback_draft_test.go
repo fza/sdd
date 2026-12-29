@@ -54,7 +54,7 @@ func largePlayback(t *testing.T, body string, bounded bool) (*mcp.ClientSession,
 	var serve mcpserver.ServeResult
 	call(t, cs, "start_procedure", map[string]any{"session": session, "canonical": "capture"}, &serve)
 	capture := serve.Instance
-	callRaw(t, cs, "gather", map[string]any{"session": session, "instance": capture, "ids": ids})
+	openForCapture(t, cs, session, capture, ids)
 	call(t, cs, "next", map[string]any{"session": session, "instance": capture, "report": map[string]any{
 		"body": body, "entryKind": "gap", "layer": "tactical", "refs": refs,
 		"topics": []string{"testing/fixture"}, "confidence": "medium", "widenReport": "opened every fixture entry",
