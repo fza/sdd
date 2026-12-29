@@ -149,6 +149,7 @@ func hitEntry(hit types.SearchHit) types.ListedEntry {
 		ID: e.DisplayID, Title: e.Title, Type: string(e.Type), Kind: string(e.Kind), Layer: string(e.Layer),
 		Status: statusTrailValue(e.Status.Kind, e.Status.By, nil), DerivedStatus: e.Status,
 		Confidence: string(e.Confidence), Intent: string(e.Intent), Participants: e.Participants,
+		DecidedBy: e.DecidedBy, RunBy: e.RunBy, ApprovedBy: e.ApprovedBy, ReasonBy: e.ReasonBy, AgentMark: e.AgentMark,
 		Topics: topicLabels(e.Topics), Summary: e.Summary, BodyExcerpt: hit.BodyExcerpt,
 	}
 }
