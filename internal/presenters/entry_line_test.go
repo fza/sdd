@@ -154,6 +154,12 @@ func renderEntryLine(e *model.Entry, g *model.Graph) string {
 	return buf.String()
 }
 
+func renderBriefEntryLine(e *model.Entry, g *model.Graph) string {
+	var buf bytes.Buffer
+	presenters.EntryLineBrief(&buf, e, g)
+	return buf.String()
+}
+
 func TestEntryLineWithScore(t *testing.T) {
 	// Score injection lands as `{score: X.XXX}` between status and
 	// topics. Curly braces because score is per-rendering computed —

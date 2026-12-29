@@ -26,7 +26,14 @@ type EntryConstruction struct {
 	Refs         []Ref
 	Supersedes   []string
 	Closes       []string
+	Approves     []string
 	Participants []string
+	DecidedBy    DecidedBy
+	RunBy        string
+	Reason       string
+	ApprovedBy   string
+	ReasonBy     string
+	IntentBy     string
 	Confidence   string
 	// Topics carries inline topic labels — valid on any non-annotation kind.
 	// Annotation topic assignments live on the Annotation block instead.
@@ -198,7 +205,14 @@ func ConstructFromEntry(e *Entry) (*EntryConstruction, []Finding) {
 		Refs:         e.Refs,
 		Supersedes:   e.Supersedes,
 		Closes:       e.Closes,
+		Approves:     e.Approves,
 		Participants: e.Participants,
+		DecidedBy:    e.DecidedBy,
+		RunBy:        e.RunBy,
+		Reason:       e.Reason,
+		ApprovedBy:   e.ApprovedBy,
+		ReasonBy:     e.ReasonBy,
+		IntentBy:     e.IntentBy,
 		Confidence:   e.Confidence,
 		Topics:       e.Topics,
 		Body:         e.Content,
@@ -305,7 +319,14 @@ func (c *EntryConstruction) Entry() *Entry {
 		Refs:         c.Refs,
 		Supersedes:   c.Supersedes,
 		Closes:       c.Closes,
+		Approves:     c.Approves,
 		Participants: c.Participants,
+		DecidedBy:    c.DecidedBy,
+		RunBy:        c.RunBy,
+		Reason:       c.Reason,
+		ApprovedBy:   c.ApprovedBy,
+		ReasonBy:     c.ReasonBy,
+		IntentBy:     c.IntentBy,
 		Confidence:   c.Confidence,
 		Topics:       c.Topics,
 		Content:      c.Body,
@@ -456,7 +477,62 @@ func (c *EntryConstruction) Validate(g *Graph) []Finding {
 	}
 
 	findings = append(findings, c.validateInlineTopics()...)
+	findings = append(findings, c.validateAuthorship()...)
 
+	return findings
+}
+
+// validateAuthorship checks the authorship mark and approvals: a reason, which
+// no kind owes, belongs only to a decision; a person's decision names who gave
+// it, the person or, once approved, the agent that drafted it; an approved
+// directive names who set its intent; and only a person's settled directive
+// approves.
+func (c *EntryConstruction) validateAuthorship() []Finding {
+	var findings []Finding
+	add := func(field, value, message string) {
+		findings = append(findings, Finding{Field: field, Value: value, Message: message})
+	}
+	owe := func(field, message string) {
+		findings = append(findings, Finding{Field: field, Message: message, WriteOnly: true})
+	}
+	agent := c.DecidedBy == DecidedByAgent
+	approved := c.ApprovedBy != ""
+	decision := c.Type == TypeDecision
+	directive := c.isKind(TypeDecision, KindDirective)
+	if c.DecidedBy != "" && !agent {
+		add("decided-by", string(c.DecidedBy), fmt.Sprintf("decided-by: only %q is defined; omit it on a person's entry", DecidedByAgent))
+	}
+	if approved && agent {
+		add("approved-by", c.ApprovedBy, "an approved entry is the person's: it carries no decided-by")
+	}
+	if c.Reason != "" && !decision {
+		add("reason", "", "reason is only valid on a decision")
+	}
+	switch {
+	case c.ReasonBy != "" && (agent || c.Reason == ""):
+		add("reason-by", c.ReasonBy, "reason-by is only valid on the reason of a person's decision")
+	case c.ReasonBy == DraftedByAgent && !approved:
+		add("reason-by", c.ReasonBy, fmt.Sprintf("reason-by: %q is only valid on an approved decision", DraftedByAgent))
+	case !agent && decision && c.Reason != "" && c.ReasonBy == "":
+		owe("reason-by", fmt.Sprintf("a person's decision names who gave its reason in reason-by: the person, or %q on an approved one", DraftedByAgent))
+	}
+	switch {
+	case c.IntentBy != "" && (agent || !directive):
+		add("intent-by", c.IntentBy, "intent-by is only valid on a person's directive")
+	case c.IntentBy == DraftedByAgent && !approved:
+		add("intent-by", c.IntentBy, fmt.Sprintf("intent-by: %q is only valid on an approved directive", DraftedByAgent))
+	case approved && directive && c.IntentBy == "":
+		owe("intent-by", fmt.Sprintf("an approved directive names who set its intent in intent-by: the person, or %q", DraftedByAgent))
+	}
+	if len(c.Approves) > 0 {
+		settled := c.isKind(TypeDecision, KindDirective) && c.Directive != nil && c.Directive.Intent == IntentSettled
+		switch {
+		case !settled:
+			add("approves", "", ApprovalRule)
+		case agent:
+			add("approves", "", "an agent does not approve: an approval is a person's")
+		}
+	}
 	return findings
 }
 

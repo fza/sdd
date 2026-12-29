@@ -96,6 +96,7 @@ func RenderSummaryPrompt(entry *model.Entry, graph *model.Graph, configuredLangu
 	addRelated(model.RefIDs(entry.Refs), "refs")
 	addRelated(entry.Closes, "closes")
 	addRelated(entry.Supersedes, "supersedes")
+	addRelated(entry.Approves, "approves")
 
 	if len(parts) > 0 {
 		sctx.RelatedEntries = strings.Join(parts, "\n\n---\n\n")
@@ -166,6 +167,18 @@ func FormatEntryForPrompt(e *model.Entry) string {
 	}
 	if len(e.Supersedes) > 0 {
 		fmt.Fprintf(&b, "Supersedes: %s\n", strings.Join(e.Supersedes, ", "))
+	}
+	if len(e.Approves) > 0 {
+		fmt.Fprintf(&b, "Approves: %s\n", strings.Join(e.Approves, ", "))
+	}
+	if e.AgentDecided() {
+		fmt.Fprintf(&b, "Decided by: an agent alone, run by %s\n", e.RunBy)
+	}
+	switch {
+	case e.Approved():
+		writeApproval(&b, e)
+	case e.Reason != "":
+		fmt.Fprintf(&b, "Agent's reason: %s\n", e.Reason)
 	}
 	if e.Confidence != "" {
 		fmt.Fprintf(&b, "Confidence: %s\n", e.Confidence)

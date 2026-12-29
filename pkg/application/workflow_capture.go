@@ -46,7 +46,7 @@ func (w *WorkflowSession) recordPreflightSkip(ctx *engine.Context) error {
 	return ctx.Store.WriteEngine(fieldPreflightSkip, model.DeepSkipFailure)
 }
 
-var captureDraftFields = []string{"body", "entryKind", "layer", "refs", "topics", "index", "confidence", "intent", "attachments", "participants", "supersedes", "closes", "canonical", "class", "procedureSpec", "aliases", "roleActor", "involvement", "focusActors", "focusWhen", "captureBranch", "skipGrounding"}
+var captureDraftFields = []string{"body", "entryKind", "layer", "refs", "topics", "index", "confidence", "intent", "attachments", "participants", "supersedes", "closes", "approves", "reason", "canonical", "class", "procedureSpec", "aliases", "roleActor", "involvement", "focusActors", "focusWhen", "captureBranch", "skipGrounding"}
 
 func captureAttachments(draft *EntryDraft, staged map[string]string) error {
 	for _, filename := range draft.AttachmentHandles {
@@ -67,6 +67,9 @@ func (w *WorkflowSession) runWorkflowPreflight(ctx *engine.Context) error {
 	draft := w.draftFromStore(ctx.Store)
 	draft.Target = target
 	if err := captureAttachments(&draft, w.staged); err != nil {
+		return err
+	}
+	if err := w.markDraft(ctx, &draft, true); err != nil {
 		return err
 	}
 	deepJudges, err := w.deepJudgesPreflight(ctx)

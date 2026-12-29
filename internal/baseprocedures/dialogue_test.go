@@ -19,7 +19,7 @@ var (
 		"engage/moves", "evaluate/junction", "groom/walk", "implementation/closeout",
 		"implementation/setup", "interview/junction", "user-dialogue/junction",
 	}
-	wantReserved = []string{"capture/deepFailed", "capture/deepUser", "capture/deepWeigh", "capture/preflightTimedOut", "capture/preflightUnjudged", "capture/reviseOrOverride"}
+	wantReserved = []string{"capture/agentLimit", "capture/deepFailed", "capture/deepUser", "capture/deepWeigh", "capture/preflightTimedOut", "capture/preflightUnjudged", "capture/reviseOrOverride"}
 )
 
 func TestBaseProceduresHandOverEveryChoiceButTheOverride(t *testing.T) {
