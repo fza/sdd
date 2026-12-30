@@ -131,6 +131,6 @@ At a natural stop, the agent offers to wrap up and names every thread that is st
 
 ## In the dialogue
 
-- **Read the playback.** Confirming writes exactly what the agent showed. Ask for changes until it says what you mean.
+- **Read the playback.** Confirming writes exactly what the agent showed. Ask for changes until it says what you mean. Under the draft, one line names the check its kind gets under `verify.mode` and `verify.kinds` and whether it ran before the playback, ran after your last confirm or runs after your next one, such as `Check for this done: prose (grounding, then pre-flight), after the user confirms; no deep reading for this kind.`
 - **Override the pre-flight check only on purpose.** A serious finding stops the write; overriding is your call alone and is recorded on the entry.
 - **Say it in your own words.** The agent turns it into an entry and asks when something is unclear. You don't need to know the [entry kinds](/sdd/reference/entry-kinds/) or the [working modes](/sdd/working-modes/) by name.
