@@ -27,8 +27,6 @@ import (
 // its default.
 type GroundingPolicy struct {
 	Enforce       bool
-	DepthDown     int
-	DepthUp       int
 	PrefilterFrom int
 	// Prefilter switches the prefilter on where the runtime has one.
 	Prefilter bool
@@ -51,7 +49,7 @@ func (p GroundingPolicy) resolved() GroundingPolicy {
 	for _, field := range []struct {
 		value    *int
 		fallback int
-	}{{&p.DepthDown, defaults.DepthDown}, {&p.DepthUp, defaults.DepthUp}, {&p.PrefilterFrom, defaults.PrefilterFrom}, {&p.JudgeMinimum, defaults.JudgeMinimum}} {
+	}{{&p.PrefilterFrom, defaults.PrefilterFrom}, {&p.JudgeMinimum, defaults.JudgeMinimum}} {
 		if *field.value == 0 {
 			*field.value = field.fallback
 		}

@@ -322,7 +322,11 @@ var RetiredConfigKeys = map[string]string{
 	"relevance.content":      retiredRelevanceReason,
 	"contribution":           "contribution mode was removed; graph writes are allowed on every branch",
 	"verify.brief_all_below": "a graph check searches on a graph of any size",
+	"verify.depth.down":      retiredDepthReason,
+	"verify.depth.up":        retiredDepthReason,
 }
+
+const retiredDepthReason = "a graph check takes its candidates from its searches and topic listings"
 
 const retiredSyncReason = "git operations sdd starts are limited per remote host under sync.default and sync.hosts in the global config"
 

@@ -123,7 +123,7 @@ func groundingPolicy(cfg *model.PerRepoConfig) sdd.GroundingPolicy {
 	}
 	policy := block.GroundingPolicy()
 	return sdd.GroundingPolicy{
-		Enforce: policy.Enforce, DepthDown: policy.DepthDown, DepthUp: policy.DepthUp,
+		Enforce:       policy.Enforce,
 		PrefilterFrom: policy.PrefilterFrom, Prefilter: policy.Prefilter, JudgeTimeout: policy.JudgeTimeout, JudgeMinimum: policy.JudgeMinimum,
 		AutoCalibrate: policy.AutoCalibrate, RecheckResponsible: recheck.Responsible,
 	}
