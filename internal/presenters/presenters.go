@@ -45,6 +45,11 @@ func EntryLineWithScore(w io.Writer, e *model.Entry, g *model.Graph, score float
 	entryLineCore(w, &t, score, e.ID)
 }
 
+// briefTitleWidth bounds the first sentence on the brief line, where it stands
+// in as the entry's name. The remaining columns are fixed-width identity, so an
+// unbounded sentence is the only thing that can push a line past a terminal.
+const briefTitleWidth = 110
+
 // EntryLineBrief writes the compact entry line the `brief` layout modifier
 // selects: identity qualifiers plus the first summary sentence, with every
 // attribute segment (confidence, intent, participants, status, score,
@@ -66,7 +71,7 @@ func EntryLineBrief(w io.Writer, e *model.Entry, g *model.Graph) {
 	sb.WriteString(" ")
 	sb.WriteString(string(t.Type))
 	sb.WriteString(" ")
-	sb.WriteString(t.Lead)
+	sb.WriteString(model.ShortTitle(t.Lead, briefTitleWidth))
 	sb.WriteString("\n")
 	fmt.Fprint(w, sb.String())
 }

@@ -111,7 +111,7 @@ Topics work only when labels are reused. Your agent proposes topics already in u
 
 ## Summary
 
-A language model writes the summary when the entry is recorded, in the graph's configured language. Its first sentence says what the entry observes, commits to or records; the rest says how it relates to the entries it links to directly. Your agent compares the summary with the entry and corrects it if it drifted.
+A language model writes the summary when the entry is recorded, in the graph's configured language and in at most three sentences. Its first sentence says what the entry observes, commits to or records in at most 25 words; the rest says how it relates to the entries it links to directly. sdd asks the model again when the first sentence runs longer or the answer holds fewer than three words. Your agent compares the summary with the entry and corrects it if it drifted.
 
 Unlike the rest of the entry, the summary can be regenerated or corrected after writing. It tells you whether an entry is worth reading and can miss a condition the text states. Read the entry before relying on it.
 

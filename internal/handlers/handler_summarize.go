@@ -117,11 +117,10 @@ func (h *Handler) Summarize(ctx context.Context, cmd *command.SummarizeCmd) erro
 			}
 
 			// LLM call without the graph lock; the injected runner bounds it.
-			output, err := h.llmRunner.Run(ctx, req)
+			summary, err := llmops.RunSummary(ctx, h.llmRunner, req)
 			if err != nil {
 				return fmt.Errorf("summarizing %s: %w", entry.ID, err)
 			}
-			summary := strings.TrimSpace(output.Text)
 
 			// Other workers render this entry's summary into their prompts.
 			graphMu.Lock()

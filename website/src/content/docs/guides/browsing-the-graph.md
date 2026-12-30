@@ -74,7 +74,7 @@ sdd view --layout='focus,signals'
 sdd view --layout='topic("product/vision"):brief'
 ```
 
-A comma starts another section, so `focus,signals` prints both lists. `brief` shortens each line to the ID, kind and first summary sentence. Quote topic paths, dates and names inside the layout, and wrap the whole layout in single quotes for the shell. `sdd view --help` lists every filter, ranking and output form, with examples.
+A comma starts another section, so `focus,signals` prints both lists. `brief` shortens each line to the ID, kind and first summary sentence, cut at 110 characters with an ellipsis. Quote topic paths, dates and names inside the layout, and wrap the whole layout in single quotes for the shell. `sdd view --help` lists every filter, ranking and output form, with examples.
 
 A full line reads: ID, layer, kind and type, confidence, participants, status, score, topics, summary.
 

@@ -66,7 +66,7 @@ func TestSummarize_All_FillsOnlyEmpty(t *testing.T) {
 	graphDir := t.TempDir()
 	writeSummarizePair(t, graphDir)
 
-	runner := &stubRunner{text: "GENERATED"}
+	runner := &stubRunner{text: "A GENERATED summary."}
 	h := handlers.New(handlers.Options{
 		GraphDir:  graphDir,
 		Reader:    &graphReader{},
@@ -93,10 +93,10 @@ func TestSummarize_All_FillsOnlyEmpty(t *testing.T) {
 		t.Errorf("skipped = %v, want [%s]", skipped, summarizedEntry)
 	}
 
-	if withText := readEntryFile(t, graphDir, summarizedEntry); !strings.Contains(withText, "Existing summary.") || strings.Contains(withText, "GENERATED") {
+	if withText := readEntryFile(t, graphDir, summarizedEntry); !strings.Contains(withText, "Existing summary.") || strings.Contains(withText, "A GENERATED summary.") {
 		t.Errorf("existing entry should be untouched:\n%s", withText)
 	}
-	if emptyText := readEntryFile(t, graphDir, emptyEntry); !strings.Contains(emptyText, "summary: GENERATED") {
+	if emptyText := readEntryFile(t, graphDir, emptyEntry); !strings.Contains(emptyText, "summary: A GENERATED summary.") {
 		t.Errorf("empty entry should be summarized:\n%s", emptyText)
 	}
 }
@@ -107,7 +107,7 @@ func TestSummarize_AllForce_RegeneratesAll(t *testing.T) {
 	graphDir := t.TempDir()
 	writeSummarizePair(t, graphDir)
 
-	runner := &stubRunner{text: "GENERATED"}
+	runner := &stubRunner{text: "A GENERATED summary."}
 	h := handlers.New(handlers.Options{
 		GraphDir:  graphDir,
 		Reader:    &graphReader{},
@@ -131,7 +131,7 @@ func TestSummarize_AllForce_RegeneratesAll(t *testing.T) {
 		t.Errorf("skipped = %v, want none with --force", skipped)
 	}
 	for _, id := range []string{summarizedEntry, emptyEntry} {
-		if text := readEntryFile(t, graphDir, id); !strings.Contains(text, "summary: GENERATED") {
+		if text := readEntryFile(t, graphDir, id); !strings.Contains(text, "summary: A GENERATED summary.") {
 			t.Errorf("%s should be regenerated:\n%s", id, text)
 		}
 	}
@@ -144,7 +144,7 @@ func TestSummarize_NamedEntry_RegeneratesUnconditionally(t *testing.T) {
 	graphDir := t.TempDir()
 	writeSummarizePair(t, graphDir)
 
-	runner := &stubRunner{text: "GENERATED"}
+	runner := &stubRunner{text: "A GENERATED summary."}
 	h := handlers.New(handlers.Options{
 		GraphDir:  graphDir,
 		Reader:    &graphReader{},
@@ -171,7 +171,33 @@ func TestSummarize_NamedEntry_RegeneratesUnconditionally(t *testing.T) {
 	if len(skipped) != 0 {
 		t.Errorf("skipped = %v, want none for a named entry", skipped)
 	}
-	if text := readEntryFile(t, graphDir, summarizedEntry); !strings.Contains(text, "summary: GENERATED") {
+	if text := readEntryFile(t, graphDir, summarizedEntry); !strings.Contains(text, "summary: A GENERATED summary.") {
 		t.Errorf("named entry should be regenerated:\n%s", text)
+	}
+}
+
+// repairedRunner answers its first call with a refused summary and every later
+// one with a usable one.
+type repairedRunner struct{ stubRunner }
+
+func (r *repairedRunner) Run(ctx context.Context, req llm.Request) (llm.Result, error) {
+	result, err := r.stubRunner.Run(ctx, req)
+	if r.callCount() == 1 {
+		result.Text = "..."
+	}
+	return result, err
+}
+
+func TestSummarize_WritesTheRepairedSummary(t *testing.T) {
+	graphDir := t.TempDir()
+	writeSummarizePair(t, graphDir)
+	runner := &repairedRunner{stubRunner{text: "A GENERATED summary."}}
+	h := handlers.New(handlers.Options{GraphDir: graphDir, Reader: &graphReader{}, Committer: &recordingCommitter{}, LLMRunner: runner})
+
+	if err := h.Summarize(context.Background(), &command.SummarizeCmd{EntryIDs: []string{summarizedEntry}}); err != nil {
+		t.Fatalf("Summarize: %v", err)
+	}
+	if text := readEntryFile(t, graphDir, summarizedEntry); !strings.Contains(text, "summary: A GENERATED summary.") {
+		t.Errorf("an empty answer should be repaired before the entry is written:\n%s", text)
 	}
 }

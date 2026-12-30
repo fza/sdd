@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/networkteam/sdd/pkg/application/types"
 	"gopkg.in/yaml.v3"
@@ -402,6 +403,21 @@ func FirstSentence(summary, body string) string {
 		src = src[:i+1]
 	}
 	return src
+}
+
+// ShortTitle cuts text to maxRunes at a word boundary, marking the cut with an
+// ellipsis. maxRunes <= 0 leaves text untouched.
+func ShortTitle(text string, maxRunes int) string {
+	text = strings.TrimSpace(text)
+	if maxRunes <= 0 || utf8.RuneCountInString(text) <= maxRunes {
+		return text
+	}
+	runes := []rune(text)
+	cut := string(runes[:maxRunes])
+	if i := strings.LastIndexByte(cut, ' '); i > 0 {
+		cut = cut[:i]
+	}
+	return strings.TrimRight(cut, " ,;:.") + "…"
 }
 
 // IsSettled returns true if this is a directive born terminal via

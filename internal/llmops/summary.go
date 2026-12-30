@@ -3,9 +3,13 @@ package llmops
 import (
 	"context"
 	"embed"
+	"errors"
 	"fmt"
 	"strings"
 	"text/template"
+	"unicode"
+
+	"github.com/networkteam/slogutils"
 
 	"github.com/networkteam/sdd/internal/model"
 	"github.com/networkteam/sdd/pkg/llm"
@@ -13,6 +17,22 @@ import (
 
 //go:embed summary_templates/*.tmpl
 var summaryTemplates embed.FS
+
+// ErrLongFirstSentence is returned when a summary's first sentence still
+// exceeds MaxFirstSentenceWords after a fresh generation and its repair call.
+var ErrLongFirstSentence = errors.New("summary's first sentence is too long")
+
+// ErrEmptySummary is returned for a summary still under MinSummaryWords words,
+// such as three dots, after the repair call.
+var ErrEmptySummary = errors.New("model answered with an empty summary")
+
+// MaxFirstSentenceWords bounds the sentence brief listings render alone as the
+// entry's name.
+const MaxFirstSentenceWords = 25
+
+// MinSummaryWords is the fewest words, each holding a letter or a digit, a
+// summary carries; below it the summary counts as empty.
+const MinSummaryWords = 3
 
 // SummarizeResult holds the generated summary.
 type SummarizeResult struct {
@@ -31,16 +51,102 @@ func Summarize(ctx context.Context, runner llm.Runner, entry *model.Entry, graph
 		return nil, fmt.Errorf("rendering summary prompt: %w", err)
 	}
 
+	summary, err := RunSummary(ctx, runner, req)
+	if err != nil {
+		return nil, err
+	}
+	return &SummarizeResult{Summary: summary}, nil
+}
+
+// RunSummary makes the call RenderSummaryPrompt rendered and returns its
+// summary. An empty summary, or a first sentence over MaxFirstSentenceWords,
+// gets one repair call; a first sentence the repair leaves too long gets one
+// fresh generation with its own repair call.
+func RunSummary(ctx context.Context, runner llm.Runner, req llm.Request) (string, error) {
+	summary, words, err := generateSummary(ctx, runner, req)
+	if errors.Is(err, ErrLongFirstSentence) {
+		slogutils.FromContext(ctx).Info("summary's first sentence too long after the repair call, generating a fresh summary", "words", words, "limit", MaxFirstSentenceWords)
+		summary, words, err = generateSummary(ctx, runner, req)
+		if errors.Is(err, ErrLongFirstSentence) {
+			return "", fmt.Errorf("%w: %d words after a fresh generation and its repair call, limit %d; running it again generates a new summary", ErrLongFirstSentence, words, MaxFirstSentenceWords)
+		}
+	}
+	return summary, err
+}
+
+// generateSummary makes one call and, where its answer is empty or opens with
+// a sentence over the limit, one repair call naming the defect. On
+// ErrLongFirstSentence it reports the repaired first sentence's word count.
+func generateSummary(ctx context.Context, runner llm.Runner, req llm.Request) (string, int, error) {
 	output, err := runner.Run(ctx, req)
 	if err != nil {
-		return nil, fmt.Errorf("running summary generator: %w", err)
+		return "", 0, fmt.Errorf("running summary generator: %w", err)
+	}
+	words, err := checkSummary(output.Text)
+	if err == nil {
+		return strings.TrimSpace(output.Text), 0, nil
 	}
 
-	summary := strings.TrimSpace(output.Text)
+	repair, err := repairRequest(req, output.Text, err, words)
+	if err != nil {
+		return "", 0, err
+	}
+	output, err = runner.Run(ctx, repair)
+	if err != nil {
+		return "", 0, fmt.Errorf("running summary repair call: %w", err)
+	}
+	words, err = checkSummary(output.Text)
+	if err != nil {
+		return "", words, fmt.Errorf("after the repair call: %w", err)
+	}
+	return strings.TrimSpace(output.Text), 0, nil
+}
 
-	return &SummarizeResult{
-		Summary: summary,
-	}, nil
+// checkSummary holds an answer to the word limits, returning its first
+// sentence's word count.
+func checkSummary(answer string) (int, error) {
+	words := len(strings.Fields(model.FirstSentence(answer, "")))
+	if summaryWords(answer) < MinSummaryWords {
+		return words, fmt.Errorf("%w: %q holds fewer than %d words", ErrEmptySummary, strings.TrimSpace(answer), MinSummaryWords)
+	}
+	if words > MaxFirstSentenceWords {
+		return words, fmt.Errorf("%w: %d words, limit %d", ErrLongFirstSentence, words, MaxFirstSentenceWords)
+	}
+	return words, nil
+}
+
+func summaryWords(summary string) int {
+	n := 0
+	for _, field := range strings.Fields(summary) {
+		if strings.IndexFunc(field, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) >= 0 {
+			n++
+		}
+	}
+	return n
+}
+
+// repairRequest is req with the refused answer and its defect appended.
+func repairRequest(req llm.Request, answer string, defect error, words int) (llm.Request, error) {
+	name := "summary_repair_user"
+	if errors.Is(defect, ErrEmptySummary) {
+		name = "summary_empty_repair_user"
+	}
+	tmpl, err := template.ParseFS(summaryTemplates, "summary_templates/*.tmpl")
+	if err != nil {
+		return llm.Request{}, fmt.Errorf("parsing summary templates: %w", err)
+	}
+	var repair strings.Builder
+	err = tmpl.ExecuteTemplate(&repair, name, struct {
+		Answer   string
+		Words    int
+		Limit    int
+		MinWords int
+	}{Answer: strings.TrimSpace(answer), Words: words, Limit: MaxFirstSentenceWords, MinWords: MinSummaryWords})
+	if err != nil {
+		return llm.Request{}, fmt.Errorf("executing %s template: %w", name, err)
+	}
+	req.UserPrompt += "\n\n" + strings.TrimSpace(repair.String())
+	return req, nil
 }
 
 // summaryContext holds all data needed to render the summary prompt template.
