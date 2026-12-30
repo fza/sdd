@@ -3,12 +3,14 @@ package application
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/networkteam/sdd/internal/engine"
 	"github.com/networkteam/sdd/internal/llmops"
 	"github.com/networkteam/sdd/internal/model"
 	"github.com/networkteam/sdd/internal/query"
+	"github.com/networkteam/sdd/internal/serveview"
 	"github.com/networkteam/sdd/internal/textdiff"
 )
 
@@ -96,6 +98,17 @@ func (w *WorkflowSession) verifierMode(ctx *engine.Context) (model.VerifierMode,
 	return policy.Mode, err
 }
 
+// playbackCheck is the check the capture's draft gets, as its playback names
+// it.
+func (w *WorkflowSession) playbackCheck(ctx *engine.Context) (model.PlaybackCheck, error) {
+	runtime, err := w.targetRuntime(w.instanceProject(ctx.Instance), AccessRead)
+	if err != nil {
+		return model.PlaybackCheck{}, err
+	}
+	kind, _ := workflowStoreString(ctx.Store, "entryKind")
+	return runtime.playbackCheck(kind, w.session.DialogueMode), nil
+}
+
 func (w *WorkflowSession) registerWorkflowTiming(registry *engine.Registry) error {
 	predicates := []engine.Predicate{
 		{
@@ -114,11 +127,8 @@ func (w *WorkflowSession) registerWorkflowTiming(registry *engine.Registry) erro
 		{
 			Doc: engine.FuncDoc{Name: "verifyBeforePlayback", Doc: "An autonomous capture with the verifier on, or any assisted one: every check runs before playback, since no dialogue edits follow, and the person approves only a checked draft."},
 			Fn: func(ctx *engine.Context) (bool, error) {
-				if !w.Autonomous() || w.assisted() {
-					return w.assisted(), nil
-				}
-				mode, err := w.verifierMode(ctx)
-				return mode != model.VerifierOff, err
+				check, err := w.playbackCheck(ctx)
+				return check.Before(), err
 			},
 			Selector: true,
 		},
@@ -154,7 +164,36 @@ func (w *WorkflowSession) registerWorkflowTiming(registry *engine.Registry) erro
 			return err
 		}
 	}
-	err := registry.RegisterCommand(engine.Command{
+	err := registry.RegisterQuery(engine.Query{
+		Doc: engine.FuncDoc{
+			Name:  "playbackCheck",
+			Doc:   "The line naming the draft's final check: the mode its kind is checked at under verify.mode and verify.kinds, and whether it ran before the playback, ran after the last confirm or runs after the next one.",
+			Reads: append(slices.Clone(captureDraftFields), fieldDeepVerdict),
+		},
+		ServeSafe: true,
+		Bound:     engine.QueryBound{Part: serveview.PartText, Cap: serveview.Cap{MaxBytes: model.LongestPlaybackCheckLine()}},
+		Fn: func(ctx *engine.Context, _ map[string]any) (any, error) {
+			check, err := w.playbackCheck(ctx)
+			if err != nil {
+				return "", err
+			}
+			check.Current, err = w.capturePreflightCurrent(ctx)
+			if err != nil {
+				return "", err
+			}
+			if check.Current {
+				check.Current, err = w.deepVerdictCurrent(ctx)
+				if err != nil {
+					return "", err
+				}
+			}
+			return check.Line(), nil
+		},
+	})
+	if err != nil {
+		return err
+	}
+	err = registry.RegisterCommand(engine.Command{
 		Doc: engine.FuncDoc{
 			Name: "recordGuideRevision", Doc: "Records that the agent folded the guide's findings in: the guide step then passes through, and the revised draft is what the guide's judgment covers.",
 			Reads: []string{"guideFindings"}, Writes: []string{"guideReviewed", fieldGuideBase},
