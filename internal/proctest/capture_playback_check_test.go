@@ -50,6 +50,15 @@ func TestCapture_AGuidedPlaybackNamesTheChecksAfterTheConfirm(t *testing.T) {
 	requireCheckLine(t, serve, "Check for this done: prose (grounding, then pre-flight), after the user confirms; no deep reading for this kind. Show this line to the user under the draft.")
 }
 
+// A kind named in verify.kinds gets exactly its mode, looser than the
+// project's grounding included.
+func TestCapture_APlaybackNamesTheModeItsKindIsSetTo(t *testing.T) {
+	policy := sdd.VerifierPolicy{Mode: "prose", Kinds: map[string]string{"done": "off"}}
+	_, session := newCaptureWorld(t, "check-line-kind", proctest.WithGroundingEnforced(), proctest.WithVerifier(policy, 200000))
+	serve := reportDone(t, session)
+	requireCheckLine(t, serve, "Check for this done: off (pre-flight against the referenced entries only), after the user confirms.")
+}
+
 func TestCapture_AnAutonomousPlaybackNamesTheChecksThatRanBefore(t *testing.T) {
 	const connID = "check-line-auto"
 	_, session := newCaptureWorld(t, connID, proctest.WithGroundingEnforced(), proctest.WithVerifier(sdd.VerifierPolicy{Mode: "prose"}, 200000),
