@@ -99,7 +99,7 @@ func TestEngineRefusesACredentialBeforeAnyModelCall(t *testing.T) {
 func TestEngineRefusesAGeneratedSummaryHoldingACredential(t *testing.T) {
 	credential := fixtureCredential(t, "gitlab-pat")
 	f := newWriteFixture(t, writeFixtureOptions{Runner: llm.RunnerFunc(func(_ context.Context, request llm.Request) (llm.Result, error) {
-		return llm.Result{Text: fmt.Sprintf(`{"title": "Test title", "summary": %q}`, credential)}, nil
+		return llm.Result{Text: fmt.Sprintf(`{"title": "Test title", "summary": %q}`, "The key is "+credential)}, nil
 	})})
 	draft := f.identifiedDraft(sdd.EntryDraft{Kind: "gap", Layer: "tactical", Confidence: "high", Body: "# Draft fixture entry\n\nA clean body."})
 

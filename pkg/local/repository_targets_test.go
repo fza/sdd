@@ -83,7 +83,7 @@ func TestRepositoryTargetCommitNamesTheCapture(t *testing.T) {
 	repo.write(".sdd/config.yaml", "repo_id: example\ngraph_dir: .sdd/graph\ndefault_branch: main\n")
 	repo.write("global-config.yaml", "")
 	application, identity, binding := repo.captureApplication(t, pkgllm.RunnerFunc(func(context.Context, pkgllm.Request) (pkgllm.Result, error) {
-		return pkgllm.Result{Text: `{"summary": "Rendered summary."}`}, nil
+		return pkgllm.Result{Text: `{"summary": "A rendered summary text."}`}, nil
 	}))
 	draft := sdd.EntryDraft{
 		Kind: "directive", Layer: "process", Confidence: "high", Intent: "pending",
