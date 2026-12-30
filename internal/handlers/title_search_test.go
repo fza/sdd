@@ -463,7 +463,7 @@ func TestSummarize_EmbedsOutsideTheGraphLock(t *testing.T) {
 			title = "Fast fixture title"
 			<-slowEmbedding
 		}
-		data, err := json.Marshal(map[string]string{"title": title, "summary": "A summary."})
+		data, err := json.Marshal(map[string]string{"title": title, "summary": "A generated summary."})
 		return llm.Result{Text: string(data)}, err
 	})
 	h := handlers.New(handlers.Options{

@@ -99,6 +99,11 @@ func writeApprovalMark(sb *strings.Builder, line types.ListedEntry) {
 	}
 }
 
+// briefTitleWidth bounds the listing title on the brief line — for an untitled
+// entry its first summary sentence. The remaining columns are fixed-width identity, so an
+// unbounded sentence is the only thing that can push a line past a terminal.
+const briefTitleWidth = 110
+
 // writeEntryLineBrief writes the compact entry line the `brief` layout
 // modifier selects: identity qualifiers plus the first summary sentence, with
 // every attribute segment (confidence, intent, participants, status, score,
@@ -123,7 +128,7 @@ func writeEntryLineBrief(w io.Writer, line types.ListedEntry) {
 	}
 	writeApprovalMark(&sb, line)
 	sb.WriteString(" ")
-	sb.WriteString(line.ListingTitle)
+	sb.WriteString(model.ShortTitle(line.ListingTitle, briefTitleWidth))
 	sb.WriteString("\n")
 	fmt.Fprint(w, sb.String())
 }

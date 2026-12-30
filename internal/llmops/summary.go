@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"strings"
 	"text/template"
+	"unicode"
+
+	"github.com/networkteam/slogutils"
 
 	"github.com/networkteam/sdd/internal/model"
 	"github.com/networkteam/sdd/internal/secrets"
@@ -20,6 +23,22 @@ var summaryTemplates embed.FS
 // ErrDescribed is returned by NewDescription for an entry that already holds
 // a title and a summary and is not to be regenerated.
 var ErrDescribed = errors.New("entry already holds a title and a summary")
+
+// ErrLongFirstSentence is returned when a summary's first sentence still
+// exceeds MaxFirstSentenceWords after a fresh generation and its repair call.
+var ErrLongFirstSentence = errors.New("summary's first sentence is too long")
+
+// ErrEmptySummary is returned for a summary still under MinSummaryWords words,
+// such as three dots, after the repair call.
+var ErrEmptySummary = errors.New("model answered with an empty summary")
+
+// MaxFirstSentenceWords bounds the sentence brief listings render alone as the
+// entry's name.
+const MaxFirstSentenceWords = 25
+
+// MinSummaryWords is the fewest words, each holding a letter or a digit, a
+// summary carries; below it the summary counts as empty.
+const MinSummaryWords = 3
 
 // DescriptionResult holds what a description call generated. A title-only
 // answer leaves Summary empty: the stored summary stays as it is, since it may
@@ -178,13 +197,97 @@ func (d *Description) Parse(output string) (DescriptionResult, error) {
 	return result, nil
 }
 
-// Run runs the call and parses its answer.
+// Run makes the call and parses its answer. An empty summary
+// (ErrEmptySummary), or a first sentence over MaxFirstSentenceWords, gets one
+// repair call naming the defect. A first sentence the repair leaves too long
+// gets one fresh generation with its own repair call.
 func (d *Description) Run(ctx context.Context, runner llm.Runner) (DescriptionResult, error) {
+	result, words, err := d.generate(ctx, runner)
+	if !errors.Is(err, ErrLongFirstSentence) {
+		return result, err
+	}
+	slogutils.FromContext(ctx).Info("summary's first sentence too long after the repair call, generating a fresh summary", "words", words, "limit", MaxFirstSentenceWords)
+	result, words, err = d.generate(ctx, runner)
+	if errors.Is(err, ErrLongFirstSentence) {
+		return DescriptionResult{}, fmt.Errorf("%w: %d words after a fresh generation and its repair call, limit %d; running it again generates a new summary", ErrLongFirstSentence, words, MaxFirstSentenceWords)
+	}
+	return result, err
+}
+
+// generate makes one call with its one repair call; on ErrLongFirstSentence it
+// reports the repaired first sentence's word count.
+func (d *Description) generate(ctx context.Context, runner llm.Runner) (DescriptionResult, int, error) {
 	output, err := runner.Run(ctx, d.Request)
 	if err != nil {
-		return DescriptionResult{}, fmt.Errorf("running %s call: %w", d.Request.Purpose, err)
+		return DescriptionResult{}, 0, fmt.Errorf("running %s call: %w", d.Request.Purpose, err)
 	}
-	return d.Parse(output.Text)
+	result, err := d.Parse(output.Text)
+	words := firstSentenceWords(result.Summary)
+	var repair llm.Request
+	switch {
+	case errors.Is(err, ErrEmptySummary):
+		repair, err = d.repairRequest("summary_empty_repair_user", output.Text, 0)
+	case err != nil:
+		return DescriptionResult{}, 0, err
+	case words <= MaxFirstSentenceWords:
+		return result, 0, nil
+	default:
+		repair, err = d.repairRequest("summary_repair_user", output.Text, words)
+	}
+	if err != nil {
+		return DescriptionResult{}, 0, err
+	}
+
+	output, err = runner.Run(ctx, repair)
+	if err != nil {
+		return DescriptionResult{}, 0, fmt.Errorf("running %s repair call: %w", d.Request.Purpose, err)
+	}
+	result, err = d.Parse(output.Text)
+	if err != nil {
+		return DescriptionResult{}, 0, fmt.Errorf("after the repair call: %w", err)
+	}
+	words = firstSentenceWords(result.Summary)
+	if words > MaxFirstSentenceWords {
+		return DescriptionResult{}, words, fmt.Errorf("%w: %d words after the repair call, limit %d", ErrLongFirstSentence, words, MaxFirstSentenceWords)
+	}
+	return result, 0, nil
+}
+
+func (d *Description) repairRequest(name, answer string, words int) (llm.Request, error) {
+	tmpl, err := template.ParseFS(summaryTemplates, "summary_templates/*.tmpl")
+	if err != nil {
+		return llm.Request{}, fmt.Errorf("parsing summary templates: %w", err)
+	}
+	var repairB strings.Builder
+	err = tmpl.ExecuteTemplate(&repairB, name, struct {
+		Answer   string
+		Words    int
+		Limit    int
+		MinWords int
+	}{Answer: strings.TrimSpace(answer), Words: words, Limit: MaxFirstSentenceWords, MinWords: MinSummaryWords})
+	if err != nil {
+		return llm.Request{}, fmt.Errorf("executing %s template: %w", name, err)
+	}
+	repair := d.Request
+	repair.UserPrompt = d.Request.UserPrompt + "\n\n" + strings.TrimSpace(repairB.String())
+	return repair, nil
+}
+
+func firstSentenceWords(summary string) int {
+	return len(strings.Fields(model.FirstSentence(summary)))
+}
+
+// summaryWords counts the words of a summary that hold a letter or a digit.
+
+// summaryWords counts the words of a summary that hold a letter or a digit.
+func summaryWords(summary string) int {
+	n := 0
+	for _, field := range strings.Fields(summary) {
+		if strings.IndexFunc(field, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) >= 0 {
+			n++
+		}
+	}
+	return n
 }
 
 // Describe builds, runs and parses a new entry's description in one step,
@@ -228,8 +331,8 @@ func parseSummaryResponse(output string) (title, summary string, err error) {
 		return "", "", fmt.Errorf("parsing summary answer: %w", err)
 	}
 	summary = strings.TrimSpace(resp.Summary)
-	if summary == "" {
-		return "", "", fmt.Errorf("summary answer carries an empty summary")
+	if summaryWords(summary) < MinSummaryWords {
+		return "", "", fmt.Errorf("%w: %q holds fewer than %d words", ErrEmptySummary, summary, MinSummaryWords)
 	}
 	return resp.Title, summary, nil
 }
@@ -246,8 +349,8 @@ func parseSummaryOnlyResponse(output string) (string, error) {
 		return "", fmt.Errorf("parsing summary answer: %w", err)
 	}
 	summary := strings.TrimSpace(resp.Summary)
-	if summary == "" {
-		return "", fmt.Errorf("summary answer carries an empty summary")
+	if summaryWords(summary) < MinSummaryWords {
+		return "", fmt.Errorf("%w: %q holds fewer than %d words", ErrEmptySummary, summary, MinSummaryWords)
 	}
 	return summary, nil
 }

@@ -25,7 +25,7 @@ func stampingHandler(graphDir string) *handlers.Handler {
 		Reader:    &graphReader{},
 		Committer: &recordingCommitter{},
 		Mover:     &recordingMover{},
-		LLMRunner: &stubRunner{text: "GENERATED"},
+		LLMRunner: &stubRunner{text: "A GENERATED summary."},
 		Now:       func() time.Time { return stampTime },
 	})
 }
@@ -122,8 +122,8 @@ func TestWritersLeaveAnUnchangedEntryUntouched(t *testing.T) {
 		target     = "20260418-101837-s-tac-r8l"
 		inbound    = "20260419-090000-d-cpt-inb"
 	)
-	same := "Existing summary."
-	summarizedFile := "---\nkind: gap\ntype: signal\nlayer: process\ntitle: " + storedTitle + "\nsummary: Existing summary.\nupdated: 2026-11-29T08:00:00Z\n---\n\nHas a summary already.\n"
+	same := "The existing summary."
+	summarizedFile := "---\nkind: gap\ntype: signal\nlayer: process\ntitle: " + storedTitle + "\nsummary: The existing summary.\nupdated: 2026-11-29T08:00:00Z\n---\n\nHas a summary already.\n"
 	tests := []struct {
 		name        string
 		entries     map[string]string
@@ -202,7 +202,7 @@ func TestWritersLeaveAnUnchangedEntryUntouched(t *testing.T) {
 // Summarize reports an entry whose summary and title came out as they were as
 // unchanged, never as summarized or titled.
 func TestSummarizeReportsAnUnchangedSummaryAsUnchanged(t *testing.T) {
-	same := "Existing summary."
+	same := "The existing summary."
 	other := "Another summary."
 	sameTitle := storedTitle
 	otherTitle := "Another stored title"
@@ -224,7 +224,7 @@ func TestSummarizeReportsAnUnchangedSummaryAsUnchanged(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			graphDir := t.TempDir()
-			writeEntryFile(t, graphDir, summarizedEntry, "---\ntype: signal\nlayer: process\nkind: gap\ntitle: "+storedTitle+"\nsummary: Existing summary.\n---\n\nHas a summary already.\n")
+			writeEntryFile(t, graphDir, summarizedEntry, "---\ntype: signal\nlayer: process\nkind: gap\ntitle: "+storedTitle+"\nsummary: The existing summary.\n---\n\nHas a summary already.\n")
 			writeEntryFile(t, graphDir, emptyEntry, "---\ntype: signal\nlayer: process\nkind: gap\n---\n\nNeeds a summary.\n")
 			h := handlers.New(handlers.Options{
 				GraphDir:  graphDir,

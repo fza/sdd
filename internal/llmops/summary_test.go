@@ -1,15 +1,19 @@
 package llmops_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/networkteam/slogutils"
 
 	"github.com/networkteam/sdd/internal/llmops"
 	"github.com/networkteam/sdd/internal/model"
@@ -265,14 +269,14 @@ func TestParseSummaryResponse(t *testing.T) {
 	}{
 		{name: "paired answer", output: `{"title": "daemon project removal", "summary": "The daemon project is removed."}`, wantTitle: "Daemon project removal", wantSummary: "The daemon project is removed."},
 		{name: "answer wrapped in prose", output: "Here it is:\n```json\n{\"title\": \"daemon project removal\", \"summary\": \"The daemon project is removed.\"}\n```", wantTitle: "Daemon project removal", wantSummary: "The daemon project is removed."},
-		{name: "trailing period dropped from the title", output: `{"title": "daemon project removal.", "summary": "S."}`, wantTitle: "Daemon project removal", wantSummary: "S."},
-		{name: "a question mark kept", output: `{"title": "should the daemon go?", "summary": "S."}`, wantTitle: "Should the daemon go?", wantSummary: "S."},
-		{name: "quotation marks removed", output: `{"title": "the \"daemon\" removal", "summary": "S."}`, wantTitle: "The daemon removal", wantSummary: "S."},
-		{name: "only punctuation", output: `{"title": " … ", "summary": "S."}`, wantSummary: "S.", wantRefusal: "title is empty"},
+		{name: "trailing period dropped from the title", output: `{"title": "daemon project removal.", "summary": "The daemon stops."}`, wantTitle: "Daemon project removal", wantSummary: "The daemon stops."},
+		{name: "a question mark kept", output: `{"title": "should the daemon go?", "summary": "The daemon stops."}`, wantTitle: "Should the daemon go?", wantSummary: "The daemon stops."},
+		{name: "quotation marks removed", output: `{"title": "the \"daemon\" removal", "summary": "The daemon stops."}`, wantTitle: "The daemon removal", wantSummary: "The daemon stops."},
+		{name: "only punctuation", output: `{"title": " … ", "summary": "The daemon stops."}`, wantSummary: "The daemon stops.", wantRefusal: "title is empty"},
 		{name: "plain prose", output: "The daemon project is removed.", wantErr: "no JSON object"},
-		{name: "empty title", output: `{"title": " ", "summary": "S."}`, wantSummary: "S.", wantRefusal: "title is empty"},
-		{name: "multi-line title", output: `{"title": "daemon\nremoval", "summary": "S."}`, wantSummary: "S.", wantRefusal: "more than one line"},
-		{name: "title too long", output: `{"title": "Very long generated title that runs past fifty characters", "summary": "S."}`, wantSummary: "S.", wantRefusal: model.ErrTitleLength.Error()},
+		{name: "empty title", output: `{"title": " ", "summary": "The daemon stops."}`, wantSummary: "The daemon stops.", wantRefusal: "title is empty"},
+		{name: "multi-line title", output: `{"title": "daemon\nremoval", "summary": "The daemon stops."}`, wantSummary: "The daemon stops.", wantRefusal: "more than one line"},
+		{name: "title too long", output: `{"title": "Very long generated title that runs past fifty characters", "summary": "The daemon stops."}`, wantSummary: "The daemon stops.", wantRefusal: model.ErrTitleLength.Error()},
 		{name: "empty summary", output: `{"title": "daemon project removal", "summary": ""}`, wantErr: "empty summary"},
 	}
 	for _, tc := range cases {
@@ -527,13 +531,13 @@ func TestDescribeKeepsATitleNoOtherEntryHolds(t *testing.T) {
 		regenerate bool
 		reply      string
 	}{
-		{name: "free title", entry: unsummarizedCopy, reply: `{"title": "Daemon stop sequence", "summary": "S."}`},
-		{name: "the entry's own title", entry: func(e *model.Entry) *model.Entry { return e }, regenerate: true, reply: `{"title": "index segment cache", "summary": "S."}`},
+		{name: "free title", entry: unsummarizedCopy, reply: `{"title": "Daemon stop sequence", "summary": "The daemon stops."}`},
+		{name: "the entry's own title", entry: func(e *model.Entry) *model.Entry { return e }, regenerate: true, reply: `{"title": "index segment cache", "summary": "The daemon stops."}`},
 		{name: "a title the caller keeps", entry: func(e *model.Entry) *model.Entry {
 			kept := unsummarizedCopy(e)
 			kept.Title = "Caller title"
 			return kept
-		}, reply: `{"title": "Daemon shutdown order", "summary": "S."}`},
+		}, reply: `{"title": "Daemon shutdown order", "summary": "The daemon stops."}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -620,4 +624,128 @@ func TestSummaryCallLeavesTheTitleHeadingOut(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDescribeRepairsALongFirstSentence(t *testing.T) {
+	entry, graph := titledFixture()
+	long := sentenceOfWords(llmops.MaxFirstSentenceWords+5) + " It relates to s-tac-rel."
+	short := "The daemon project is removed. It relates to s-tac-rel."
+	runner := &scriptedRunner{replies: []string{pairedAnswer(long), pairedAnswer(short)}}
+
+	got, err := llmops.Describe(context.Background(), runner, unsummarizedCopy(entry), graph, "", false, nil)
+	if err != nil {
+		t.Fatalf("Describe: %v", err)
+	}
+	if got.Summary != short {
+		t.Errorf("the repaired summary should be used, got %q", got.Summary)
+	}
+	if len(runner.requests) != 2 {
+		t.Fatalf("a long first sentence should cost exactly one repair call, got %d calls", len(runner.requests))
+	}
+	repair := runner.requests[1].UserPrompt
+	for _, want := range []string{fmt.Sprintf("%d words", llmops.MaxFirstSentenceWords+5), fmt.Sprintf("%d-word", llmops.MaxFirstSentenceWords), long} {
+		if !strings.Contains(repair, want) {
+			t.Errorf("the repair call should name the first sentence's length, the limit and the answer it repairs (%q):\n%s", want, repair)
+		}
+	}
+}
+
+func TestDescribeLeavesAFirstSentenceAtTheLimitAlone(t *testing.T) {
+	entry, graph := titledFixture()
+	runner := &scriptedRunner{replies: []string{pairedAnswer(sentenceOfWords(llmops.MaxFirstSentenceWords))}}
+
+	_, err := llmops.Describe(context.Background(), runner, unsummarizedCopy(entry), graph, "", false, nil)
+	if err != nil {
+		t.Fatalf("Describe: %v", err)
+	}
+	if len(runner.requests) != 1 {
+		t.Errorf("a first sentence within the limit should need no repair call, got %d calls", len(runner.requests))
+	}
+}
+
+func TestDescribeGeneratesAFreshSummaryWhenTheRepairLeavesItLong(t *testing.T) {
+	entry, graph := titledFixture()
+	long := pairedAnswer(sentenceOfWords(llmops.MaxFirstSentenceWords + 1))
+	short := "The daemon project is removed."
+	runner := &scriptedRunner{replies: []string{long, long, pairedAnswer(short)}}
+	var logs bytes.Buffer
+	ctx := slogutils.WithLogger(context.Background(), slog.New(slog.NewTextHandler(&logs, nil)))
+
+	got, err := llmops.Describe(ctx, runner, unsummarizedCopy(entry), graph, "", false, nil)
+	if err != nil {
+		t.Fatalf("Describe: %v", err)
+	}
+	if got.Summary != short {
+		t.Errorf("the fresh generation's summary should be used, got %q", got.Summary)
+	}
+	if len(runner.requests) != 3 {
+		t.Fatalf("a repair left too long should cost one fresh generation, got %d calls", len(runner.requests))
+	}
+	if runner.requests[2].UserPrompt != runner.requests[0].UserPrompt {
+		t.Errorf("the fresh generation should send the first call's request again")
+	}
+	if !strings.Contains(logs.String(), fmt.Sprintf("words=%d", llmops.MaxFirstSentenceWords+1)) {
+		t.Errorf("the fresh generation should leave a trace naming the word count:\n%s", logs.String())
+	}
+}
+
+func TestDescribeRefusesAFirstSentenceTheFreshGenerationLeavesLong(t *testing.T) {
+	entry, graph := titledFixture()
+	long := pairedAnswer(sentenceOfWords(llmops.MaxFirstSentenceWords + 1))
+	runner := &scriptedRunner{replies: []string{long, long, long, long}}
+
+	_, err := llmops.Describe(context.Background(), runner, unsummarizedCopy(entry), graph, "", false, nil)
+	if !errors.Is(err, llmops.ErrLongFirstSentence) {
+		t.Fatalf("a first sentence still too long after the fresh generation should fail the description, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "running it again generates a new summary") {
+		t.Errorf("the error should say that trying again can help, got %v", err)
+	}
+	if len(runner.requests) != 4 {
+		t.Errorf("one fresh generation with its own repair call should be made, got %d calls", len(runner.requests))
+	}
+}
+
+func TestDescribeRegeneratesAnEmptySummary(t *testing.T) {
+	entry, graph := titledFixture()
+	full := "The daemon project is removed."
+	runner := &scriptedRunner{replies: []string{pairedAnswer("..."), pairedAnswer(full)}}
+
+	got, err := llmops.Describe(context.Background(), runner, unsummarizedCopy(entry), graph, "", false, nil)
+	if err != nil {
+		t.Fatalf("Describe: %v", err)
+	}
+	if got.Summary != full {
+		t.Errorf("the regenerated summary should be used, got %q", got.Summary)
+	}
+	if len(runner.requests) != 2 {
+		t.Fatalf("an empty summary should cost exactly one repair call, got %d calls", len(runner.requests))
+	}
+	repair := runner.requests[1].UserPrompt
+	for _, want := range []string{pairedAnswer("..."), fmt.Sprintf("fewer than %d words", llmops.MinSummaryWords)} {
+		if !strings.Contains(repair, want) {
+			t.Errorf("the repair call should carry the answer it repairs and name the defect (%q):\n%s", want, repair)
+		}
+	}
+}
+
+func TestDescribeRefusesASummaryTheRepairLeavesEmpty(t *testing.T) {
+	entry, graph := titledFixture()
+	runner := &scriptedRunner{replies: []string{pairedAnswer("..."), pairedAnswer("Removed.")}}
+
+	_, err := llmops.Describe(context.Background(), runner, unsummarizedCopy(entry), graph, "", false, nil)
+	if !errors.Is(err, llmops.ErrEmptySummary) {
+		t.Fatalf("a summary still empty after the repair should fail the description, got %v", err)
+	}
+	if len(runner.requests) != 2 {
+		t.Errorf("only one repair call should be made, got %d calls", len(runner.requests))
+	}
+}
+
+func sentenceOfWords(n int) string {
+	return strings.TrimSpace(strings.Repeat("word ", n)) + "."
+}
+
+func pairedAnswer(summary string) string {
+	return `{"title": "Daemon project goes", "summary": "` + summary + `"}`
 }

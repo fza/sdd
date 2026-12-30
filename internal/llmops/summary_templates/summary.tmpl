@@ -13,9 +13,9 @@ You are a summarizer for the SDD (Signal-Dialogue-Decision) decision graph. You 
 ## Summary
 {{- end }}
 
-Summarize the entry provided in the user message in 2-3 sentences (50-100 words). The summary must:
+Summarize the entry provided in the user message in at most three sentences. That is a ceiling, never a target: write the shortest summary that carries the meaning, and stop there. The summary must:
 
-1. **First sentence**: Describe what this entry is — what it observes (signal), commits to (decision), or did (action). Lead with the entry's own substance. When the entry supersedes another, say what it now commits to, not the fact that it supersedes.
+1. **First sentence**: State what this entry is — what it observes (signal), commits to (decision), or did (action) — in the shortest sentence that carries the entry's single most important meaning. Brief listings render this sentence alone as the entry's whole representation, so it works standalone and reads at a glance. Compress by leaving material out, never by packing clauses in: anything that does not fit the shortest sentence belongs to the remaining sentences or stays in the body. End it where a colon, a semicolon or a clause of cause or consequence would begin: not "The cache serves stale prices: its TTL counts from creation, so updates wait an hour", but "The cache serves stale prices." When the entry supersedes another, say what it now commits to, not the fact that it supersedes.
 2. **Remaining sentences**: Describe how it relates to its direct refs and closes entries. Use entry IDs as parenthetical handles (e.g. "resolves the over-application issue (s-prc-okf)").
 3. **Supersession is subordinate context, not a primary relationship.** Name "supersedes X" only when the supersession itself is substantive — a reversal, course correction, or material change in commitment. For a re-statement, or a supersede made solely to stamp or change an attribute, omit or de-emphasize it; the entry's substance is the lede, not the bookkeeping.
 4. Do NOT include transitive upstream context — only describe direct relationships.
@@ -36,4 +36,24 @@ The summary is plain sentences — no labels, no markdown formatting, no quotati
 {{ .RelatedEntries }}
 {{ end -}}
 {{ template "similar_titles" . }}
+{{- end }}
+
+{{ define "summary_repair_user" -}}
+## Your previous answer
+
+{{ .Answer }}
+
+## Repair
+
+That summary's first sentence runs {{ .Words }} words, over the {{ .Limit }}-word limit. Answer again with the same JSON object. Cut the first sentence to the entry's single most important meaning by leaving material out, never by packing clauses in: what you leave out belongs in the remaining sentences or stays in the body. Every other rule still holds.
+{{- end }}
+
+{{ define "summary_empty_repair_user" -}}
+## Your previous answer
+
+{{ .Answer }}
+
+## Repair
+
+That summary holds fewer than {{ .MinWords }} words, so it says nothing about the entry. Answer again with the same JSON object, its summary written in full sentences by the rules above. Every other rule still holds.
 {{- end }}

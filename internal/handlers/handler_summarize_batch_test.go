@@ -133,7 +133,7 @@ func TestSummarize_All_FillsWhatIsMissing(t *testing.T) {
 	writeSummarizePair(t, graphDir)
 	writeTitledEntry(t, graphDir)
 
-	runner := &stubRunner{text: "GENERATED", numbered: true}
+	runner := &stubRunner{text: "A GENERATED summary.", numbered: true}
 	h := handlers.New(handlers.Options{
 		GraphDir:  graphDir,
 		Reader:    &graphReader{},
@@ -169,7 +169,7 @@ func TestSummarize_All_FillsWhatIsMissing(t *testing.T) {
 		t.Errorf("a stored summary should survive while the title is added:\n%s", withSummary)
 	}
 	empty := readEntryFile(t, graphDir, emptyEntry)
-	if !strings.Contains(empty, "summary: GENERATED") || !strings.Contains(empty, "title: "+storedTitle) {
+	if !strings.Contains(empty, "summary: A GENERATED summary.") || !strings.Contains(empty, "title: "+storedTitle) {
 		t.Errorf("an entry without a summary should gain summary and title:\n%s", empty)
 	}
 	if kept := readEntryFile(t, graphDir, titledEntry); !strings.Contains(kept, "title: Kept title") || !strings.Contains(kept, "summary: Kept summary.") {
@@ -212,7 +212,7 @@ func TestSummarize_CommitFailureNamesTheUncommittedFiles(t *testing.T) {
 	writeSummarizePair(t, graphDir)
 	h := handlers.New(handlers.Options{
 		GraphDir: graphDir, Reader: &graphReader{}, Committer: &recordingCommitter{err: errors.New("signing timed out")},
-		LLMRunner: &stubRunner{text: "GENERATED", numbered: true},
+		LLMRunner: &stubRunner{text: "A GENERATED summary.", numbered: true},
 	})
 	args := commitArgs(t, h.Summarize(context.Background(), &command.SummarizeCmd{}))
 	want := []string{"commit", "-m", "sdd: summarize 2 entries", "--", entryPath(t, graphDir, summarizedEntry), entryPath(t, graphDir, emptyEntry)}
@@ -246,14 +246,14 @@ func TestSummarize_NamedOnlyKeepsTheOtherField(t *testing.T) {
 	}{
 		{name: "title", id: titledEntry, only: model.DescriptionFields{Title: true}, purpose: llm.PurposeTitle, wantCalls: 1, wantTitle: storedTitle, wantSummary: "Kept summary."},
 		{name: "a title mirroring the title heading is kept", id: headedEntry, only: model.DescriptionFields{Title: true}, purpose: llm.PurposeTitle, wantTitle: "Headed fixture title", wantSummary: "Kept summary."},
-		{name: "summary", id: titledEntry, only: model.DescriptionFields{Summary: true}, purpose: llm.PurposeSummarize, wantCalls: 1, wantTitle: "Kept title", wantSummary: "GENERATED"},
+		{name: "summary", id: titledEntry, only: model.DescriptionFields{Summary: true}, purpose: llm.PurposeSummarize, wantCalls: 1, wantTitle: "Kept title", wantSummary: "A GENERATED summary."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			graphDir := t.TempDir()
 			writeTitledEntry(t, graphDir)
 			writeHeadedEntry(t, graphDir)
-			runner := &stubRunner{text: "GENERATED"}
+			runner := &stubRunner{text: "A GENERATED summary."}
 			h := handlers.New(handlers.Options{GraphDir: graphDir, Reader: &graphReader{}, Committer: &recordingCommitter{}, LLMRunner: runner})
 			if err := h.Summarize(context.Background(), &command.SummarizeCmd{EntryIDs: []string{tc.id}, Only: tc.only}); err != nil {
 				t.Fatalf("Summarize: %v", err)
@@ -278,7 +278,7 @@ func TestSummarize_OnlySummaryRunsNoTitleRerun(t *testing.T) {
 	graphDir := t.TempDir()
 	writeEntryFile(t, graphDir, emptyEntry, "---\ntype: signal\nlayer: process\nkind: gap\n---\n\nNeeds a summary.\n")
 	writeEntryFile(t, graphDir, titledEntry, "---\ntype: signal\nlayer: process\nkind: gap\ntitle: "+storedTitle+"\nsummary: Kept summary.\n---\n\nHolds the repeated title.\n")
-	runner := &stubRunner{text: "GENERATED"}
+	runner := &stubRunner{text: "A GENERATED summary."}
 	h := handlers.New(handlers.Options{GraphDir: graphDir, Reader: &graphReader{}, Committer: &recordingCommitter{}, LLMRunner: runner})
 	if err := h.Summarize(context.Background(), &command.SummarizeCmd{EntryIDs: []string{emptyEntry}, Only: model.DescriptionFields{Summary: true}}); err != nil {
 		t.Fatalf("Summarize: %v", err)
@@ -286,7 +286,7 @@ func TestSummarize_OnlySummaryRunsNoTitleRerun(t *testing.T) {
 	if runner.callCount() != 1 {
 		t.Errorf("only the summary call should run, got %v", runner.byUse)
 	}
-	if text := readEntryFile(t, graphDir, emptyEntry); strings.Contains(text, "title:") || !strings.Contains(text, "summary: GENERATED") {
+	if text := readEntryFile(t, graphDir, emptyEntry); strings.Contains(text, "title:") || !strings.Contains(text, "summary: A GENERATED summary.") {
 		t.Errorf("the entry should gain the summary alone:\n%s", text)
 	}
 }
@@ -304,15 +304,15 @@ func TestSummarize_RefusedTitle(t *testing.T) {
 		wantTitle   string
 		wantSummary string
 	}{
-		{name: "re-run within the rule", rerunTitle: "Daemon stop sequence", wantCalls: map[llm.Purpose]int{llm.PurposeSummarize: 1, llm.PurposeTitle: 1}, wantTitle: "Daemon stop sequence", wantSummary: "GENERATED"},
+		{name: "re-run within the rule", rerunTitle: "Daemon stop sequence", wantCalls: map[llm.Purpose]int{llm.PurposeSummarize: 1, llm.PurposeTitle: 1}, wantTitle: "Daemon stop sequence", wantSummary: "A GENERATED summary."},
 		{name: "re-run refused again", rerunTitle: long, wantCalls: map[llm.Purpose]int{llm.PurposeSummarize: 1, llm.PurposeTitle: 1}, wantErr: "titling " + emptyEntry},
-		{name: "a discarded title is not re-run", only: model.DescriptionFields{Summary: true}, wantCalls: map[llm.Purpose]int{llm.PurposeSummarize: 1}, wantSummary: "GENERATED"},
+		{name: "a discarded title is not re-run", only: model.DescriptionFields{Summary: true}, wantCalls: map[llm.Purpose]int{llm.PurposeSummarize: 1}, wantSummary: "A GENERATED summary."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			graphDir := t.TempDir()
 			writeEntryFile(t, graphDir, emptyEntry, "---\ntype: signal\nlayer: process\nkind: gap\n---\n\nNeeds a summary.\n")
-			runner := &stubRunner{text: "GENERATED", pairedTitle: long, rerunTitle: tc.rerunTitle}
+			runner := &stubRunner{text: "A GENERATED summary.", pairedTitle: long, rerunTitle: tc.rerunTitle}
 			h := handlers.New(handlers.Options{GraphDir: graphDir, Reader: &graphReader{}, Committer: &recordingCommitter{}, LLMRunner: runner})
 			err := h.Summarize(context.Background(), &command.SummarizeCmd{Only: tc.only})
 			for purpose, want := range tc.wantCalls {
@@ -358,8 +358,8 @@ func TestSummarize_AllOnlyFillsTheNamedField(t *testing.T) {
 			headedEntry: {"Headed fixture title", "Kept summary."},
 		}},
 		{name: "summaries", only: model.DescriptionFields{Summary: true}, want: map[string]fields{
-			summarizedEntry: {"", "Existing summary."}, emptyEntry: {"", "GENERATED"},
-			titledUnsummarized: {"Hand title", "GENERATED"}, titledEntry: {"Kept title", "Kept summary."},
+			summarizedEntry: {"", "Existing summary."}, emptyEntry: {"", "A GENERATED summary."},
+			titledUnsummarized: {"Hand title", "A GENERATED summary."}, titledEntry: {"Kept title", "Kept summary."},
 			headedEntry: {"Headed fixture title", "Kept summary."},
 		}},
 		{name: "forced titles keep only one mirroring the title heading", force: true, only: model.DescriptionFields{Title: true}, want: map[string]fields{
@@ -375,7 +375,7 @@ func TestSummarize_AllOnlyFillsTheNamedField(t *testing.T) {
 			writeTitledEntry(t, graphDir)
 			writeHeadedEntry(t, graphDir)
 			writeEntryFile(t, graphDir, titledUnsummarized, "---\ntype: signal\nlayer: process\nkind: gap\ntitle: Hand title\n---\n\nTitled by hand.\n")
-			h := handlers.New(handlers.Options{GraphDir: graphDir, Reader: &graphReader{}, Committer: &recordingCommitter{}, LLMRunner: &stubRunner{text: "GENERATED"}})
+			h := handlers.New(handlers.Options{GraphDir: graphDir, Reader: &graphReader{}, Committer: &recordingCommitter{}, LLMRunner: &stubRunner{text: "A GENERATED summary."}})
 			if err := h.Summarize(context.Background(), &command.SummarizeCmd{Force: tc.force, Only: tc.only, Concurrency: 1}); err != nil {
 				t.Fatalf("Summarize: %v", err)
 			}
@@ -396,7 +396,7 @@ func TestSummarize_All_KeepsAStoredTitle(t *testing.T) {
 	graphDir := t.TempDir()
 	writeEntryFile(t, graphDir, emptyEntry, "---\ntype: signal\nlayer: process\nkind: gap\ntitle: Hand title\n---\n\nNeeds a summary.\n")
 
-	runner := &stubRunner{text: "GENERATED"}
+	runner := &stubRunner{text: "A GENERATED summary."}
 	h := handlers.New(handlers.Options{GraphDir: graphDir, Reader: &graphReader{}, Committer: &recordingCommitter{}, LLMRunner: runner})
 	var summarized []string
 	scmd := &command.SummarizeCmd{OnSummarized: func(id, _ string) { summarized = append(summarized, id) }}
@@ -410,7 +410,7 @@ func TestSummarize_All_KeepsAStoredTitle(t *testing.T) {
 	if len(summarized) != 1 || summarized[0] != emptyEntry {
 		t.Errorf("the entry should be reported summarized, got %v", summarized)
 	}
-	if text := readEntryFile(t, graphDir, emptyEntry); !strings.Contains(text, "title: Hand title") || !strings.Contains(text, "summary: GENERATED") {
+	if text := readEntryFile(t, graphDir, emptyEntry); !strings.Contains(text, "title: Hand title") || !strings.Contains(text, "summary: A GENERATED summary.") {
 		t.Errorf("the fill should add the summary and keep the stored title:\n%s", text)
 	}
 }
@@ -421,7 +421,7 @@ func TestSummarize_AllForce_RegeneratesAll(t *testing.T) {
 	graphDir := t.TempDir()
 	writeSummarizePair(t, graphDir)
 
-	runner := &stubRunner{text: "GENERATED", numbered: true}
+	runner := &stubRunner{text: "A GENERATED summary.", numbered: true}
 	h := handlers.New(handlers.Options{
 		GraphDir:  graphDir,
 		Reader:    &graphReader{},
@@ -448,7 +448,7 @@ func TestSummarize_AllForce_RegeneratesAll(t *testing.T) {
 		t.Errorf("--force should regenerate both fields in paired calls, got %v", runner.byUse)
 	}
 	for _, id := range []string{summarizedEntry, emptyEntry} {
-		if text := readEntryFile(t, graphDir, id); !strings.Contains(text, "summary: GENERATED") || !strings.Contains(text, "title: "+storedTitle) {
+		if text := readEntryFile(t, graphDir, id); !strings.Contains(text, "summary: A GENERATED summary.") || !strings.Contains(text, "title: "+storedTitle) {
 			t.Errorf("%s should regenerate summary and title:\n%s", id, text)
 		}
 	}
@@ -460,7 +460,7 @@ func TestSummarize_AllForce_KeepsATitleMirroringItsHeading(t *testing.T) {
 	graphDir := t.TempDir()
 	writeTitledEntry(t, graphDir)
 	writeHeadedEntry(t, graphDir)
-	runner := &stubRunner{text: "GENERATED"}
+	runner := &stubRunner{text: "A GENERATED summary."}
 	h := handlers.New(handlers.Options{GraphDir: graphDir, Reader: &graphReader{}, Committer: &recordingCommitter{}, LLMRunner: runner})
 	if err := h.Summarize(context.Background(), &command.SummarizeCmd{Force: true}); err != nil {
 		t.Fatalf("Summarize: %v", err)
@@ -474,7 +474,7 @@ func TestSummarize_AllForce_KeepsATitleMirroringItsHeading(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if entry.Title != title || entry.Summary != "GENERATED" {
+		if entry.Title != title || entry.Summary != "A GENERATED summary." {
 			t.Errorf("%s should hold title %q and the new summary, got title %q summary %q", id, title, entry.Title, entry.Summary)
 		}
 	}
@@ -487,7 +487,7 @@ func TestSummarize_NamedEntry_RegeneratesUnconditionally(t *testing.T) {
 	graphDir := t.TempDir()
 	writeSummarizePair(t, graphDir)
 
-	runner := &stubRunner{text: "GENERATED"}
+	runner := &stubRunner{text: "A GENERATED summary."}
 	h := handlers.New(handlers.Options{
 		GraphDir:  graphDir,
 		Reader:    &graphReader{},
@@ -514,7 +514,7 @@ func TestSummarize_NamedEntry_RegeneratesUnconditionally(t *testing.T) {
 	if len(skipped) != 0 {
 		t.Errorf("skipped = %v, want none for a named entry", skipped)
 	}
-	if text := readEntryFile(t, graphDir, summarizedEntry); !strings.Contains(text, "summary: GENERATED") || !strings.Contains(text, "title: "+storedTitle) {
+	if text := readEntryFile(t, graphDir, summarizedEntry); !strings.Contains(text, "summary: A GENERATED summary.") || !strings.Contains(text, "title: "+storedTitle) {
 		t.Errorf("named entry should regenerate summary and title:\n%s", text)
 	}
 }
@@ -546,13 +546,13 @@ func TestSummarize_All_CommitsWhatItWroteBeforeAFailure(t *testing.T) {
 		GraphDir:  graphDir,
 		Reader:    &graphReader{},
 		Committer: committer,
-		LLMRunner: &failingTitleRunner{stubRunner{text: "GENERATED"}},
+		LLMRunner: &failingTitleRunner{stubRunner{text: "A GENERATED summary."}},
 	})
 	err := h.Summarize(context.Background(), &command.SummarizeCmd{})
 	if err == nil || !strings.Contains(err.Error(), "title route unavailable") {
 		t.Fatalf("a failed entry should fail the run, got %v", err)
 	}
-	if !strings.Contains(readEntryFile(t, graphDir, emptyEntry), "summary: GENERATED") {
+	if !strings.Contains(readEntryFile(t, graphDir, emptyEntry), "summary: A GENERATED summary.") {
 		t.Fatal("the entry that succeeded should be written")
 	}
 	emptyRel, _ := model.IDToRelPath(emptyEntry)
@@ -583,7 +583,7 @@ func TestSummarize_All_CommitsWhatItWroteWhenCancelled(t *testing.T) {
 	committer := &pathRecordingCommitter{}
 	h := handlers.New(handlers.Options{
 		GraphDir: graphDir, Reader: &graphReader{}, Committer: committer,
-		LLMRunner: &cancellingRunner{stubRunner: stubRunner{text: "GENERATED"}, cancel: cancel},
+		LLMRunner: &cancellingRunner{stubRunner: stubRunner{text: "A GENERATED summary."}, cancel: cancel},
 	})
 	err := h.Summarize(ctx, &command.SummarizeCmd{Concurrency: 1})
 	if !errors.Is(err, context.Canceled) {
@@ -601,7 +601,7 @@ func TestSummarize_All_CancelledRunKeepsAFailedCommit(t *testing.T) {
 	defer cancel()
 	h := handlers.New(handlers.Options{
 		GraphDir: graphDir, Reader: &graphReader{}, Committer: &recordingCommitter{err: errors.New("signing timed out")},
-		LLMRunner: &cancellingRunner{stubRunner: stubRunner{text: "GENERATED"}, cancel: cancel},
+		LLMRunner: &cancellingRunner{stubRunner: stubRunner{text: "A GENERATED summary."}, cancel: cancel},
 	})
 	err := h.Summarize(ctx, &command.SummarizeCmd{Concurrency: 1})
 	if !errors.Is(err, context.Canceled) {
@@ -616,7 +616,7 @@ func TestSummarize_All_PlansWhatItFills(t *testing.T) {
 	graphDir := t.TempDir()
 	writeSummarizePair(t, graphDir)
 	writeTitledEntry(t, graphDir)
-	h := handlers.New(handlers.Options{GraphDir: graphDir, Reader: &graphReader{}, Committer: &recordingCommitter{}, LLMRunner: &stubRunner{text: "GENERATED", numbered: true}})
+	h := handlers.New(handlers.Options{GraphDir: graphDir, Reader: &graphReader{}, Committer: &recordingCommitter{}, LLMRunner: &stubRunner{text: "A GENERATED summary.", numbered: true}})
 
 	planned := -1
 	if err := h.Summarize(context.Background(), &command.SummarizeCmd{OnPlanned: func(n int) { planned = n }}); err != nil {
@@ -624,5 +624,31 @@ func TestSummarize_All_PlansWhatItFills(t *testing.T) {
 	}
 	if planned != 2 {
 		t.Errorf("the plan should count only the entries the run fills, got %d", planned)
+	}
+}
+
+// repairedRunner answers its first call with a refused summary and every later
+// one with a usable one.
+type repairedRunner struct{ stubRunner }
+
+func (r *repairedRunner) Run(ctx context.Context, req llm.Request) (llm.Result, error) {
+	result, err := r.stubRunner.Run(ctx, req)
+	if r.callCount() == 1 {
+		result.Text = `{"title": "Generated stub title", "summary": "..."}`
+	}
+	return result, err
+}
+
+func TestSummarize_WritesTheRepairedSummary(t *testing.T) {
+	graphDir := t.TempDir()
+	writeSummarizePair(t, graphDir)
+	runner := &repairedRunner{stubRunner{text: "A GENERATED summary."}}
+	h := handlers.New(handlers.Options{GraphDir: graphDir, Reader: &graphReader{}, Committer: &recordingCommitter{}, LLMRunner: runner})
+
+	if err := h.Summarize(context.Background(), &command.SummarizeCmd{EntryIDs: []string{summarizedEntry}}); err != nil {
+		t.Fatalf("Summarize: %v", err)
+	}
+	if text := readEntryFile(t, graphDir, summarizedEntry); !strings.Contains(text, "summary: A GENERATED summary.") {
+		t.Errorf("an empty answer should be repaired before the entry is written:\n%s", text)
 	}
 }

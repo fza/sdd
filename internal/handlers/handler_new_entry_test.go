@@ -408,13 +408,13 @@ func TestNewEntry_SummaryFailureHint_FillsTheSummaryAlone(t *testing.T) {
 		t.Fatalf("the failure should name what is missing and the command that fills it, got %v", err)
 	}
 
-	runner := &stubRunner{text: "GENERATED"}
+	runner := &stubRunner{text: "A GENERATED summary."}
 	fill := handlers.New(handlers.Options{GraphDir: tmp, Reader: &graphReader{}, Committer: &recordingCommitter{}, LLMRunner: runner})
 	if err := fill.Summarize(context.Background(), &command.SummarizeCmd{EntryIDs: []string{id}}); err != nil {
 		t.Fatalf("Summarize: %v", err)
 	}
 	entry := readWrittenEntry(t, tmp, id)
-	if entry.Summary != "GENERATED" || entry.Title != fixtureTitle || runner.purposeCount(llm.PurposeTitle) != 0 {
+	if entry.Summary != "A GENERATED summary." || entry.Title != fixtureTitle || runner.purposeCount(llm.PurposeTitle) != 0 {
 		t.Errorf("the hinted fill should write the summary and keep the heading's title, got title %q summary %q, calls %v", entry.Title, entry.Summary, runner.byUse)
 	}
 }
@@ -1300,12 +1300,12 @@ func TestNewEntry_TitleHeadingIsTheTitle(t *testing.T) {
 		wantCalls   int
 		wantSummary string
 	}{
-		{name: "a generated summary comes from a summary-only call", wantCalls: 1, wantSummary: "GENERATED"},
+		{name: "a generated summary comes from a summary-only call", wantCalls: 1, wantSummary: "A GENERATED summary."},
 		{name: "a supplied summary costs no call", summary: "A supplied summary.", wantSummary: "A supplied summary."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			runner := &stubRunner{text: "GENERATED"}
+			runner := &stubRunner{text: "A GENERATED summary."}
 			entry := newEntryWith(t, runner, tc.summary)
 			if runner.purposeCount(llm.PurposeSummarize) != tc.wantCalls || runner.purposeCount(llm.PurposeTitle) != 0 {
 				t.Errorf("no title call should run, got %v", runner.byUse)
